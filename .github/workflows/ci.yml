@@ -29,7 +29,7 @@ jobs:
             python: "3.13"
             node: "22"                    # oldest maintained Node line: older permission-model flags
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v6
         with:
