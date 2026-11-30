@@ -1,4 +1,5 @@
-"""Host tools for the examples. Ganymede calls these in-process (a subprocess bridge comes later)."""
+"""Host tools for the examples. Ganymede runs them in a sandboxed Python worker process, limited to what each
+tool declares and the calling agent holds (set `mode = "inprocess"` under [host] only to debug a tool)."""
 from pathlib import Path
 
 
