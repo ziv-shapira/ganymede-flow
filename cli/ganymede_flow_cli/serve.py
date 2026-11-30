@@ -199,7 +199,8 @@ class Service:
                     return {**self.summary(existing), "duplicate": True}
             run_id = new_run_id()
             base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
-            self.journal.create_run(run_id, flow.name, values, entry.source, str(entry.path), base, trigger=trigger)
+            self.journal.create_run(run_id, flow.name, values, entry.source, str(entry.path), base, trigger=trigger,
+                                    language=m.language if m else "1")
             self.journal.set_status(run_id, "queued")
             if idempotency_key:
                 self.journal.claim_key(idempotency_key, run_id)

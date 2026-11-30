@@ -23,9 +23,9 @@ from ganymede_flow.doctor import (FAIL, Check, check_api_key, check_flow_file, c
 from ganymede_flow.host import HostSettings, settings_for
 from .httpapi import Auth, make_server
 from ganymede_flow.estimate import EstimateConfig, Estimator, budget_diagnostics, format_estimate, missing_prices
-from ganymede_flow.journal import Journal, loads
+from ganymede_flow.journal import Journal, JournalFormatError, loads
 from ganymede_flow.parser import GanymedeSyntaxError, MissingDependency, parse
-from ganymede_flow.project import Manifest, ManifestError, ServeConfig, discover
+from ganymede_flow.project import LANGUAGE_DEFAULT, Manifest, ManifestError, ServeConfig, discover
 from ganymede_flow.providers import AnthropicProvider, MockProvider
 from ganymede_flow.runner import RunOptions, resume_run, start_run
 from ganymede_flow.scaffold import ScaffoldError, create_project
@@ -74,7 +74,10 @@ def _open_journal(args, manifest, must_exist: bool = False) -> Journal:
         path = _journal_path(args, manifest)
         if must_exist and not path.exists():
             raise SystemExit(f"no journal at {path} (use --journal PATH, or run from your project folder)")
-        journal = Journal(path)
+        try:
+            journal = Journal(path)
+        except JournalFormatError as e:
+            raise SystemExit(f"error: {e}") from None
     _OPEN_JOURNALS.append(journal)
     return journal
 
@@ -124,6 +127,7 @@ def _run_options(args, manifest, fallback_cwd=None, **extra) -> RunOptions:
     return RunOptions(auto_yes=getattr(args, "yes", False), model=getattr(args, "model", None),
                       models=manifest.models if manifest else None, prices=manifest.prices if manifest else None,
                       host=_host_settings(manifest, fallback_cwd or Path.cwd()),
+                      language=manifest.language if manifest else LANGUAGE_DEFAULT,
                       **(manifest.run_limits if manifest else {}), **extra)
 
 
@@ -379,6 +383,8 @@ def cmd_show(args) -> int:
         raise SystemExit(f"no run `{args.run_id}` in {journal.path}" + (f". Did you mean `{near[0]}`?" if near else ""))
     print(f"{run['run_id']}  flow={run['flow']}  status={run['status']}  started={_when(run['created'])}")
     print(f"args:   {short(loads(run['args']), 100)}")
+    print(f"engine: ganymede-flow {run.get('engine_version') or 'unknown (started before versions were recorded)'}"
+          f", language {run.get('language') or LANGUAGE_DEFAULT}")
     if run["error"]:
         print(f"note:   {run['error']}")
     if run["result"]:
