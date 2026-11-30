@@ -120,7 +120,7 @@ def test_meter_cost_needs_a_price_and_tokens_count_the_worst_case_output():
         try:
             m.preflight("unpriced", 1, 1)
         except BudgetConfigError as e:
-            assert "flow.toml" in str(e)
+            assert "ganymede.toml" in str(e)
         else:
             raise AssertionError("expected BudgetConfigError")
     with BudgetMeter().scope("s", Limits(tokens=100)):
@@ -166,7 +166,7 @@ def test_cost_budget_with_prices_and_the_cost_shows_in_the_trace():
 
 def test_cost_budget_without_a_price_is_a_clear_configuration_error():
     out, prov, _, _ = run_flow(budgeted({"cost": "$1.00"}), OK_SCRIPT)
-    assert out.status == "error" and "flow.toml" in out.message and prov.calls == []
+    assert out.status == "error" and "ganymede.toml" in out.message and prov.calls == []
 
 
 def test_agent_level_budget_limits_its_own_rounds():

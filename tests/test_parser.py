@@ -1,4 +1,4 @@
-"""End-to-end tests: .flow source -> Lark -> AST -> checker.
+"""End-to-end tests: .gmd source -> Lark -> AST -> checker.
 
 Needs `pip install lark`. Run:  python -m pytest tests/test_parser.py
 """
@@ -15,7 +15,7 @@ pytest.importorskip("lark")
 
 from ganymede_flow import nodes as N  # noqa: E402
 from ganymede_flow.checker import check  # noqa: E402
-from ganymede_flow.parser import FlowSyntaxError, parse  # noqa: E402
+from ganymede_flow.parser import GanymedeSyntaxError, parse  # noqa: E402
 
 EX = ROOT / "examples"
 
@@ -29,7 +29,7 @@ def test_grammar_builds():
 
 
 def test_ok_example_parses_with_expected_shape():
-    prog = parse((EX / "build_ok.flow").read_text(encoding="utf-8"))
+    prog = parse((EX / "build_ok.gmd").read_text(encoding="utf-8"))
     kinds = [type(d).__name__ for d in prog.decls]
     assert kinds.count("TypeDecl") == 3
     assert kinds.count("AgentDecl") == 4
@@ -40,17 +40,17 @@ def test_ok_example_parses_with_expected_shape():
 
 
 def test_ok_example_is_clean():
-    assert codes("build_ok.flow") == []
+    assert codes("build_ok.gmd") == []
 
 
 def test_bad_example_reports_every_planted_problem():
-    got = set(codes("build_bad.flow"))
+    got = set(codes("build_bad.gmd"))
     assert {"E031", "E032", "E012", "E013", "E015", "E050", "W004"} <= got
 
 
 def test_unbounded_loop_is_a_syntax_error_with_hint():
-    with pytest.raises(FlowSyntaxError) as exc:
-        parse((EX / "loop_unbounded.flow").read_text(encoding="utf-8"))
+    with pytest.raises(GanymedeSyntaxError) as exc:
+        parse((EX / "loop_unbounded.gmd").read_text(encoding="utf-8"))
     assert exc.value.diag.code == "E020"
 
 
@@ -68,7 +68,7 @@ def test_idempotent_marker_is_parsed():
 
 
 def test_build_ok_marks_reads_idempotent_and_writes_not():
-    prog = parse((EX / "build_ok.flow").read_text(encoding="utf-8"))
+    prog = parse((EX / "build_ok.gmd").read_text(encoding="utf-8"))
     tools = {d.name: d.idempotent for d in prog.decls if isinstance(d, N.ToolDecl)}
     assert tools == {"fs.read": True, "fs.write": False}
 

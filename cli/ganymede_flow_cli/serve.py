@@ -87,9 +87,9 @@ class Service:
         return parse(source)
 
     def _scan(self) -> dict:
-        """(Re)load every .flow file under the project root whose content changed; files with errors are kept
+        """(Re)load every .gmd file under the project root whose content changed; files with errors are kept
         but not served."""
-        from ganymede_flow.parser import FlowSyntaxError
+        from ganymede_flow.parser import GanymedeSyntaxError
         with self._lock:
             seen = {}
             for path in flow_files(self.root):
@@ -104,7 +104,7 @@ class Service:
                     entry.program = self._parse_source(source)
                     entry.chk = Checker(entry.program)
                     entry.errors = [d.message for d in entry.chk.run() if d.is_error]
-                except FlowSyntaxError as e:
+                except GanymedeSyntaxError as e:
                     entry.errors = [e.diag.message]
                 seen[path] = entry
             self._catalog = seen
@@ -191,7 +191,7 @@ class Service:
         absent = missing_prices(entry.chk, m.prices if m else {}, m.models if m else None)
         if absent:
             raise ServiceError(422, "missing_prices", "a budget limits `cost`, but no price is configured for: "
-                               + ", ".join(absent) + ' (add [prices."<model>"] with input and output to flow.toml)')
+                               + ", ".join(absent) + ' (add [prices."<model>"] with input and output to ganymede.toml)')
         with self._lock:
             if idempotency_key:
                 existing = self.journal.get_key(idempotency_key)
@@ -317,7 +317,7 @@ class Service:
         secret = os.environ.get(hook.secret_env, "")
         if not secret:
             raise ServiceError(500, "hook_misconfigured", f"the secret for hook `{name}` is not set on the server")
-        given = headers.get("x-flow-signature") or headers.get("x-hub-signature-256") or ""
+        given = headers.get("x-ganymede-signature") or headers.get("x-hub-signature-256") or ""
         if not hmac.compare_digest(given.encode("utf-8"), self.sign(secret, body).encode("utf-8")):
             raise ServiceError(401, "bad_signature", "missing or invalid signature")
         entry, flow = self._find(hook.flow, hook.file)

@@ -1,7 +1,7 @@
 """Run lifecycle: start a run, execute it against the journal, resume it later.
 
 Resuming re-parses the source the run was *started with* (stored in the journal), so editing
-the .flow file mid-run can never corrupt a replay.
+the .gmd file mid-run can never corrupt a replay.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from typing import Any, Callable, Optional
 from .budget import BudgetMeter
 from .effects import LiveEffects
 from .host import HostSettings, make_bridge
-from .errors import (AmbiguousEffect, BudgetConfigError, BudgetExceeded, FlowError, FlowFail, ProviderError,
+from .errors import (AmbiguousEffect, BudgetConfigError, BudgetExceeded, GanymedeError, FlowFail, ProviderError,
                      ReplayMismatch, Suspended, ValidationFailure)
 from .interp import Interpreter
 from .journal import Journal, loads, new_run_id
@@ -31,9 +31,9 @@ class RunOptions:
     rerun: bool = False                 # re-execute steps interrupted mid-effect
     decision: Optional[bool] = None     # resume --approve (True) / --reject (False)
     decision_source: Optional[str] = None   # who made that decision, recorded in the journal
-    models: Optional[dict] = None       # model aliases from flow.toml
-    prices: Optional[dict] = None       # model id -> Price, from flow.toml [prices]
-    max_tokens: Optional[int] = None    # from flow.toml [run]; None = built-in default
+    models: Optional[dict] = None       # model aliases from ganymede.toml
+    prices: Optional[dict] = None       # model id -> Price, from ganymede.toml [prices]
+    max_tokens: Optional[int] = None    # from ganymede.toml [run]; None = built-in default
     max_rounds: Optional[int] = None
     max_retries: Optional[int] = None
     host: Optional[HostSettings] = None  # how tools run; None = in this process (tests, debugging)
@@ -116,7 +116,7 @@ def execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, o
     except BudgetExceeded as e:         # deterministic (journaled), so the run is over rather than resumable
         journal.set_status(run_id, "failed", error=e.message)
         return out("failed", EXIT_BUDGET, message=f"budget exceeded: {e.message}")
-    except BudgetConfigError as e:      # fixable by editing flow.toml, so the run stays resumable
+    except BudgetConfigError as e:      # fixable by editing ganymede.toml, so the run stays resumable
         journal.set_status(run_id, "error", error=str(e))
         return out("error", EXIT_RUNTIME, message=f"budget cannot be enforced: {e}")
     except ValidationFailure as e:
@@ -128,7 +128,7 @@ def execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, o
     except (AmbiguousEffect, ReplayMismatch) as e:
         journal.set_status(run_id, "error", error=str(e))
         return out("error", EXIT_REPLAY, message=str(e))
-    except FlowError as e:
+    except GanymedeError as e:
         journal.set_status(run_id, "error", error=str(e))
         return out("error", EXIT_RUNTIME, message=f"runtime error: {e}")
     except KeyboardInterrupt:

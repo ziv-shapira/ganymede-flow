@@ -1,6 +1,6 @@
 # Ganymede
 
-Typed agent workflows you can put into production. You write workflows in **Flow**, a small language where
+Typed agent workflows you can put into production. You write workflows in Ganymede's own small language (`.gmd` files), where
 agents have typed signatures, control flow is ordinary code, capabilities are declared and checked, budgets
 are hard limits, and every run is journaled so it can pause for a human and resume later without redoing
 finished work.
@@ -20,7 +20,7 @@ This repo holds two Python packages that are versioned and released together:
 
     gmd new my-app && cd my-app
     gmd doctor
-    gmd run src/main.flow triage "I was charged twice!" --mock mock.json --yes
+    gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
 
 `demo/` is a ready-made project; see its README.
 
@@ -37,7 +37,7 @@ Without the script installed, use `python -m ganymede_flow_cli <command>`.
 ## From Python (engine only)
 
     import ganymede_flow
-    with ganymede_flow.load("my-app") as app:          # a project folder (or a single .flow file)
+    with ganymede_flow.load("my-app") as app:          # a project folder (or a single .gmd file)
         r = app.run("triage", "I was charged twice!")
         if r.suspended:
             r = app.resume(r.run_id, approve=True)
@@ -57,11 +57,11 @@ Without the script installed, use `python -m ganymede_flow_cli <command>`.
 
 ## Layout
 
-    ganymede_flow/       engine: parser (flow.lark), checker, interpreter, runner, journal, host (sandboxed
+    ganymede_flow/       engine: parser (ganymede.lark), checker, interpreter, runner, journal, host (sandboxed
                          tool workers), budgets, estimate, doctor, project manifests, scaffold, Python API
     cli/                 the ganymede-flow-cli package: gmd command line, serve (HTTP), lsp
     tests/               all tests: python -m pytest   (works from a checkout, no install needed)
-    examples/            example .flow programs used by the tests
+    examples/            example .gmd programs used by the tests
     demo/                a ready-made project
     editors/vscode/      VS Code extension (talks to `gmd lsp`)
 

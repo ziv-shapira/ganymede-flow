@@ -1,4 +1,4 @@
-// Flow host worker for TypeScript / JavaScript tools (protocol v1; same messages as worker_py.py).
+// Ganymede host worker for TypeScript / JavaScript tools (protocol v1; same messages as worker_py.py).
 //
 // A tool is `= ts "path/to/module:function"`: the module is looked up under each host path, trying .ts, .mts,
 // .js and .mjs. The function receives ONE object holding the named arguments, so write it as

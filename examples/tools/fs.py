@@ -1,4 +1,4 @@
-"""Host tools for the examples. Flow calls these in-process (a subprocess bridge comes later)."""
+"""Host tools for the examples. Ganymede calls these in-process (a subprocess bridge comes later)."""
 from pathlib import Path
 
 

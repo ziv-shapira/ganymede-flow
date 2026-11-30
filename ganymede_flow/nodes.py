@@ -1,4 +1,4 @@
-"""AST for Flow. Plain dataclasses, no dependency on the parser library."""
+"""AST for Ganymede. Plain dataclasses, no dependency on the parser library."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field

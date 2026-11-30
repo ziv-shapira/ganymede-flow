@@ -1,4 +1,4 @@
-"""Turn declared Flow types into JSON Schemas and validate model output against them.
+"""Turn declared Ganymede types into JSON Schemas and validate model output against them.
 
 Encoding of union types in JSON:
   * enum-like unions (every alternative is a bare name, e.g. `low | medium | high`)

@@ -16,7 +16,7 @@ sys.path.insert(0, ROOT)
 from ganymede_flow import nodes as N  # noqa: E402
 from ganymede_flow.diagnostics import Diagnostic  # noqa: E402
 from ganymede_flow_cli.lsp import Document, Server, encode, read_message, uri_to_path  # noqa: E402
-from ganymede_flow.parser import FlowSyntaxError, MissingDependency  # noqa: E402
+from ganymede_flow.parser import GanymedeSyntaxError, MissingDependency  # noqa: E402
 
 V = N.Variant
 SOURCE = """type Plan = { risk: low | high }
@@ -44,7 +44,7 @@ def program(call_name="planner", budget=None):
     ])
 
 
-def uri(name="main.flow"):
+def uri(name="main.gmd"):
     return Path(tempfile.gettempdir(), "flow-lsp-test", name).resolve().as_uri()
 
 
@@ -54,7 +54,7 @@ def server(prog=None, parse=None):
 
 def open_doc(srv, text=SOURCE, u=None, version=1):
     out = srv.handle({"jsonrpc": "2.0", "method": "textDocument/didOpen",
-                      "params": {"textDocument": {"uri": u or uri(), "languageId": "flow", "version": version,
+                      "params": {"textDocument": {"uri": u or uri(), "languageId": "ganymede", "version": version,
                                                   "text": text}}})
     assert len(out) == 1 and out[0]["method"] == "textDocument/publishDiagnostics"
     return out[0]["params"]["diagnostics"]
@@ -82,7 +82,7 @@ def test_initialize_advertises_what_the_server_does():
     caps = out[0]["result"]["capabilities"]
     assert caps["textDocumentSync"]["change"] == 1 and caps["hoverProvider"] and caps["definitionProvider"]
     assert caps["documentSymbolProvider"] and "completionProvider" in caps
-    assert out[0]["result"]["serverInfo"]["name"] == "flow"
+    assert out[0]["result"]["serverInfo"]["name"] == "ganymede"
 
 
 # ====================================================================== diagnostics
@@ -93,14 +93,14 @@ def test_a_clean_document_has_no_diagnostics():
 def test_check_errors_become_diagnostics_with_exact_ranges_and_help():
     diags = open_doc(server(program(call_name="plannr")))
     d = next(x for x in diags if x["code"] == "E001")
-    assert d["severity"] == 1 and d["source"] == "flow"
+    assert d["severity"] == 1 and d["source"] == "ganymede"
     assert d["range"] == {"start": {"line": 6, "character": 10}, "end": {"line": 6, "character": 16}}
     assert "did you mean `planner`?" in d["message"]
 
 
 def test_syntax_errors_and_a_missing_parser_are_reported_not_raised():
     def bad(text):
-        raise FlowSyntaxError(Diagnostic("error", "E000", "syntax error: unexpected `}`", N.Pos(3, 4), 1))
+        raise GanymedeSyntaxError(Diagnostic("error", "E000", "syntax error: unexpected `}`", N.Pos(3, 4), 1))
     d = open_doc(server(parse=bad))[0]
     assert d["code"] == "E000" and d["range"]["start"] == {"line": 2, "character": 3}
 
@@ -174,7 +174,7 @@ def test_completion_offers_keywords_names_variants_and_builtins():
 
 
 def test_requests_for_unopened_documents_return_null():
-    assert request(server(), "textDocument/hover", 0, 0, u=uri("never-opened.flow"))[0] is None
+    assert request(server(), "textDocument/hover", 0, 0, u=uri("never-opened.gmd"))[0] is None
 
 
 # ====================================================================== positions
@@ -186,8 +186,8 @@ def test_positions_count_utf16_code_units_like_editors_do():
 
 
 def test_file_uris_map_to_paths_on_any_platform():
-    assert uri_to_path("file:///C:/work/a%20b.flow") == Path("C:/work/a b.flow")
-    assert uri_to_path("file:///home/me/x.flow") == Path("/home/me/x.flow")
+    assert uri_to_path("file:///C:/work/a%20b.gmd") == Path("C:/work/a b.gmd")
+    assert uri_to_path("file:///home/me/x.gmd") == Path("/home/me/x.gmd")
     assert uri_to_path("untitled:Untitled-1") is None
 
 
@@ -232,7 +232,7 @@ def test_the_flow_lsp_command_speaks_lsp_over_stdio():
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"processId": None, "capabilities": {}}},
         {"jsonrpc": "2.0", "method": "initialized", "params": {}},
         {"jsonrpc": "2.0", "method": "textDocument/didOpen",
-         "params": {"textDocument": {"uri": uri(), "languageId": "flow", "version": 1, "text": text}}},
+         "params": {"textDocument": {"uri": uri(), "languageId": "ganymede", "version": 1, "text": text}}},
         {"jsonrpc": "2.0", "id": 2, "method": "shutdown"},
         {"jsonrpc": "2.0", "method": "exit"},
     ]
@@ -246,7 +246,7 @@ def test_the_flow_lsp_command_speaks_lsp_over_stdio():
     replies = []
     while (m := read_message(stream)) is not None:
         replies.append(m)
-    assert replies[0]["id"] == 1 and replies[0]["result"]["serverInfo"]["name"] == "flow"
+    assert replies[0]["id"] == 1 and replies[0]["result"]["serverInfo"]["name"] == "ganymede"
     diags = replies[1]["params"]["diagnostics"]
     codes = [d["code"] for d in diags]
     try:

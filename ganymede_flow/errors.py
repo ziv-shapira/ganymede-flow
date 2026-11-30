@@ -1,11 +1,11 @@
 """Runtime errors raised while executing a flow."""
 
 
-class FlowError(Exception):
+class GanymedeError(Exception):
     """Base class for everything that can stop a run."""
 
 
-class FlowFail(FlowError):
+class FlowFail(GanymedeError):
     """The flow executed a `fail "..."` statement (or a human declined)."""
 
     def __init__(self, message: str):
@@ -13,11 +13,11 @@ class FlowFail(FlowError):
         self.message = message
 
 
-class RuntimeFlowError(FlowError):
+class RuntimeFlowError(GanymedeError):
     """The interpreter hit something the checker should have prevented, or an unsupported feature."""
 
 
-class ValidationFailure(FlowError):
+class ValidationFailure(GanymedeError):
     """An agent kept returning output that does not match its declared type."""
 
     def __init__(self, agent: str, detail: str, output: str):
@@ -25,11 +25,11 @@ class ValidationFailure(FlowError):
         self.agent, self.detail, self.output = agent, detail, output
 
 
-class ProviderError(FlowError):
+class ProviderError(GanymedeError):
     """The model provider failed (network, auth, rate limit, ...)."""
 
 
-class Suspended(FlowError):
+class Suspended(GanymedeError):
     """The run is waiting for a human; it can be resumed later from the journal."""
 
     def __init__(self, run_id: str, step: int, value):
@@ -37,15 +37,15 @@ class Suspended(FlowError):
         self.run_id, self.step, self.value = run_id, step, value
 
 
-class AmbiguousEffect(FlowError):
+class AmbiguousEffect(GanymedeError):
     """A step was interrupted after possibly causing side effects; re-running it needs an explicit --rerun."""
 
 
-class ReplayMismatch(FlowError):
+class ReplayMismatch(GanymedeError):
     """Replay diverged from the journal: the flow asked for a different effect than the one recorded."""
 
 
-class BudgetExceeded(FlowError):
+class BudgetExceeded(GanymedeError):
     """A `within` budget was (or, for the next model call, could be) exceeded.
 
     `depth` is the nesting depth of the scope that tripped; an `on_exceed` handler catches a breach of
@@ -64,7 +64,7 @@ class BudgetExceeded(FlowError):
         return cls(r["label"], r["depth"], r["dimension"], r["message"])
 
 
-class BudgetConfigError(FlowError):
+class BudgetConfigError(GanymedeError):
     """A budget cannot be enforced because something it needs (e.g. a model price) is not configured."""
 
 

@@ -17,7 +17,7 @@ import ganymede_flow  # noqa: E402
 from ganymede_flow import api, scaffold  # noqa: E402
 from ganymede_flow import nodes as N  # noqa: E402
 from ganymede_flow.diagnostics import Diagnostic  # noqa: E402
-from ganymede_flow.parser import FlowSyntaxError  # noqa: E402
+from ganymede_flow.parser import GanymedeSyntaxError  # noqa: E402
 from tests.test_checker import P, T  # noqa: E402
 from tests.test_project import call_main, raises, template_program  # noqa: E402
 
@@ -55,7 +55,7 @@ def no_api_key():
 def test_the_api_is_available_from_the_package_and_loaded_lazily():
     assert ganymede_flow.load is api.load and ganymede_flow.run is api.run and ganymede_flow.RunResult is api.RunResult
     raises(AttributeError, lambda: ganymede_flow.nope)
-    assert set(ganymede_flow.__all__) >= {"load", "run", "Project", "RunResult", "FlowCheckError", "RunFailed"}
+    assert set(ganymede_flow.__all__) >= {"load", "run", "Project", "RunResult", "GanymedeCheckError", "RunFailed"}
 
 
 # ====================================================================== running, pausing, resuming
@@ -71,7 +71,7 @@ def test_a_run_pauses_for_a_person_and_resumes_with_an_answer():
         assert app.get(r.run_id).status == "done"
         decision = json.loads(app.journal.get_step(r.run_id, "1")["output"])
         assert decision == {"approved": True, "source": "api:python"}               # who decided is on record
-        assert (root / ".flow" / "journal.db").exists()                             # the project's own journal
+        assert (root / ".ganymede" / "journal.db").exists()                             # the project's own journal
 
 
 def test_rejecting_ends_the_run():
@@ -106,7 +106,7 @@ def test_arguments_by_position_or_name_and_their_errors():
         assert app.run("pair", "1", "2").result == "2" and app.run("pair", b="y", a="x").result == "y"
         for call in (lambda: app.run("pair", "only one"), lambda: app.run("pair", "1", b="2"),
                      lambda: app.run("pair", a="1", c="3"), lambda: app.run("pair", "1", 2)):
-            raises(api.FlowUsageError, call)
+            raises(api.GanymedeUsageError, call)
 
 
 def test_mock_scripts_and_custom_providers():
@@ -136,7 +136,7 @@ def test_tracing_is_off_unless_asked_for():
 def test_unknown_flows_get_a_suggestion():
     with project() as root, ganymede_flow.load(root, mock=ROUTINE, journal=":memory:") as app:
         assert app.flows() == ["triage"]
-        e = raises(api.FlowUsageError, lambda: app.run("triag", "x"))
+        e = raises(api.GanymedeUsageError, lambda: app.run("triag", "x"))
         assert "did you mean `triage`" in str(e)
 
 
@@ -144,38 +144,38 @@ def test_a_flow_with_check_errors_raises_with_every_diagnostic_rendered():
     program = template_program()
     program.decls[-1].body[0] = N.Let("ticket", False, N.Call("clasify", [N.Ident("message")]))
     with project(program) as root, ganymede_flow.load(root, mock=ROUTINE, journal=":memory:") as app:
-        e = raises(api.FlowCheckError, lambda: app.run("triage", "x"))
+        e = raises(api.GanymedeCheckError, lambda: app.run("triage", "x"))
         assert "error[E001]" in str(e) and "did you mean `classify`?" in str(e) and e.diagnostics
         assert app.flows() == [] and any(d.code == "E001" for ds in app.check().values() for d in ds)
 
 
 def test_a_file_that_does_not_parse_is_reported_by_check_and_on_run():
     def broken(source):
-        raise FlowSyntaxError(Diagnostic("error", "E000", "syntax error: unexpected `}`", N.Pos(2, 1)))
+        raise GanymedeSyntaxError(Diagnostic("error", "E000", "syntax error: unexpected `}`", N.Pos(2, 1)))
     with project() as root:
         original, api.parse = api.parse, broken
         try:
-            with ganymede_flow.load(root / "src" / "main.flow", mock=ROUTINE, journal=":memory:") as app:
+            with ganymede_flow.load(root / "src" / "main.gmd", mock=ROUTINE, journal=":memory:") as app:
                 assert [d.code for ds in app.check().values() for d in ds] == ["E000"]
-                assert "E000" in str(raises(api.FlowCheckError, lambda: app.run("triage", "x")))
+                assert "E000" in str(raises(api.GanymedeCheckError, lambda: app.run("triage", "x")))
         finally:
             api.parse = original
 
 
 def test_no_model_access_and_missing_prices_are_usage_errors():
     with project() as root, no_api_key(), ganymede_flow.load(root, journal=":memory:") as app:
-        assert "ANTHROPIC_API_KEY" in str(raises(api.FlowUsageError, lambda: app.run("triage", "x")))
+        assert "ANTHROPIC_API_KEY" in str(raises(api.GanymedeUsageError, lambda: app.run("triage", "x")))
     program = template_program()
     program.decls[-1].budget = {"cost": "$1.00"}
     with project(program) as root, ganymede_flow.load(root, mock=ROUTINE, journal=":memory:") as app:
-        assert "claude-sonnet-5-5" in str(raises(api.FlowUsageError, lambda: app.run("triage", "x")))
+        assert "claude-sonnet-5-5" in str(raises(api.GanymedeUsageError, lambda: app.run("triage", "x")))
     raises(FileNotFoundError, lambda: ganymede_flow.load("definitely/not/here"))
 
 
 def test_unknown_runs_are_usage_errors():
     with project() as root, ganymede_flow.load(root, mock=ROUTINE, journal=":memory:") as app:
-        raises(api.FlowUsageError, lambda: app.resume("run_00000000", approve=True))
-        raises(api.FlowUsageError, lambda: app.get("run_00000000"))
+        raises(api.GanymedeUsageError, lambda: app.resume("run_00000000", approve=True))
+        raises(api.GanymedeUsageError, lambda: app.get("run_00000000"))
 
 
 # ====================================================================== shared with the rest of the tool
@@ -190,7 +190,7 @@ def test_runs_from_python_show_up_in_the_cli():
         with ganymede_flow.load(root, mock=scaffold.MOCK) as app:
             run_id = app.run("triage", "x").run_id
             assert app.runs()[0]["run_id"] == run_id
-        code, out, _ = call_main("runs", "--journal", str(root / ".flow" / "journal.db"))
+        code, out, _ = call_main("runs", "--journal", str(root / ".ganymede" / "journal.db"))
         assert code == 0 and run_id in out and "suspended" in out
 
 

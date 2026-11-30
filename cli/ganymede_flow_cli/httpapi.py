@@ -3,12 +3,12 @@
     GET  /health                    no auth
     GET  /flows                     admin
     GET  /runs?status=&limit=       admin
-    POST /runs                      admin     {"flow": "triage", "args": [...] | {...}, "file": "src/x.flow"?}
+    POST /runs                      admin     {"flow": "triage", "args": [...] | {...}, "file": "src/x.gmd"?}
                                               header Idempotency-Key: dedupes client retries
     GET  /runs/{id}                 admin or approver   (includes the journal's steps)
     POST /runs/{id}/approve         admin or approver   {"approved": true | false}
     POST /runs/{id}/resume          admin               {"rerun": false}
-    POST /hooks/{name}              HMAC signature (X-Flow-Signature: sha256=<hex of the raw body>), no token
+    POST /hooks/{name}              HMAC signature (X-Ganymede-Signature: sha256=<hex of the raw body>), no token
 
 Two bearer tokens, two roles. The approver token can read a run and answer its pending approval, and nothing
 else: it cannot start runs or resume them. There is no CORS and no TLS here; bind to loopback and put a
@@ -64,7 +64,7 @@ ROUTES = [
 
 def make_server(service: Service, auth: Auth, host: str, port: int, max_body: int = 1_000_000) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
-        server_version = "flow"
+        server_version = "ganymede"
         sys_version = ""
         protocol_version = "HTTP/1.1"
 
@@ -111,7 +111,7 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             if status == 401:
-                self.send_header("WWW-Authenticate", 'Bearer realm="flow"')
+                self.send_header("WWW-Authenticate", 'Bearer realm="ganymede"')
             if not drained:
                 self.close_connection = True                     # an unread body would corrupt the next request
                 self.send_header("Connection", "close")

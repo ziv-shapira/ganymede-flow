@@ -80,7 +80,7 @@ jobs:
           assert top_level(engine) == {"ganymede_flow"}, f"engine wheel contains {top_level(engine)}"
           assert top_level(cli) == {"ganymede_flow_cli"}, f"CLI wheel contains {top_level(cli)}"
           names = zipfile.ZipFile(engine).namelist()
-          for data_file in ("ganymede_flow/flow.lark", "ganymede_flow/host/worker_node.mjs"):
+          for data_file in ("ganymede_flow/ganymede.lark", "ganymede_flow/host/worker_node.mjs"):
               assert data_file in names, f"engine wheel is missing {data_file}"
           print("wheel contents ok")
 
@@ -94,7 +94,7 @@ jobs:
           gmd new smoke-app
           cd smoke-app
           gmd check
-          gmd run src/main.flow triage "I was charged twice!" --mock mock.json --yes
+          gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
           
       # Right after the build, so the packages are downloadable even if a later check fails.
       - name: Upload the packages

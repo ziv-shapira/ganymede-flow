@@ -213,7 +213,7 @@ class BudgetMeter:
             if lim.cost is not None:
                 if price is None:
                     raise BudgetConfigError(f"{sc.label} has a cost budget but no price is configured for model "
-                                            f"`{model}` (add [prices.\"{model}\"] to flow.toml)")
+                                            f"`{model}` (add [prices.\"{model}\"] to ganymede.toml)")
                 worst = cost_micro(price, input_tokens_est, max_out)
                 if sc.cost + worst > lim.cost:
                     raise self._breach(sc, "cost", sc.cost, lim.cost, extra=worst)

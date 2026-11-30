@@ -1,4 +1,4 @@
-"""Parse Flow source into AST nodes using Lark.
+"""Parse Ganymede source into AST nodes using Lark.
 
 Lark gives us a generic Tree; the functions below convert it into the dataclasses
 in nodes.py so the checker never depends on Lark.
@@ -19,7 +19,7 @@ from . import nodes as N
 from .diagnostics import Diagnostic
 from .syntaxhelp import brace_depth, describe_expected
 
-_GRAMMAR = Path(__file__).with_name("flow.lark")
+_GRAMMAR = Path(__file__).with_name("ganymede.lark")
 _parser = None
 
 
@@ -27,7 +27,7 @@ class MissingDependency(Exception):
     """The parser library is not installed."""
 
 
-class FlowSyntaxError(Exception):
+class GanymedeSyntaxError(Exception):
     def __init__(self, diag: Diagnostic):
         super().__init__(diag.message)
         self.diag = diag
@@ -222,7 +222,7 @@ def parse(source: str) -> N.Program:
     try:
         tree = parser.parse(source)
     except UnexpectedInput as e:
-        raise FlowSyntaxError(_syntax_diag(e, source)) from None
+        raise GanymedeSyntaxError(_syntax_diag(e, source)) from None
     return N.Program([_decl(d) for d in tree.children])
 
 

@@ -63,7 +63,7 @@ def test_prompt_is_interpolated_and_schema_sent():
     _, prov = run(prelude() + [flow(FULL, good_body())], OK_SCRIPT)
     assert prov.calls[0]["messages"][0]["content"] == "plan t"
     assert "JSON Schema" in prov.calls[0]["system"]
-    assert prov.calls[0]["model"] == "claude-sonnet-5-5" or os.environ.get("FLOW_MODEL_DEFAULT")
+    assert prov.calls[0]["model"] == "claude-sonnet-5-5" or os.environ.get("GANYMEDE_MODEL_DEFAULT")
 
 
 def replan_agent():

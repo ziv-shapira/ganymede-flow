@@ -1,8 +1,8 @@
-"""Use Flow from Python, without the command line.
+"""Use Ganymede from Python, without the command line.
 
     import ganymede_flow
 
-    with ganymede_flow.load("my-app") as app:                   # a project folder (or a single .flow file)
+    with ganymede_flow.load("my-app") as app:                   # a project folder (or a single .gmd file)
         r = app.run("triage", "I was charged twice!")       # same checks, budgets, journal and sandbox as `gmd run`
         if r.suspended:                                     # waiting at human.approve
             print(r.awaiting["asking"])
@@ -30,11 +30,11 @@ from . import nodes as N
 from .checker import Checker
 from .diagnostics import Diagnostic, render
 from .doctor import flow_files
-from .errors import FlowError
+from .errors import GanymedeError
 from .estimate import EstimateConfig, Estimator, missing_prices
 from .host import settings_for
 from .journal import Journal, loads
-from .parser import FlowSyntaxError, parse
+from .parser import GanymedeSyntaxError, parse
 from .project import Manifest, discover
 from .providers import AnthropicProvider, MockProvider
 from .runner import RunOptions, resume_run, start_run
@@ -42,11 +42,11 @@ from .trace import Tracer
 from .typeops import TypeEnv, ValidationError
 from .values import to_jsonable
 
-DEFAULT_JOURNAL = ".flow/journal.db"
+DEFAULT_JOURNAL = ".ganymede/journal.db"
 
 
-class FlowCheckError(FlowError):
-    """A .flow file does not parse or check. `diagnostics` holds every problem; str() shows them like `gmd check`."""
+class GanymedeCheckError(GanymedeError):
+    """A .gmd file does not parse or check. `diagnostics` holds every problem; str() shows them like `gmd check`."""
 
     def __init__(self, path: Path, source: str, diagnostics: list):
         self.path, self.source, self.diagnostics = path, source, diagnostics
@@ -55,11 +55,11 @@ class FlowCheckError(FlowError):
                          + "\n\n".join(render(d, source, str(path)) for d in errors))
 
 
-class FlowUsageError(FlowError):
+class GanymedeUsageError(GanymedeError):
     """The call itself is wrong: an unknown flow, bad arguments, no model configured, a missing price."""
 
 
-class RunFailed(FlowError):
+class RunFailed(GanymedeError):
     """Raised by `ganymede_flow.run(...)` and `RunResult.value()` when a run did not finish with a result."""
 
     def __init__(self, result: "RunResult"):
@@ -105,7 +105,7 @@ class _File:
 
 
 class Project:
-    """A Flow project (a folder with .flow files and usually a flow.toml) or a single .flow file.
+    """A Ganymede project (a folder with .gmd files and usually a ganymede.toml) or a single .gmd file.
 
     Model access, in order: `provider` (any object with the provider interface), `mock` (a dict or the path of
     a JSON script, as for --mock), `api_key`, else the ANTHROPIC_API_KEY environment variable.
@@ -161,7 +161,7 @@ class Project:
         f = _File(path, source)
         try:
             f.program = parse(source)
-        except FlowSyntaxError as e:
+        except GanymedeSyntaxError as e:
             f.diagnostics = [e.diag]
         if f.program is not None:
             f.chk = Checker(f.program)
@@ -170,7 +170,7 @@ class Project:
         return f
 
     def check(self) -> dict:
-        """Every .flow file's diagnostics (errors and warnings), keyed by path. Empty lists mean clean."""
+        """Every .gmd file's diagnostics (errors and warnings), keyed by path. Empty lists mean clean."""
         return {f.path: f.diagnostics for f in (self._file(p) for p in self._paths())}
 
     def flows(self) -> list:
@@ -188,27 +188,27 @@ class Project:
             target = (self.root / file).resolve()
             paths = [p for p in paths if p.resolve() == target]
             if not paths:
-                raise FlowUsageError(f"no .flow file {file} in {self.root}")
+                raise GanymedeUsageError(f"no .gmd file {file} in {self.root}")
         found, broken = [], []
         for p in paths:
             f = self._file(p)
             if f.program is None or not f.ok:
                 if f.program is not None and any(isinstance(d, N.FlowDecl) and d.name == name for d in f.program.decls):
-                    raise FlowCheckError(f.path, f.source, f.diagnostics)
+                    raise GanymedeCheckError(f.path, f.source, f.diagnostics)
                 if f.program is None:
                     broken.append(f)
                 continue
             found += [(f, d) for d in f.program.decls if isinstance(d, N.FlowDecl) and d.name == name]
         if not found:
             if len(broken) == 1 and (self.single_file or file):
-                raise FlowCheckError(broken[0].path, broken[0].source, broken[0].diagnostics)
+                raise GanymedeCheckError(broken[0].path, broken[0].source, broken[0].diagnostics)
             names = self.flows()
             near = difflib.get_close_matches(name, names, n=1)
-            raise FlowUsageError(f"no flow named `{name}`" + (f"; did you mean `{near[0]}`?" if near else
+            raise GanymedeUsageError(f"no flow named `{name}`" + (f"; did you mean `{near[0]}`?" if near else
                                  f"; flows here: {', '.join(names) or '(none)'}")
                                  + (f" ({len(broken)} file(s) did not parse; see check())" if broken else ""))
         if len(found) > 1:
-            raise FlowUsageError(f"`{name}` is defined in more than one file "
+            raise GanymedeUsageError(f"`{name}` is defined in more than one file "
                                  f"({', '.join(str(f.path) for f, _ in found)}); pass file=")
         return found[0]
 
@@ -216,26 +216,26 @@ class Project:
     def _args(self, flow: N.FlowDecl, chk: Checker, args: tuple, kwargs: dict) -> dict:
         names = [p.name for p in flow.params]
         if args and kwargs:
-            raise FlowUsageError("pass the flow's arguments either by position or by name, not both")
+            raise GanymedeUsageError("pass the flow's arguments either by position or by name, not both")
         if kwargs:
             if set(kwargs) != set(names):
-                raise FlowUsageError(f"flow `{flow.name}` takes {names}; got {sorted(kwargs)}")
+                raise GanymedeUsageError(f"flow `{flow.name}` takes {names}; got {sorted(kwargs)}")
             ordered = [kwargs[n] for n in names]
         else:
             if len(args) != len(names):
-                raise FlowUsageError(f"flow `{flow.name}` takes {len(names)} argument(s) {names}, got {len(args)}")
+                raise GanymedeUsageError(f"flow `{flow.name}` takes {len(names)} argument(s) {names}, got {len(args)}")
             ordered = list(args)
         tenv, out = TypeEnv(chk.types), {}
         for p, v in zip(flow.params, ordered):
             if tenv.is_text(p.type):
                 if not isinstance(v, str):
-                    raise FlowUsageError(f"argument `{p.name}` must be a str")
+                    raise GanymedeUsageError(f"argument `{p.name}` must be a str")
                 out[p.name] = v
                 continue
             try:
                 out[p.name] = tenv.validate(p.type, v)
             except ValidationError as e:
-                raise FlowUsageError(f"argument `{p.name}`: {e}") from None
+                raise GanymedeUsageError(f"argument `{p.name}`: {e}") from None
         return out
 
     def _provider_now(self):
@@ -245,7 +245,7 @@ class Project:
             return MockProvider(copy.deepcopy(self._mock))       # a fresh script for every run
         key = self._api_key or os.environ.get("ANTHROPIC_API_KEY")
         if not key:
-            raise FlowUsageError("no model access: pass api_key=, provider= or mock=, or set ANTHROPIC_API_KEY")
+            raise GanymedeUsageError("no model access: pass api_key=, provider= or mock=, or set ANTHROPIC_API_KEY")
         return AnthropicProvider(key)
 
     def _tracer(self) -> Tracer:
@@ -275,8 +275,8 @@ class Project:
         m = self.manifest
         absent = missing_prices(entry.chk, m.prices if m else {}, m.models if m else None, self._model)
         if absent:
-            raise FlowUsageError("a budget limits `cost`, but no price is configured for: " + ", ".join(absent)
-                                 + ' (add [prices."<model>"] with input and output to flow.toml)')
+            raise GanymedeUsageError("a budget limits `cost`, but no price is configured for: " + ", ".join(absent)
+                                 + ' (add [prices."<model>"] with input and output to ganymede.toml)')
         base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
         outcome = start_run(self.journal, entry.chk, decl, values, entry.source, entry.path, base,
                             self._provider_now(), self._tracer(), self._opts(auto_yes=auto_approve))
@@ -286,13 +286,13 @@ class Project:
                by: str = "python") -> RunResult:
         """Continue a run: answer its pending approval (approve=True/False), or retry one that errored."""
         if self.journal.get_run(run_id) is None:
-            raise FlowUsageError(f"no run `{run_id}` in {self.journal.path}")
+            raise GanymedeUsageError(f"no run `{run_id}` in {self.journal.path}")
 
         def loader(source: str) -> Checker:
             chk = Checker(parse(source))
             errors = [d for d in chk.run() if d.is_error]
             if errors:
-                raise FlowCheckError(Path(self.journal.get_run(run_id)["file_path"] or "stored source"), source, errors)
+                raise GanymedeCheckError(Path(self.journal.get_run(run_id)["file_path"] or "stored source"), source, errors)
             return chk
 
         outcome = resume_run(self.journal, run_id, loader, self._provider_now(), self._tracer(),
@@ -303,7 +303,7 @@ class Project:
         """The current state of a run, without running anything."""
         run = self.journal.get_run(run_id)
         if run is None:
-            raise FlowUsageError(f"no run `{run_id}` in {self.journal.path}")
+            raise GanymedeUsageError(f"no run `{run_id}` in {self.journal.path}")
         r = RunResult(run_id, run["status"], to_jsonable(loads(run["result"])) if run["result"] else None,
                       run["error"] or "")
         pending = self.journal.pending_step(run_id) if run["status"] == "suspended" else None
@@ -328,7 +328,7 @@ class Project:
 
 
 def load(path: Union[str, os.PathLike] = ".", **kwargs) -> Project:
-    """Open a project folder or a single .flow file. See Project for the options."""
+    """Open a project folder or a single .gmd file. See Project for the options."""
     return Project(path, **kwargs)
 
 

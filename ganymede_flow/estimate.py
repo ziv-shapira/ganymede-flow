@@ -3,7 +3,7 @@
 This is an *upper bound under stated assumptions*, not a prediction. A model call's input size depends on
 data the compiler cannot see, so the estimator assumes a fixed amount of fresh context per call
 (`[estimate] input_tokens`) plus the conversation growing by one full output per round. Everything it assumes
-is printed with the result and can be changed in flow.toml. Enforcement at run time (budget.py) is what
+is printed with the result and can be changed in ganymede.toml. Enforcement at run time (budget.py) is what
 actually guarantees a limit; the estimate tells you in advance when a limit is likely to bite.
 
 How statements combine
@@ -30,11 +30,11 @@ from .typeops import TypeEnv
 
 @dataclass
 class EstimateConfig:
-    # these three are real runtime settings ([run] in flow.toml), shared with the runtime
+    # these three are real runtime settings ([run] in ganymede.toml), shared with the runtime
     max_tokens: int = 4096
     max_rounds: int = 8
     max_retries: int = 2
-    # these are assumptions about your data and tools ([estimate] in flow.toml)
+    # these are assumptions about your data and tools ([estimate] in ganymede.toml)
     input_tokens: int = 4000          # fresh context per model call (prompt + interpolated values)
     tool_result_tokens: int = 1000    # what one tool result adds to the conversation
     tools_per_round: int = 4          # tool calls a model may make in one turn
@@ -304,7 +304,7 @@ def budget_diagnostics(chk: Checker, est: Estimator) -> list:
             "warning", "B002",
             f"a cost budget is declared but no price is configured for: {', '.join(absent)}",
             first.pos if first else N.NOPOS, len(first.name) if first else 1,
-            help="the run will refuse to start. Add to flow.toml:  [prices.\"" + absent[0] + "\"]  input = <USD per "
+            help="the run will refuse to start. Add to ganymede.toml:  [prices.\"" + absent[0] + "\"]  input = <USD per "
                  "million input tokens>  output = <USD per million output tokens>"))
     return out
 
@@ -343,6 +343,6 @@ def format_estimate(chk: Checker, est: Estimator, f: N.FlowDecl) -> str:
                            f"{fmt(limit) if dim != 'calls' else limit}")
     if est.missing_prices:
         out.append(f"\n  cost shows n/a: no price configured for {', '.join(sorted(est.missing_prices))}"
-                   f"\n  (add [prices.\"<model>\"] with input/output USD per million tokens to flow.toml)")
-    out.append("\n  assumes " + est.cfg.assumptions() + "\n  (change these under [run] and [estimate] in flow.toml)")
+                   f"\n  (add [prices.\"<model>\"] with input/output USD per million tokens to ganymede.toml)")
+    out.append("\n  assumes " + est.cfg.assumptions() + "\n  (change these under [run] and [estimate] in ganymede.toml)")
     return "\n".join(out)

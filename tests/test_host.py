@@ -346,15 +346,15 @@ def test_a_missing_interpreter_is_a_clear_startup_error():
 
 # ====================================================================== environment hygiene
 def test_workers_do_not_inherit_secrets_but_can_be_given_specific_variables():
-    saved = {k: os.environ.get(k) for k in ("ANTHROPIC_API_KEY", "FLOW_TEST_PASSTHROUGH")}
+    saved = {k: os.environ.get(k) for k in ("ANTHROPIC_API_KEY", "GANYMEDE_TEST_PASSTHROUGH")}
     os.environ["ANTHROPIC_API_KEY"] = "sk-this-must-not-leak"
-    os.environ["FLOW_TEST_PASSTHROUGH"] = "allowed"
+    os.environ["GANYMEDE_TEST_PASSTHROUGH"] = "allowed"
     try:
-        with Project(env=("FLOW_TEST_PASSTHROUGH",)) as pr:
+        with Project(env=("GANYMEDE_TEST_PASSTHROUGH",)) as pr:
             assert pr.call("hosttools:env", {"name": "ANTHROPIC_API_KEY"}) is None
-            assert pr.call("hosttools:env", {"name": "FLOW_TEST_PASSTHROUGH"}) == "allowed"
+            assert pr.call("hosttools:env", {"name": "GANYMEDE_TEST_PASSTHROUGH"}) == "allowed"
             assert pr.call("hosttools:env", {"name": "PATH"})                           # the basics are there
-        assert "ANTHROPIC_API_KEY" not in worker_env() and "FLOW_TEST_PASSTHROUGH" not in worker_env()
+        assert "ANTHROPIC_API_KEY" not in worker_env() and "GANYMEDE_TEST_PASSTHROUGH" not in worker_env()
     finally:
         for k, v in saved.items():
             if v is None:

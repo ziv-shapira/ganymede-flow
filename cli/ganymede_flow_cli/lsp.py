@@ -3,7 +3,7 @@
 Any LSP-capable editor can use it (VS Code through editors/vscode, Neovim, Helix, Zed, Emacs, ...).
 
   diagnostics      syntax errors, type and capability errors, warnings, and budget warnings (B001/B002),
-                   re-checked on every edit; budget warnings use the flow.toml nearest to the file
+                   re-checked on every edit; budget warnings use the ganymede.toml nearest to the file
   hover            the signature of an agent, tool, flow, type or capability set, and which type a variant
                    belongs to
   go to definition for agents, tools, flows, types, capability sets and variants
@@ -26,7 +26,7 @@ from . import __version__
 from ganymede_flow import nodes as N
 from ganymede_flow.checker import Checker
 from ganymede_flow.diagnostics import Diagnostic
-from ganymede_flow.parser import FlowSyntaxError, MissingDependency
+from ganymede_flow.parser import GanymedeSyntaxError, MissingDependency
 
 KEYWORDS = ["type", "caps", "tool", "agent", "flow", "needs", "uses", "tools", "model", "within", "grants",
             "idempotent", "let", "mut", "if", "else", "match", "loop", "max", "par", "on_exceed", "return",
@@ -192,7 +192,7 @@ class Server:
         doc.program, doc.chk = None, None
         try:
             doc.program = self.parse(doc.text)
-        except FlowSyntaxError as e:
+        except GanymedeSyntaxError as e:
             diags.append(e.diag)
         except MissingDependency as e:
             diags.append(Diagnostic("error", "E999", str(e), N.NOPOS))
@@ -214,7 +214,7 @@ class Server:
         if d.help:
             message += f"\nhelp: {d.help}"
         return {"range": doc.range(d.pos.line, d.pos.col, d.length), "severity": SEV.get(d.level, 3),
-                "code": d.code, "source": "flow", "message": message}
+                "code": d.code, "source": "ganymede", "message": message}
 
     def _publish(self, doc: Document) -> dict:
         return {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
@@ -312,7 +312,7 @@ class Server:
                                            "hoverProvider": True, "definitionProvider": True,
                                            "documentSymbolProvider": True,
                                            "completionProvider": {"triggerCharacters": ["."]}},
-                          "serverInfo": {"name": "flow", "version": __version__}})
+                          "serverInfo": {"name": "ganymede", "version": __version__}})
         if method in ("initialized", "$/cancelRequest", "$/setTrace", "workspace/didChangeConfiguration",
                       "workspace/didChangeWatchedFiles", "textDocument/didSave"):
             return []
@@ -390,7 +390,7 @@ class Server:
 
 
 def _budget_warnings(doc: Document) -> list:
-    """B001/B002 using the flow.toml nearest to the file, exactly as `gmd check` would."""
+    """B001/B002 using the ganymede.toml nearest to the file, exactly as `gmd check` would."""
     from ganymede_flow.estimate import EstimateConfig, Estimator, budget_diagnostics
     from ganymede_flow.project import ManifestError, discover
     path = uri_to_path(doc.uri)

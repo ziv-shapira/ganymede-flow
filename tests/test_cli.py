@@ -32,7 +32,7 @@ def test_run_suspends_then_resume_completes():
     cli.parse = lambda source: N.Program(decls)
     try:
         with tempfile.TemporaryDirectory() as d:
-            src, mock, journal = (os.path.join(d, n) for n in ("x.flow", "mock.json", "j.db"))
+            src, mock, journal = (os.path.join(d, n) for n in ("x.gmd", "mock.json", "j.db"))
             open(src, "w", encoding="utf-8").write("// source is irrelevant: parse is patched")
             json.dump(script, open(mock, "w", encoding="utf-8"))
             common = ["--mock", mock, "--journal", journal, "--quiet"]
@@ -64,7 +64,7 @@ def test_reject_fails_the_run_with_exit_2():
     cli.parse = lambda source: N.Program(decls)
     try:
         with tempfile.TemporaryDirectory() as d:
-            src, mock, journal = (os.path.join(d, n) for n in ("x.flow", "mock.json", "j.db"))
+            src, mock, journal = (os.path.join(d, n) for n in ("x.gmd", "mock.json", "j.db"))
             open(src, "w", encoding="utf-8").write("x")
             json.dump(script, open(mock, "w", encoding="utf-8"))
             common = ["--mock", mock, "--journal", journal, "--quiet"]
@@ -82,7 +82,7 @@ def test_yes_flag_runs_straight_through_and_no_journal_leaves_no_file():
     cli.parse = lambda source: N.Program(decls)
     try:
         with tempfile.TemporaryDirectory() as d:
-            src, mock, journal = (os.path.join(d, n) for n in ("x.flow", "mock.json", "j.db"))
+            src, mock, journal = (os.path.join(d, n) for n in ("x.gmd", "mock.json", "j.db"))
             open(src, "w", encoding="utf-8").write("x")
             json.dump(script, open(mock, "w", encoding="utf-8"))
             code, out, _ = call_main("run", src, "build", "t", "--mock", mock, "--yes", "--no-journal",
@@ -119,7 +119,7 @@ def test_every_command_closes_the_journal_it_opened():
     cli.parse, cli.Journal = (lambda source: N.Program(decls)), Tracked
     try:
         with tempfile.TemporaryDirectory() as d:
-            src, mock, journal = (os.path.join(d, n) for n in ("x.flow", "mock.json", "j.db"))
+            src, mock, journal = (os.path.join(d, n) for n in ("x.gmd", "mock.json", "j.db"))
             open(src, "w", encoding="utf-8").write("x")
             json.dump(script, open(mock, "w", encoding="utf-8"))
             common = ["--mock", mock, "--journal", journal, "--quiet"]

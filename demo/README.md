@@ -1,26 +1,26 @@
 # demo
 
-A Flow project. Agents have typed signatures, control flow is ordinary code, and every run is journaled
+A Ganymede project. Agents have typed signatures, control flow is ordinary code, and every run is journaled
 so it can pause for a human and resume later.
 
 ## Try it
 
     gmd doctor                                   # check your setup
-    gmd check                                    # type-check every .flow file here
+    gmd check                                    # type-check every .gmd file here
 
     # with no API key: replay the scripted answers in mock.json (--yes auto-approves the human step)
-    gmd run src/main.flow triage "I was charged twice!" --mock mock.json --yes
+    gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
 
     # for real
     export ANTHROPIC_API_KEY=...                  # Windows (cmd): set ANTHROPIC_API_KEY=...
-    gmd run src/main.flow triage "I was charged twice!"
+    gmd run src/main.gmd triage "I was charged twice!"
 
 To drive it over HTTP instead: `gmd serve --mock mock.json` prints an admin token, then
 `POST /runs {"flow": "triage", "args": ["..."]}` starts a run and `POST /runs/RUN_ID/approve {"approved": true}`
-answers the approval. Webhooks and schedules are configured under [serve] in flow.toml.
+answers the approval. Webhooks and schedules are configured under [serve] in ganymede.toml.
 
-`gmd estimate src/main.flow` prints the worst case (calls, tokens, time, and cost once you add prices to
-flow.toml) before you spend anything. The flow carries a `within { calls: 10 }` budget that the runtime
+`gmd estimate src/main.gmd` prints the worst case (calls, tokens, time, and cost once you add prices to
+ganymede.toml) before you spend anything. The flow carries a `within { calls: 10 }` budget that the runtime
 enforces; try `within { cost: $0.05 }` after adding prices.
 
 The reply is only drafted after a person approves an urgent ticket. Run without `--yes` and the run
@@ -34,7 +34,7 @@ suspends instead of waiting:
 
 ## Layout
 
-    flow.toml        project settings: journal location, model aliases, host tool paths
-    src/main.flow    your flows
+    ganymede.toml        project settings: journal location, model aliases, host tool paths
+    src/main.gmd    your flows
     mock.json        scripted agent answers for --mock
-    .flow/           run journal (SQLite); gitignored
+    .ganymede/           run journal (SQLite); gitignored

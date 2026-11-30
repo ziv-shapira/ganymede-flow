@@ -1,4 +1,4 @@
-"""Semantic checks for Flow: names, types, and declared capabilities.
+"""Semantic checks for Ganymede: names, types, and declared capabilities.
 
 Capability rules (all static, nothing is inferred):
   E031  tool  ⊆ agent : every tool an agent lists needs a capability *kind* the agent's `uses` covers

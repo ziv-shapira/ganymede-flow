@@ -1,15 +1,15 @@
-"""The project manifest, flow.toml.
+"""The project manifest, ganymede.toml.
 
     [project]
     name = "my-app"
 
     [run]
-    journal = ".flow/journal.db"        # relative to the manifest's directory
+    journal = ".ganymede/journal.db"        # relative to the manifest's directory
     max_tokens = 4096                   # output tokens allowed per model call
     max_rounds = 8                      # model calls one agent may make
     max_retries = 2                     # validation retries per agent
 
-    [models]                            # aliases for `model fast` / `model large` in .flow files
+    [models]                            # aliases for `model fast` / `model large` in .gmd files
     default = "claude-sonnet-5-5"
     fast = "claude-haiku-5-5"
 
@@ -38,7 +38,7 @@
     max_concurrent_runs = 4
     resume_interrupted = false          # on start, resume runs a crash left in progress
 
-    [[serve.hooks]]                     # POST /hooks/ticket, signed with HMAC-SHA256 (X-Flow-Signature)
+    [[serve.hooks]]                     # POST /hooks/ticket, signed with HMAC-SHA256 (X-Ganymede-Signature)
     name = "ticket"
     flow = "triage"
     secret_env = "TICKET_HOOK_SECRET"   # the secret itself lives in the environment, never in this file
@@ -64,7 +64,7 @@ try:
 except ImportError:                      # Python < 3.11
     tomllib = None
 
-MANIFEST_NAME = "flow.toml"
+MANIFEST_NAME = "ganymede.toml"
 RUN_LIMITS = ("max_tokens", "max_rounds", "max_retries")
 ESTIMATE_KEYS = ("input_tokens", "tool_result_tokens", "tools_per_round", "model_seconds", "tool_seconds")
 SERVE_KEYS = {"host", "port", "max_concurrent_runs", "resume_interrupted", "token_env", "approver_token_env",
@@ -101,8 +101,8 @@ class ServeConfig:
     port: int = 8787
     max_concurrent_runs: int = 4
     resume_interrupted: bool = False
-    token_env: str = "FLOW_SERVE_TOKEN"
-    approver_token_env: str = "FLOW_APPROVER_TOKEN"
+    token_env: str = "GANYMEDE_SERVE_TOKEN"
+    approver_token_env: str = "GANYMEDE_APPROVER_TOKEN"
     max_body_bytes: int = 1_000_000
     hooks: list = field(default_factory=list)
     schedules: list = field(default_factory=list)

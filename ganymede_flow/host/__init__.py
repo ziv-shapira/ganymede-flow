@@ -71,7 +71,7 @@ def node_flags(version: tuple) -> list:
 
 # ---------------------------------------------------------------- the Node sandbox
 NODE_CODE_SUFFIXES = (".ts", ".mts", ".cts", ".js", ".mjs", ".cjs")
-_SKIP_DIRS = {".git", ".flow", "__pycache__", ".venv", "venv", ".hg", ".svn"}
+_SKIP_DIRS = {".git", ".ganymede", "__pycache__", ".venv", "venv", ".hg", ".svn"}
 MAX_NODE_CODE_GRANTS = 400              # each grant is a command-line flag; Windows caps a command line at 32k chars
 MAX_POLICY_WORKERS = 4                  # Node workers kept alive per bridge, one per distinct policy
 
@@ -123,7 +123,7 @@ def node_code_grants(bases) -> list:
         raise HostError("startup", f"found {len(grants)} JavaScript/TypeScript files under the tool folders; the "
                                    f"sandbox grants each one separately and allows at most {MAX_NODE_CODE_GRANTS}. "
                                    f"Put your TypeScript tools in their own folder and list only it under "
-                                   f"[host] paths in flow.toml.")
+                                   f"[host] paths in ganymede.toml.")
     return grants
 
 
@@ -182,7 +182,7 @@ def _node_version(node: str) -> tuple:
         out = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=15).stdout.strip()
     except (OSError, subprocess.SubprocessError) as e:
         raise HostError("startup", f"could not start Node.js ({node}): {e}. Install Node 22.6 or newer, or set "
-                                   f"[host] node = \"path\" in flow.toml.") from None
+                                   f"[host] node = \"path\" in ganymede.toml.") from None
     m = re.match(r"v(\d+)\.(\d+)\.(\d+)", out)
     if not m:
         raise HostError("startup", f"could not read the Node version from {out!r}")
@@ -201,7 +201,7 @@ class InProcessBridge:
     def _load(self, tool):
         if tool.host_lang != "python":
             raise HostError("startup", f"`{tool.host_lang}` tools need subprocess mode (set [host] mode = "
-                                       f"\"subprocess\" in flow.toml)")
+                                       f"\"subprocess\" in ganymede.toml)")
         module, _, attr = tool.host_target.partition(":")
         try:
             return getattr(importlib.import_module(module), attr)
@@ -241,7 +241,7 @@ class _Worker:
             node = self.s.node or shutil.which("node")
             if not node:
                 raise HostError("startup", "Node.js was not found, and this project has a `ts` tool. Install Node "
-                                           "22.6 or newer, or set [host] node = \"path\" in flow.toml.")
+                                           "22.6 or newer, or set [host] node = \"path\" in ganymede.toml.")
             version = _node_version(node)
             sandbox = []
             if self.policy is not None:
@@ -342,7 +342,7 @@ class _Worker:
             except HostError as e:
                 if e.kind == "timeout":
                     e = HostError("timeout", f"the {self.lang} tool did not finish within {timeout:g}s and was "
-                                             f"stopped (raise [host] timeout_seconds in flow.toml if that is "
+                                             f"stopped (raise [host] timeout_seconds in ganymede.toml if that is "
                                              f"expected)")
                 raise e
 
@@ -448,11 +448,11 @@ class SubprocessBridge:
 
 
 def settings_for(manifest, fallback_cwd) -> HostSettings:
-    """How a project's tools run: in sandboxed worker processes unless flow.toml says otherwise, working in the
+    """How a project's tools run: in sandboxed worker processes unless ganymede.toml says otherwise, working in the
     project folder (the manifest's, else `fallback_cwd`). Shared by the CLI, `gmd serve` and the Python API."""
     root = manifest.root if manifest else Path(fallback_cwd)
 
-    def exe(v):                      # "python3" stays a command; ".venv/bin/python" is relative to flow.toml
+    def exe(v):                      # "python3" stays a command; ".venv/bin/python" is relative to ganymede.toml
         return str(root / v) if v and ("/" in v or "\\" in v) and not Path(v).is_absolute() else v
 
     return HostSettings(

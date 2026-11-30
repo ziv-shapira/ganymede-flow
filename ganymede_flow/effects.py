@@ -37,11 +37,11 @@ def _alias(name: str) -> str:
 
 
 def resolve_model(agent, models: dict, override: str | None = None) -> str:
-    """The model an agent runs on: --model, else FLOW_MODEL_<ALIAS>, else flow.toml [models], else built-in."""
+    """The model an agent runs on: --model, else GANYMEDE_MODEL_<ALIAS>, else ganymede.toml [models], else built-in."""
     if override:
         return override
     name = agent.model or "default"
-    return os.environ.get(f"FLOW_MODEL_{name.upper()}") or models.get(name, name)
+    return os.environ.get(f"GANYMEDE_MODEL_{name.upper()}") or models.get(name, name)
 
 
 def _resolve_in(root: Path, p: Any) -> Optional[str]:
@@ -104,7 +104,7 @@ class LiveEffects(Effects):
         self.types = TypeEnv(checker.types)
         self.provider, self.tracer = provider, tracer
         self.auto_yes, self.model_override = auto_yes, model
-        self.models = {**MODEL_ALIASES, **(models or {})}      # flow.toml [models] overrides the defaults
+        self.models = {**MODEL_ALIASES, **(models or {})}      # ganymede.toml [models] overrides the defaults
         self.max_retries, self.max_rounds, self.max_tokens = max_retries, max_rounds, max_tokens
         self.input_fn = input_fn
         self.recorder = None            # set by JournaledEffects: checkpoints + tool-call records

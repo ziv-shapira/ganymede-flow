@@ -1,4 +1,4 @@
-# Flow for VS Code
+# Ganymede for VS Code
 
 Syntax highlighting plus diagnostics, hover, go to definition, outline and completion from `gmd lsp`.
 
@@ -9,6 +9,6 @@ Syntax highlighting plus diagnostics, hover, go to definition, outline and compl
 
 If `gmd` is not on your PATH (you did not `pip install -e .`), set this in VS Code settings:
 
-    "flow.server.command": ["python", "-m", "ganymede_flow_cli", "lsp"]
+    "ganymede.server.command": ["python", "-m", "ganymede_flow_cli", "lsp"]
 
-Other editors: point any LSP client at the command `gmd lsp` for files ending in `.flow`.
+Other editors: point any LSP client at the command `gmd lsp` for files ending in `.gmd`.

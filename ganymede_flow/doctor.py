@@ -13,7 +13,7 @@ from .checker import Checker
 from .effects import MODEL_ALIASES
 from .estimate import missing_prices
 from .host import HostSettings, SubprocessBridge
-from .parser import FlowSyntaxError
+from .parser import GanymedeSyntaxError
 from .project import Manifest, ManifestError, discover, tomllib
 
 OK, WARN, FAIL = "ok", "warn", "fail"
@@ -31,7 +31,7 @@ def check_python() -> Check:
     v = sys.version_info
     label = f"Python {v.major}.{v.minor}.{v.micro}"
     if v < (3, 10):
-        return Check(FAIL, label, "Flow needs Python 3.10 or newer")
+        return Check(FAIL, label, "Ganymede needs Python 3.10 or newer")
     return Check(OK, label)
 
 
@@ -45,9 +45,9 @@ def check_lark() -> Check:
 
 def check_toml() -> Check:
     if tomllib is None:
-        return Check(WARN, "tomllib unavailable (Python < 3.11): flow.toml will be ignored",
-                     "upgrade to Python 3.11+ to use flow.toml")
-    return Check(OK, "can read flow.toml")
+        return Check(WARN, "tomllib unavailable (Python < 3.11): ganymede.toml will be ignored",
+                     "upgrade to Python 3.11+ to use ganymede.toml")
+    return Check(OK, "can read ganymede.toml")
 
 
 def check_manifest(start: Path):
@@ -55,12 +55,12 @@ def check_manifest(start: Path):
     try:
         m = discover(start)
     except ManifestError as e:
-        return [Check(FAIL, str(e), "fix flow.toml, or delete it and run `gmd new` in a scratch folder to compare")], None
+        return [Check(FAIL, str(e), "fix ganymede.toml, or delete it and run `gmd new` in a scratch folder to compare")], None
     if m is None:
-        return [Check(WARN, "no flow.toml found here or in any parent folder",
+        return [Check(WARN, "no ganymede.toml found here or in any parent folder",
                       "run `gmd new my-app` to scaffold a project (everything still works without one)")], None
     out = [Check(OK, f"project {m.name or '(unnamed)'}: {m.path}")]
-    out += [Check(WARN, f"flow.toml: {w}") for w in m.warnings]
+    out += [Check(WARN, f"ganymede.toml: {w}") for w in m.warnings]
     return out, m
 
 
@@ -75,10 +75,10 @@ def check_models(manifest: Optional[Manifest], env) -> Check:
     models = {**MODEL_ALIASES, **(manifest.models if manifest else {})}
     shown = []
     for alias in sorted(models):
-        override = env.get(f"FLOW_MODEL_{alias.upper()}")
+        override = env.get(f"GANYMEDE_MODEL_{alias.upper()}")
         shown.append(f"{alias}={override or models[alias]}" + (" (env)" if override else ""))
     return Check(OK, "models: " + ", ".join(shown),
-                 "if a model id is rejected by the API, change it in [models] or set FLOW_MODEL_<ALIAS>")
+                 "if a model id is rejected by the API, change it in [models] or set GANYMEDE_MODEL_<ALIAS>")
 
 
 def check_journal(path: Path) -> Check:
@@ -104,7 +104,7 @@ def check_journal(path: Path) -> Check:
 def check_host_mode(settings: HostSettings) -> Check:
     if settings.mode == "inprocess":
         return Check(WARN, "tools run inside the flow process (host mode \"inprocess\"): no isolation, no sandbox",
-                     'remove `mode = "inprocess"` from [host] in flow.toml unless you are debugging a tool')
+                     'remove `mode = "inprocess"` from [host] in ganymede.toml unless you are debugging a tool')
     return Check(OK, f"tools run in separate worker processes (timeout {settings.timeout:g}s, clean environment"
                      + (f", passing through {', '.join(settings.env)}" if settings.env else "") + ")")
 
@@ -121,7 +121,7 @@ def check_host_tools(program: N.Program, base_dirs, label: str, settings: Option
         for t in tools:
             if t.host_lang in ("ts", "js") and not (settings.node or shutil.which("node")):
                 out.append(Check(FAIL, f"{label}: tool `{t.name}` is a `{t.host_lang}` tool but Node.js was not found",
-                                 'install Node 22.6 or newer, or set `node = "path"` under [host] in flow.toml'))
+                                 'install Node 22.6 or newer, or set `node = "path"` under [host] in ganymede.toml'))
                 continue
             problem = bridge.probe(t)
             if problem is None:
@@ -129,7 +129,7 @@ def check_host_tools(program: N.Program, base_dirs, label: str, settings: Option
             else:
                 out.append(Check(FAIL, f"{label}: tool `{t.name}` -> {t.host_target} cannot be loaded: {problem}",
                                  "check the module path and that its folder is listed under [host] paths in "
-                                 "flow.toml (Python tools run in their own worker; set `python` there to use a venv)"))
+                                 "ganymede.toml (Python tools run in their own worker; set `python` there to use a venv)"))
     finally:
         bridge.close()
     return out
@@ -137,14 +137,14 @@ def check_host_tools(program: N.Program, base_dirs, label: str, settings: Option
 
 def check_flow_file(path: Path, parse_fn, root: Path, base_dirs, manifest: Optional[Manifest] = None,
                     settings: Optional[HostSettings] = None) -> list:
-    """Parse and check one .flow file, then verify its host tools can be imported."""
+    """Parse and check one .gmd file, then verify its host tools can be imported."""
     try:
         label = str(path.resolve().relative_to(root.resolve()))
     except ValueError:
         label = str(path)
     try:
         program = parse_fn(path.read_text(encoding="utf-8"))
-    except FlowSyntaxError as e:
+    except GanymedeSyntaxError as e:
         return [Check(FAIL, f"{label}: {e.diag.message} (line {e.diag.pos.line})", f"see `gmd check {label}`")]
     chk = Checker(program)
     diags = chk.run()
@@ -159,14 +159,14 @@ def check_flow_file(path: Path, parse_fn, root: Path, base_dirs, manifest: Optio
     absent = missing_prices(chk, manifest.prices if manifest else {}, manifest.models if manifest else None)
     if absent:
         out.append(Check(WARN, f"{label}: a cost budget needs a price for {', '.join(absent)}",
-                         f'add [prices."{absent[0]}"] with input and output (USD per million tokens) to flow.toml; '
+                         f'add [prices."{absent[0]}"] with input and output (USD per million tokens) to ganymede.toml; '
                          f"until then `run` refuses to start"))
     return out + check_host_tools(program, base_dirs, label, settings)
 
 
 def flow_files(root: Path) -> list:
-    return sorted(p for p in root.rglob("*.flow")
-                  if not any(part in (".flow", "node_modules", ".git", "__pycache__") for part in p.parts))
+    return sorted(p for p in root.rglob("*.gmd")
+                  if not any(part in (".ganymede", "node_modules", ".git", "__pycache__") for part in p.parts))
 
 
 def format_checks(checks: list) -> str:

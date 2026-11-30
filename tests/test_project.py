@@ -1,4 +1,4 @@
-"""Step 4 tests: flow.toml, `new`, `doctor`, error-message helpers, and the new CLI commands.
+"""Step 4 tests: ganymede.toml, `new`, `doctor`, error-message helpers, and the new CLI commands.
 
 Runs without Lark (the parse step is patched where a program is needed).
 Run:  python -m pytest tests/test_project.py     (or)    python tests/test_project.py
@@ -105,7 +105,7 @@ def test_template_is_clean_and_its_mock_answers_fit_its_types():
 
 # ---------- manifest ----------
 def write_manifest(d, text):
-    p = Path(d) / "flow.toml"
+    p = Path(d) / "ganymede.toml"
     p.write_text(text, encoding="utf-8")
     return p
 
@@ -125,7 +125,7 @@ def test_manifest_is_found_from_a_subfolder_and_missing_is_none():
         write_manifest(d, "")
         sub = Path(d) / "a" / "b"
         sub.mkdir(parents=True)
-        assert find_manifest(sub) == (Path(d) / "flow.toml").resolve()
+        assert find_manifest(sub) == (Path(d) / "ganymede.toml").resolve()
     with tmp() as d:
         found = find_manifest(Path(d))
         assert found is None or Path(d).resolve() not in found.parents      # no manifest inside this folder
@@ -142,17 +142,17 @@ def test_manifest_errors_and_warnings():
 
 
 def test_models_from_manifest_override_defaults_but_not_env_or_flag():
-    saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("FLOW_MODEL_")}
+    saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GANYMEDE_MODEL_")}
     try:
         agent = N.AgentDecl("a", [], T("Text"), model="fast", prompt="x")
         mk = lambda **kw: LiveEffects(Checker(N.Program([])), MockProvider({}), Tracer(enabled=False), **kw)  # noqa: E731
         assert mk()._model(agent) == "claude-haiku-5-5"
         assert mk(models={"fast": "mine"})._model(agent) == "mine"
         assert mk(models={"fast": "mine"}, model="forced")._model(agent) == "forced"
-        os.environ["FLOW_MODEL_FAST"] = "from-env"
+        os.environ["GANYMEDE_MODEL_FAST"] = "from-env"
         assert mk(models={"fast": "mine"})._model(agent) == "from-env"
     finally:
-        os.environ.pop("FLOW_MODEL_FAST", None)
+        os.environ.pop("GANYMEDE_MODEL_FAST", None)
         os.environ.update(saved)
 
 
@@ -161,10 +161,10 @@ def test_scaffold_creates_a_complete_project():
     with tmp() as d:
         target = Path(d) / "my-app"
         created = scaffold.create_project(target)
-        assert sorted(created) == [".gitignore", "README.md", "flow.toml", "mock.json", "src/main.flow"]
-        m = load_manifest(target / "flow.toml")
-        assert m.name == "my-app" and m.journal == ".flow/journal.db" and m.warnings == []
-        assert ".flow/" in (target / ".gitignore").read_text()
+        assert sorted(created) == [".gitignore", "README.md", "ganymede.toml", "mock.json", "src/main.gmd"]
+        m = load_manifest(target / "ganymede.toml")
+        assert m.name == "my-app" and m.journal == ".ganymede/journal.db" and m.warnings == []
+        assert ".ganymede/" in (target / ".gitignore").read_text()
         assert json.loads((target / "mock.json").read_text()) == scaffold.MOCK
         assert "gmd doctor" in (target / "README.md").read_text()
 
@@ -175,7 +175,7 @@ def test_scaffold_refuses_non_empty_dirs_and_bad_names():
         raises(scaffold.ScaffoldError, lambda: scaffold.create_project(Path(d)))
         raises(scaffold.ScaffoldError, lambda: scaffold.create_project(Path(d) / "new", name='bad"name'))
         scaffold.create_project(Path(d) / "ok", name="my app 2")                  # spaces are fine (quoted in TOML)
-        assert load_manifest(Path(d) / "ok" / "flow.toml").name == "my app 2"
+        assert load_manifest(Path(d) / "ok" / "ganymede.toml").name == "my app 2"
 
 
 # ---------- syntax-error helpers ----------
@@ -221,7 +221,7 @@ def test_environment_checks():
     assert "sk-x" not in doctor.check_api_key({"ANTHROPIC_API_KEY": "sk-x"}).text      # never echo the key
     missing = doctor.check_api_key({})
     assert missing.status == "warn" and "export" in missing.hint
-    assert "from-env" in doctor.check_models(None, {"FLOW_MODEL_FAST": "from-env"}).text
+    assert "from-env" in doctor.check_models(None, {"GANYMEDE_MODEL_FAST": "from-env"}).text
 
 
 def test_manifest_check_states():
@@ -255,19 +255,19 @@ def test_journal_check_reports_runs_waiting_for_a_human():
 def test_host_tool_check_finds_importable_and_broken_tools():
     mk = lambda target, lang="python": N.Program([N.ToolDecl("t", [P("path", "Text")], T("Text"), N.CapSpec([]),  # noqa: E731
                                                               host_lang=lang, host_target=target)])
-    assert doctor.check_host_tools(mk("tests.fake_tools:write"), [ROOT], "f.flow")[0].status == "ok"
-    bad_mod = doctor.check_host_tools(mk("no_such_module_xyz:f"), [ROOT], "f.flow")[0]
+    assert doctor.check_host_tools(mk("tests.fake_tools:write"), [ROOT], "f.gmd")[0].status == "ok"
+    bad_mod = doctor.check_host_tools(mk("no_such_module_xyz:f"), [ROOT], "f.gmd")[0]
     assert bad_mod.status == "fail" and "[host] paths" in bad_mod.hint
-    assert doctor.check_host_tools(mk("tests.fake_tools:nope"), [ROOT], "f.flow")[0].status == "fail"
-    assert doctor.check_host_tools(mk("m:f", lang="ts"), [ROOT], "f.flow")[0].status == "fail"   # no such module (or no Node)
+    assert doctor.check_host_tools(mk("tests.fake_tools:nope"), [ROOT], "f.gmd")[0].status == "fail"
+    assert doctor.check_host_tools(mk("m:f", lang="ts"), [ROOT], "f.gmd")[0].status == "fail"   # no such module (or no Node)
 
 
 def test_flow_file_check_summarises_a_program():
     with tmp() as d:
-        f = Path(d) / "a.flow"
+        f = Path(d) / "a.gmd"
         f.write_text("x")
         good = doctor.check_flow_file(f, lambda src: template_program(), Path(d), [ROOT])
-        assert [c.status for c in good] == ["ok"] and "a.flow: ok" in good[0].text
+        assert [c.status for c in good] == ["ok"] and "a.gmd: ok" in good[0].text
         broken = N.Program([N.FlowDecl("go", [], T("Text"), [N.Return(N.Ident("nope"))])])
         bad = doctor.check_flow_file(f, lambda src: broken, Path(d), [ROOT])
         assert bad[0].status == "fail" and "gmd check" in bad[0].hint
@@ -285,7 +285,7 @@ def test_cli_new_then_refuses_to_overwrite():
         target = os.path.join(d, "proj")
         code, out, _ = call_main("new", target)
         assert code == 0 and "src" in out and "--mock mock.json --yes" in out
-        assert os.path.exists(os.path.join(target, "src", "main.flow"))
+        assert os.path.exists(os.path.join(target, "src", "main.gmd"))
         code, _, _ = call_main("new", target)
         assert isinstance(code, str) and "not empty" in code
 
@@ -314,7 +314,7 @@ def test_cli_check_defaults_to_every_flow_file_in_the_project():
     try:
         with tmp() as d:
             call_main("new", os.path.join(d, "p"))
-            (Path(d) / "p" / "src" / "second.flow").write_text("x")
+            (Path(d) / "p" / "src" / "second.gmd").write_text("x")
             with chdir(os.path.join(d, "p")):
                 code, out, _ = call_main("check")
             assert code == 0 and out.count("──") == 2 and "1 flow" in out and "0 errors" in out
@@ -328,11 +328,11 @@ def test_cli_run_uses_the_manifest_for_journal_and_suggests_flow_names():
         with tmp() as d:
             proj = os.path.join(d, "p")
             call_main("new", proj)
-            src, mock = os.path.join(proj, "src", "main.flow"), os.path.join(proj, "mock.json")
+            src, mock = os.path.join(proj, "src", "main.gmd"), os.path.join(proj, "mock.json")
             with chdir(d):                                                       # run from OUTSIDE the project
                 code, out, _ = call_main("run", src, "triage", "charged twice", "--mock", mock, "--yes", "--quiet")
             assert code == 0 and out.startswith("Hi there")
-            assert os.path.exists(os.path.join(proj, ".flow", "journal.db"))     # journal path came from flow.toml
+            assert os.path.exists(os.path.join(proj, ".ganymede", "journal.db"))     # journal path came from ganymede.toml
             code, _, _ = call_main("run", src, "triag", "x", "--mock", mock)
             assert isinstance(code, str) and "Did you mean `triage`" in code
     finally:
@@ -344,7 +344,7 @@ def test_cli_run_without_a_key_points_at_doctor():
     saved = os.environ.pop("ANTHROPIC_API_KEY", None)
     try:
         with tmp() as d:
-            src = os.path.join(d, "a.flow")
+            src = os.path.join(d, "a.gmd")
             open(src, "w").write("x")
             code, _, _ = call_main("run", src, "triage", "hi")
             assert isinstance(code, str) and "doctor" in code and "ANTHROPIC_API_KEY" in code
@@ -364,13 +364,13 @@ def test_cli_suggests_a_close_run_id():
 
 
 def test_doctor_checks_each_file_with_its_own_manifest_and_tool_folder():
-    """A file in a subfolder with its own flow.toml and tools must not be judged by the folder doctor started in."""
+    """A file in a subfolder with its own ganymede.toml and tools must not be judged by the folder doctor started in."""
     with tmp() as d:
         sub = Path(d) / "app"
         sub.mkdir()
-        (sub / "flow.toml").write_text('[prices."claude-sonnet-5-5"]\ninput = 1\noutput = 1\n', encoding="utf-8")
+        (sub / "ganymede.toml").write_text('[prices."claude-sonnet-5-5"]\ninput = 1\noutput = 1\n', encoding="utf-8")
         (sub / "doctor_regression_tools.py").write_text("def read(path):\n    return path\n", encoding="utf-8")
-        flow_file = sub / "a.flow"
+        flow_file = sub / "a.gmd"
         flow_file.write_text("x")
         program = N.Program([
             N.ToolDecl("fs.read", [P("path", "Text")], T("Text"), N.CapSpec([N.Cap("fs.read")]),
@@ -392,11 +392,11 @@ def test_a_broken_manifest_next_to_a_file_is_reported_not_raised():
     with tmp() as d:
         sub = Path(d) / "app"
         sub.mkdir()
-        (sub / "flow.toml").write_text("= broken", encoding="utf-8")
-        f = sub / "a.flow"
+        (sub / "ganymede.toml").write_text("= broken", encoding="utf-8")
+        f = sub / "a.gmd"
         f.write_text("x")
         checks = cli._doctor_file_checks(f, Path(d))
-        assert len(checks) == 1 and checks[0].status == "fail" and "flow.toml" in checks[0].hint
+        assert len(checks) == 1 and checks[0].status == "fail" and "ganymede.toml" in checks[0].hint
 
 
 if __name__ == "__main__":

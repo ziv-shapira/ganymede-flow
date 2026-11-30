@@ -1,4 +1,4 @@
-.flow/
+.ganymede/
 __pycache__/
 *.pyc
 *.egg-info/

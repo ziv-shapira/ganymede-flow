@@ -1,4 +1,4 @@
-"""Ganymede: typed agent workflows in the Flow language, with declared capabilities, budgets, and runs that
+"""Ganymede: typed agent workflows in a small language of their own, with declared capabilities, budgets, and runs that
 pause and resume.
 
     import ganymede_flow
@@ -9,7 +9,7 @@ See ganymede_flow/api.py for the Python API, or run `gmd --help` for the command
 """
 __version__ = "0.8.0"
 
-_API = ("load", "run", "Project", "RunResult", "FlowCheckError", "FlowUsageError", "RunFailed")
+_API = ("load", "run", "Project", "RunResult", "GanymedeCheckError", "GanymedeUsageError", "RunFailed")
 __all__ = ["__version__", *_API]
 
 

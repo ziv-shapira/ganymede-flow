@@ -26,7 +26,7 @@ from ganymede_flow import nodes as N  # noqa: E402
 from ganymede_flow.diagnostics import Diagnostic  # noqa: E402
 from ganymede_flow_cli.httpapi import Auth, make_server  # noqa: E402
 from ganymede_flow.journal import Journal  # noqa: E402
-from ganymede_flow.parser import FlowSyntaxError  # noqa: E402
+from ganymede_flow.parser import GanymedeSyntaxError  # noqa: E402
 from ganymede_flow.project import HookConfig, ScheduleConfig, ServeConfig, load_manifest  # noqa: E402
 from ganymede_flow.providers import MockProvider  # noqa: E402
 from ganymede_flow_cli.serve import Scheduler, Service, ServiceError  # noqa: E402
@@ -50,7 +50,7 @@ class Fixture:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name).resolve()
         (self.root / "src").mkdir()
-        (self.root / "src" / "main.flow").write_text("// content is irrelevant: parse is injected", encoding="utf-8")
+        (self.root / "src" / "main.gmd").write_text("// content is irrelevant: parse is injected", encoding="utf-8")
         self.script = script if script is not None else URGENT
         self.program = program or template_program()
         self.journal = Journal(self.root / "journal.db")
@@ -61,7 +61,7 @@ class Fixture:
 
     def _parse(self, source):
         if "BROKEN" in source:
-            raise FlowSyntaxError(Diagnostic("error", "E000", "syntax error: unexpected `BROKEN`", N.Pos(1, 1)))
+            raise GanymedeSyntaxError(Diagnostic("error", "E000", "syntax error: unexpected `BROKEN`", N.Pos(1, 1)))
         return self.program
 
     def add_file(self, rel, text="x"):
@@ -146,12 +146,12 @@ def test_serve_section_of_flow_toml():
 # ====================================================================== the flows a project serves
 def test_lists_served_flows_and_reports_files_that_do_not_parse():
     with Fixture() as fx:
-        fx.add_file("src/bad.flow", "BROKEN")
+        fx.add_file("src/bad.gmd", "BROKEN")
         out = fx.service.flows()
-        assert [(f["name"], f["file"]) for f in out["flows"]] == [("triage", os.path.join("src", "main.flow"))]
+        assert [(f["name"], f["file"]) for f in out["flows"]] == [("triage", os.path.join("src", "main.gmd"))]
         assert out["flows"][0]["params"] == [{"name": "message", "type": "Text"}]
         assert out["flows"][0]["budget"] == {"calls": "10"}
-        assert out["files_with_errors"][0]["file"].endswith("bad.flow")
+        assert out["files_with_errors"][0]["file"].endswith("bad.gmd")
         assert "BROKEN" in out["files_with_errors"][0]["errors"][0]
 
 
@@ -159,12 +159,12 @@ def test_unknown_ambiguous_and_out_of_project_flows_are_clear_errors():
     with Fixture() as fx:
         e = raises_service(404, lambda: fx.service.start("triag", ["x"]))
         assert "Did you mean `triage`" in e.message
-        fx.add_file("src/other.flow")
+        fx.add_file("src/other.gmd")
         e = raises_service(409, lambda: fx.service.start("triage", ["x"]))
         assert "`file`" in e.message
-        assert fx.service.start("triage", ["x"], file=os.path.join("src", "main.flow"))["status"] in (
+        assert fx.service.start("triage", ["x"], file=os.path.join("src", "main.gmd"))["status"] in (
             "queued", "running", "suspended")
-        raises_service(400, lambda: fx.service.start("triage", ["x"], file=os.path.join("..", "elsewhere.flow")))
+        raises_service(400, lambda: fx.service.start("triage", ["x"], file=os.path.join("..", "elsewhere.gmd")))
         fx.wait()
 
 
@@ -289,7 +289,7 @@ def hook_fixture(program=None, flow="triage", script=ROUTINE):
 
 
 def signed(body: bytes):
-    return {"x-flow-signature": Service.sign(SECRET, body)}
+    return {"x-ganymede-signature": Service.sign(SECRET, body)}
 
 
 def test_a_signed_webhook_starts_a_run_with_the_body_as_the_single_text_argument():
@@ -303,8 +303,8 @@ def test_a_signed_webhook_starts_a_run_with_the_body_as_the_single_text_argument
 def test_webhooks_reject_bad_signatures_before_doing_anything():
     with Env(TICKET_SECRET=SECRET), hook_fixture() as fx:
         body = b"hello"
-        for headers in ({}, {"x-flow-signature": "sha256=" + "0" * 64}, {"x-flow-signature": Service.sign("wrong", body)},
-                        {"x-flow-signature": Service.sign(SECRET, b"different body")}, {"x-flow-signature": "é"}):
+        for headers in ({}, {"x-ganymede-signature": "sha256=" + "0" * 64}, {"x-ganymede-signature": Service.sign("wrong", body)},
+                        {"x-ganymede-signature": Service.sign(SECRET, b"different body")}, {"x-ganymede-signature": "é"}):
             assert raises_service(401, lambda: fx.service.trigger_hook("ticket", body, headers)).code == "bad_signature"
         assert fx.journal.list_runs() == []
         raises_service(404, lambda: fx.service.trigger_hook("nope", body, signed(body)))
@@ -526,11 +526,11 @@ def test_http_webhook_uses_the_signature_not_the_token():
     cfg = ServeConfig(hooks=[HookConfig("ticket", "triage", "TICKET_SECRET")])
     with Env(TICKET_SECRET=SECRET), Api(script=ROUTINE, config=cfg) as api:
         body = b"printer is on fire"
-        sig = {"X-Flow-Signature": Service.sign(SECRET, body)}
+        sig = {"X-Ganymede-Signature": Service.sign(SECRET, body)}
         status, run, _ = api.request("POST", "/hooks/ticket", raw=body, headers=sig)       # no bearer token needed
         assert status == 202 and run["trigger"] == "hook:ticket"
         assert api.request("POST", "/hooks/ticket", raw=body, token=ADMIN)[0] == 401        # a token is not a signature
-        assert api.request("POST", "/hooks/ticket", raw=body, headers={"X-Flow-Signature": "sha256=00"})[0] == 401
+        assert api.request("POST", "/hooks/ticket", raw=body, headers={"X-Ganymede-Signature": "sha256=00"})[0] == 401
         api.fx.wait()
 
 
@@ -605,8 +605,8 @@ def test_cli_serve_will_not_start_with_a_hook_whose_secret_is_missing():
     try:
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "src").mkdir()
-            (Path(d) / "src" / "main.flow").write_text("x")
-            (Path(d) / "flow.toml").write_text('[[serve.hooks]]\nname = "t"\nflow = "triage"\n'
+            (Path(d) / "src" / "main.gmd").write_text("x")
+            (Path(d) / "ganymede.toml").write_text('[[serve.hooks]]\nname = "t"\nflow = "triage"\n'
                                                'secret_env = "DEFINITELY_UNSET_SECRET"\n')
             (Path(d) / "mock.json").write_text("{}")
             code, _, err = call_main("serve", d, "--port", "0", "--mock", str(Path(d) / "mock.json"))

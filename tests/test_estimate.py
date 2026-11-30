@@ -216,7 +216,7 @@ def patched(program):
 def new_project(d):
     proj = os.path.join(d, "p")
     call_main("new", proj)
-    return proj, os.path.join(proj, "src", "main.flow"), os.path.join(proj, "mock.json")
+    return proj, os.path.join(proj, "src", "main.gmd"), os.path.join(proj, "mock.json")
 
 
 def test_cli_estimate_prints_the_breakdown():
@@ -251,12 +251,12 @@ def test_cli_run_refuses_a_cost_budget_without_prices_then_runs_once_they_exist(
             proj, src, mock = new_project(d)
             code, _, err = call_main("run", src, "triage", "charged twice", "--mock", mock, "--yes", "--quiet")
             assert code == 1 and '[prices."claude-sonnet-5-5"]' in err and "USD per million tokens" in err
-            assert not os.path.exists(os.path.join(proj, ".flow"))                      # nothing ran, no journal
-            with open(os.path.join(proj, "flow.toml"), "a", encoding="utf-8") as f:
+            assert not os.path.exists(os.path.join(proj, ".ganymede"))                      # nothing ran, no journal
+            with open(os.path.join(proj, "ganymede.toml"), "a", encoding="utf-8") as f:
                 f.write('\n[prices."claude-sonnet-5-5"]\ninput = 3\noutput = 15\n')
             code, out, err = call_main("run", src, "triage", "charged twice", "--mock", mock, "--yes")
             assert code == 0 and out.startswith("Hi there") and "$0.00" in err          # the trace reports real cost
-            code, out, _ = call_main("show", re_run_id(err), "--journal", os.path.join(proj, ".flow", "journal.db"))
+            code, out, _ = call_main("show", re_run_id(err), "--journal", os.path.join(proj, ".ganymede", "journal.db"))
             assert "cost" in out and "$0.00" in out
     finally:
         cli.parse = original
@@ -274,10 +274,10 @@ def test_cli_run_exits_7_when_a_budget_stops_it():
             proj, src, mock = new_project(d)
             code, out, err = call_main("run", src, "triage", "charged twice", "--mock", mock, "--yes")
             assert code == 7 and out == "" and "budget exceeded" in err and "calls" in err
-            code, out, _ = call_main("show", re_run_id(err), "--journal", os.path.join(proj, ".flow", "journal.db"))
+            code, out, _ = call_main("show", re_run_id(err), "--journal", os.path.join(proj, ".ganymede", "journal.db"))
             assert "breach" in out and "budget" in out
             code2, _, _ = call_main("resume", re_run_id(err), "--mock", mock, "--quiet",
-                                    "--journal", os.path.join(proj, ".flow", "journal.db"))
+                                    "--journal", os.path.join(proj, ".ganymede", "journal.db"))
             assert code2 == 2                                                          # failed deterministically: no resume
     finally:
         cli.parse = original
@@ -296,12 +296,12 @@ def test_run_options_carry_manifest_limits_and_prices():
 
 def test_doctor_warns_when_a_cost_budget_has_no_price():
     with tmp() as d:
-        f = Path(d) / "a.flow"
+        f = Path(d) / "a.gmd"
         f.write_text("x")
         program = budgeted_template({"cost": "$1.00"})
         checks = doctor.check_flow_file(f, lambda src: program, Path(d), [ROOT])
         warn = [c for c in checks if c.status == "warn"]
-        assert warn and "price" in warn[0].text and "flow.toml" in warn[0].hint
+        assert warn and "price" in warn[0].text and "ganymede.toml" in warn[0].hint
         m = load_manifest(write_manifest(d, '[prices."claude-sonnet-5-5"]\ninput = 1\noutput = 1\n'))
         assert not [c for c in doctor.check_flow_file(f, lambda src: program, Path(d), [ROOT], m)
                     if c.status == "warn"]

@@ -24,7 +24,7 @@ from ganymede_flow.host import HostSettings, settings_for
 from .httpapi import Auth, make_server
 from ganymede_flow.estimate import EstimateConfig, Estimator, budget_diagnostics, format_estimate, missing_prices
 from ganymede_flow.journal import Journal, loads
-from ganymede_flow.parser import FlowSyntaxError, MissingDependency, parse
+from ganymede_flow.parser import GanymedeSyntaxError, MissingDependency, parse
 from ganymede_flow.project import Manifest, ManifestError, ServeConfig, discover
 from ganymede_flow.providers import AnthropicProvider, MockProvider
 from ganymede_flow.runner import RunOptions, resume_run, start_run
@@ -35,7 +35,7 @@ from ganymede_flow.typeops import TypeEnv, ValidationError
 from ganymede_flow.values import short, to_jsonable
 
 CAP_CODES = {"E031", "E032", "E033", "E034", "E063"}
-DEFAULT_JOURNAL = ".flow/journal.db"
+DEFAULT_JOURNAL = ".ganymede/journal.db"
 VERSION_LINE = f"gmd {__version__} (ganymede-flow {ENGINE_VERSION})"
 
 
@@ -89,7 +89,7 @@ def _load(path: Path):
     source = path.read_text(encoding="utf-8")
     try:
         program = parse(source)
-    except FlowSyntaxError as e:
+    except GanymedeSyntaxError as e:
         print(render(e.diag, source, str(path)))
         return None
     chk = Checker(program)
@@ -125,20 +125,20 @@ def cmd_new(args) -> int:
         print(f"  {rel}")
     p = _prog()
     print(f"\nNext:\n  cd {target}\n  {p} doctor\n"
-          f'  {p} run src/main.flow triage "I was charged twice!" --mock mock.json --yes\n'
+          f'  {p} run src/main.gmd triage "I was charged twice!" --mock mock.json --yes\n'
           f"\n(no API key needed for that last one; see README.md for the real thing)")
     return 0
 
 
 # ---------------------------------------------------------------- doctor
 def _doctor_file_checks(f: Path, root: Path) -> list:
-    """Check one .flow file exactly as `run` would see it: the manifest nearest to the file (not just the one
+    """Check one .gmd file exactly as `run` would see it: the manifest nearest to the file (not just the one
     above the folder doctor was started in) and the same host-tool search path."""
     here = f.resolve().parent
     try:
         manifest = discover(here)
     except ManifestError as e:
-        return [Check(FAIL, f"{f}: {e}", "fix the flow.toml nearest to this file")]
+        return [Check(FAIL, f"{f}: {e}", "fix the ganymede.toml nearest to this file")]
     base = (manifest.host_dirs() if manifest else []) + [here, here.parent, Path.cwd()]
     return check_flow_file(f, parse, root, base, manifest, _host_settings(manifest, here))
 
@@ -158,9 +158,9 @@ def cmd_doctor(args) -> int:
     files = flow_files(root)
     lark_ok = next(c for c in checks if c.text.startswith("lark")).status != FAIL
     if not files:
-        checks.append(Check("warn", f"no .flow files found under {root}", "create one, or run `gmd new`"))
+        checks.append(Check("warn", f"no .gmd files found under {root}", "create one, or run `gmd new`"))
     elif not lark_ok:
-        checks.append(Check("warn", f"{_plural(len(files), '.flow file')} found but not checked (needs lark)"))
+        checks.append(Check("warn", f"{_plural(len(files), '.gmd file')} found but not checked (needs lark)"))
     else:
         for f in files:
             checks += _doctor_file_checks(f, root)
@@ -201,7 +201,7 @@ def cmd_check(args) -> int:
         root = manifest.root if manifest else Path.cwd()
         files = flow_files(root)
         if not files:
-            print(f"no .flow files found under {root}", file=sys.stderr)
+            print(f"no .gmd files found under {root}", file=sys.stderr)
             return 1
     code = 0
     for i, path in enumerate(files):
@@ -285,7 +285,7 @@ def cmd_run(args) -> int:
                             args.model)
     if absent:
         print("not running: a budget limits `cost`, but no price is configured for: " + ", ".join(absent) +
-              "\nAdd it to flow.toml (USD per million tokens, from your provider's pricing page):\n",
+              "\nAdd it to ganymede.toml (USD per million tokens, from your provider's pricing page):\n",
               file=sys.stderr)
         for m in absent:
             print(f'[prices."{m}"]\ninput = <price>\noutput = <price>\n', file=sys.stderr)
@@ -328,7 +328,7 @@ def cmd_resume(args) -> int:
     def loader(source: str):
         try:
             chk = Checker(parse(source))
-        except FlowSyntaxError as e:
+        except GanymedeSyntaxError as e:
             raise SystemExit(f"stored source no longer parses: {e.diag.message}")
         if any(d.is_error for d in chk.run()):
             raise SystemExit("stored source has check errors; this run cannot be resumed")
@@ -503,7 +503,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="command")
 
     def journal_opt(p):
-        p.add_argument("--journal", help=f"journal database (default: from flow.toml, else {DEFAULT_JOURNAL})")
+        p.add_argument("--journal", help=f"journal database (default: from ganymede.toml, else {DEFAULT_JOURNAL})")
 
     n = sub.add_parser("new", help="create a project that runs with just an API key (or --mock)")
     n.add_argument("path")
@@ -514,7 +514,7 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("path", nargs="?", default=".", help="project folder (default: current)")
     d.set_defaults(fn=cmd_doctor)
 
-    c = sub.add_parser("check", help="statically check .flow files (default: every one in the project)")
+    c = sub.add_parser("check", help="statically check .gmd files (default: every one in the project)")
     c.add_argument("files", nargs="*")
     c.set_defaults(fn=cmd_check)
 
@@ -523,8 +523,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sv = sub.add_parser("serve", help="run an HTTP API, webhooks and schedules for this project")
     sv.add_argument("path", nargs="?", default=".", help="project folder (default: current)")
-    sv.add_argument("--host", help="address to bind (default: from flow.toml, else 127.0.0.1)")
-    sv.add_argument("--port", type=int, help="port (default: from flow.toml, else 8787; 0 picks a free one)")
+    sv.add_argument("--host", help="address to bind (default: from ganymede.toml, else 127.0.0.1)")
+    sv.add_argument("--port", type=int, help="port (default: from ganymede.toml, else 8787; 0 picks a free one)")
     sv.add_argument("--mock", metavar="FILE", help="scripted agent responses instead of calling a model")
     sv.add_argument("--no-auth", action="store_true", help="no bearer token (loopback only; for local experiments)")
     journal_opt(sv)

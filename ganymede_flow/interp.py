@@ -1,4 +1,4 @@
-"""Tree-walking interpreter for checked Flow programs.
+"""Tree-walking interpreter for checked Ganymede programs.
 
 It only does control flow and data. Anything with side effects or nondeterminism
 (agents, tools, human approval) is delegated to an `Effects` object.
