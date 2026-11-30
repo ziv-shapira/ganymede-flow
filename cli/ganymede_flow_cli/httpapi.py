@@ -1,6 +1,6 @@
 """The HTTP face of `gmd serve` (standard library only).
 
-    GET  /health                    no auth
+    GET  /health                    no auth   {"status": "ok", "api": "1", "version": "<gmd version>"}
     GET  /flows                     admin
     GET  /runs?status=&limit=       admin
     POST /runs                      admin     {"flow": "triage", "args": [...] | {...}, "file": "src/x.gmd"?}
@@ -13,6 +13,8 @@
 Two bearer tokens, two roles. The approver token can read a run and answer its pending approval, and nothing
 else: it cannot start runs or resume them. There is no CORS and no TLS here; bind to loopback and put a
 reverse proxy in front of anything you expose.
+
+This is a public contract, documented in docs/http-api.md; tests/test_public_api.py keeps the two in step.
 """
 from __future__ import annotations
 
@@ -25,8 +27,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 from urllib.parse import parse_qs, urlparse
 
+from . import __version__
 from .serve import Service, ServiceError
 
+API_VERSION = "1"            # the HTTP contract in docs/http-api.md; GET /health reports it
 ADMIN, APPROVER = "admin", "approver"
 DRAIN_EXTRA = 64 * 1024     # an oversized body up to max_body + this is still read and discarded before replying
 
@@ -181,7 +185,7 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
         def _handle(self, method, url, match, role):
             path = url.path
             if path == "/health":
-                return 200, {"status": "ok"}
+                return 200, {"status": "ok", "api": API_VERSION, "version": __version__}
             if path == "/flows":
                 return 200, service.flows()
             if path == "/runs" and method == "GET":

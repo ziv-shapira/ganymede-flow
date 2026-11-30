@@ -59,6 +59,7 @@ from pathlib import Path
 from typing import Optional
 
 from .budget import Price, _parse_one
+from .errors import GanymedeError
 
 try:
     import tomllib
@@ -76,8 +77,8 @@ KNOWN_KEYS = {"project": {"name", "language"}, "run": {"journal", *RUN_LIMITS}, 
               "estimate": set(ESTIMATE_KEYS)}
 
 
-class ManifestError(Exception):
-    pass
+class ManifestError(GanymedeError):
+    """ganymede.toml is missing a required value, has a wrong type, or cannot be read."""
 
 
 @dataclass

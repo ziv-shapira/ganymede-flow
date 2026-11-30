@@ -5,11 +5,13 @@ pause and resume.
     with ganymede_flow.load("my-app") as app:
         r = app.run("triage", "I was charged twice!")
 
-See ganymede_flow/api.py for the Python API, or run `gmd --help` for the command line.
+The public Python API is exactly the names in __all__, documented in docs/python-api.md. Every submodule
+(ganymede_flow.parser, .journal, ...) is internal and may change in any release.
 """
 __version__ = "0.8.0"
 
-_API = ("load", "run", "Project", "RunResult", "GanymedeCheckError", "GanymedeUsageError", "RunFailed")
+_API = ("load", "run", "Project", "RunResult", "GanymedeError", "GanymedeCheckError", "GanymedeUsageError",
+        "RunFailed")
 __all__ = ["__version__", *_API]
 
 

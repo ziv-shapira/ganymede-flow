@@ -1,0 +1,202 @@
+# HTTP API, version 1
+
+`gmd serve` runs a project's flows behind a small JSON-over-HTTP API, with webhooks and schedules. This page
+is the contract: what is listed here is kept stable within API version 1, and anything not listed (response
+headers other than those below, log output, the order of keys) may change in any release.
+
+`GET /health` reports the API version, so a client can check it before relying on anything else.
+
+## Versioning
+
+- **Within version 1, changes are additive only.** Releases may add endpoints, optional request fields,
+  response fields and error codes. Clients must ignore response fields they do not know, and must treat an
+  unknown error `code` like any other error with the same HTTP status.
+- **Anything else is a new version.** Removing or renaming an endpoint or field, changing a field's type or
+  meaning, making an optional field required, or changing which token may call an endpoint. A new version is
+  served under a `/v2/` prefix, while the unprefixed version 1 paths keep working for at least one minor
+  release after version 2 ships.
+- **Error `message` text is for people.** It can improve in any release; match on `code`.
+
+## Authentication
+
+Every endpoint except `/health` and `/hooks/{name}` needs `Authorization: Bearer <token>`. There are two
+tokens, set in the environment of the `gmd serve` process:
+
+| Role | Token from | Can |
+|---|---|---|
+| admin | `GANYMEDE_SERVE_TOKEN` (or `[serve] token_env`) | everything below |
+| approver | `GANYMEDE_APPROVER_TOKEN` (or `[serve] approver_token_env`) | read a run and answer its approval, nothing else |
+
+A missing or wrong token is `401 unauthorized`; a valid token for the wrong role is `403 forbidden`. Webhooks
+authenticate with a signature instead (see [Webhooks](#webhooks)).
+
+The server speaks plain HTTP with no CORS headers. It binds to `127.0.0.1` by default; put a reverse proxy
+with TLS in front of anything you expose.
+
+## Endpoints
+
+| Method and path | Role | Success |
+|---|---|---|
+| `GET /health` | none | `200` |
+| `GET /flows` | admin | `200` |
+| `GET /runs` | admin | `200` |
+| `POST /runs` | admin | `202`, or `200` for a repeated `Idempotency-Key` |
+| `GET /runs/{run_id}` | admin, approver | `200` |
+| `POST /runs/{run_id}/approve` | admin, approver | `202` |
+| `POST /runs/{run_id}/resume` | admin | `202` |
+| `POST /hooks/{name}` | signature | `202` (a repeated delivery also gets `202`, with `"duplicate": true`) |
+
+`{run_id}` looks like `run_` followed by 8 hex digits. Request bodies are JSON objects with
+`Content-Length` (chunked bodies are refused with `411`), at most `[serve] max_body_bytes` (default 1 MB).
+
+### `GET /health`
+
+```json
+{"status": "ok", "api": "1", "version": "0.8.0"}
+```
+
+`api` is this contract's version; `version` is the `gmd` release.
+
+### `GET /flows`
+
+The flows in files that check cleanly, and the files that do not.
+
+```json
+{
+  "flows": [
+    {"name": "triage", "file": "src/main.gmd",
+     "params": [{"name": "message", "type": "Text"}],
+     "budget": {"calls": "10"}}
+  ],
+  "files_with_errors": [{"file": "src/broken.gmd", "errors": ["unknown type `Tiket`"]}]
+}
+```
+
+- `file` is relative to the project folder, with the server's path separator.
+- `type` is the parameter's type as written, with union alternatives joined by ` | `.
+- `budget` is `null` when the flow has none. Its values are the budget's text as written in the source.
+- `errors` holds the message of each error (run `gmd check` for codes and locations).
+
+### `GET /runs?status=&limit=`
+
+Most recent first. `status` filters by run status; `limit` defaults to 50 and is clamped to 1–500.
+
+```json
+{"runs": [{"run_id": "run_1a2b3c4d", "flow": "triage", "status": "done", "trigger": "api",
+           "created": "2026-11-30T21:28:49+00:00", "updated": "2026-11-30T21:28:50+00:00"}]}
+```
+
+### `POST /runs`
+
+```json
+{"flow": "triage", "args": ["I was charged twice!"], "file": "src/main.gmd"}
+```
+
+- `flow` is required. `args` is a list in parameter order or an object keyed by parameter name, and
+  defaults to `[]`. `file` is needed only when two files define a flow with the same name.
+- An `Idempotency-Key` header makes retries safe: a key already used returns that run with `200` and
+  `"duplicate": true` instead of starting another.
+- The response is a [run summary](#run-summary) with status `queued`. The run continues in the background;
+  poll `GET /runs/{run_id}` to follow it.
+
+### `GET /runs/{run_id}`
+
+A [run summary](#run-summary) plus its steps:
+
+```json
+{"steps": [{"step": "0", "sub": 0, "kind": "agent", "name": "classify", "status": "ok",
+            "tokens_in": 53, "tokens_out": 27, "cost_micro_usd": 0, "duration_ms": 412, "error": null}]}
+```
+
+`step` is a path like `"0"` or `"3.1.0"` (inside a `par`); `sub` > 0 marks a tool call an agent made during
+that step. `error` is set only for steps with status `error` or `breach`.
+
+### `POST /runs/{run_id}/approve`
+
+```json
+{"approved": true}
+```
+
+Answers the approval a `suspended` run is waiting for, and continues it in the background. `approved` must be
+a boolean. Who answered (admin or approver) is recorded in the journal.
+
+### `POST /runs/{run_id}/resume`
+
+```json
+{"rerun": false}
+```
+
+Continues a run whose status is `error` or `interrupted`. Finished steps are replayed, not re-run.
+`rerun: true` also re-runs a tool call that was interrupted midway and is not marked `idempotent`. The body is
+optional. Use `approve`, not `resume`, for a `suspended` run.
+
+### Run summary
+
+The body of `POST /runs`, `approve`, `resume`, hooks, and the top of `GET /runs/{run_id}`:
+
+```json
+{
+  "run_id": "run_1a2b3c4d", "flow": "triage", "status": "suspended", "trigger": "api",
+  "file": "/srv/app/src/main.gmd",
+  "created": "2026-11-30T21:28:49+00:00", "updated": "2026-11-30T21:28:50+00:00",
+  "args": {"message": "I was charged twice!"},
+  "result": null, "error": null,
+  "awaiting": {"step": "1", "kind": "approval", "asking": {"category": "billing", "urgency": "urgent"}}
+}
+```
+
+- `status` is one of `queued`, `running`, `suspended`, `done`, `failed`, `error`, `interrupted`. `done` and
+  `failed` are final; `error` and `interrupted` can be resumed; `suspended` waits for `approve`.
+- `trigger` says what started it: `api`, `hook:<name>`, `schedule:<name>`, `cli`, or `recovery`.
+- `file` is the absolute path of the `.gmd` file on the server.
+- `result` is the flow's return value once `done`. `error` explains a run that stopped without one.
+- `awaiting` is present only while `suspended`. `asking` is the value passed to `human.approve`.
+- Times are ISO 8601 in UTC, to the second.
+
+## Webhooks
+
+`[[serve.hooks]]` in `ganymede.toml` defines `POST /hooks/{name}`, which starts that hook's flow.
+
+- **Signature.** Send `X-Ganymede-Signature: sha256=<hex>`, the HMAC-SHA256 of the raw body keyed with the
+  secret in the hook's `secret_env`. `X-Hub-Signature-256` is accepted too, so GitHub webhooks work as they
+  are. A missing or wrong signature is `401 bad_signature`. Hooks are never unsigned.
+- **Body.** If the flow takes a single `Text` parameter, the whole body is that argument. Otherwise the body
+  must be a JSON object keyed by parameter name.
+- **Retries.** The first of `Idempotency-Key`, `X-Delivery-Id`, `X-Request-Id` or `X-GitHub-Delivery` is used
+  as an idempotency key, so a redelivered webhook does not start a second run: it gets the first run's
+  summary back with `"duplicate": true`.
+
+## Errors
+
+Every error is JSON with a stable `code`:
+
+```json
+{"error": {"code": "unknown_flow", "message": "no served flow named `triag`. Did you mean `triage`?"}}
+```
+
+| Status | Code | Meaning |
+|---|---|---|
+| 400 | `bad_request` | A required field is missing or has the wrong type. |
+| 400 | `bad_json` | The body is not a JSON object. |
+| 400 | `bad_length` | `Content-Length` is missing or invalid. |
+| 400 | `bad_query` | A query parameter is malformed (e.g. `limit`). |
+| 400 | `bad_args` | The flow's arguments do not match its parameters or types. |
+| 400 | `bad_file` | `file` is outside the project folder. |
+| 400 | `bad_body` | A webhook body is not UTF-8, or not the JSON object the flow needs. |
+| 401 | `unauthorized` | No valid bearer token. |
+| 401 | `bad_signature` | A webhook's signature is missing or wrong. |
+| 403 | `forbidden` | The token's role cannot call this endpoint. |
+| 404 | `not_found` | No such endpoint. |
+| 404 | `unknown_flow` | No served flow has that name. |
+| 404 | `unknown_run` | No run has that id. |
+| 404 | `unknown_hook` | No hook has that name. |
+| 405 | `method_not_allowed` | The path exists, but not with this method. |
+| 409 | `ambiguous_flow` | Several files define that flow; pass `file`. |
+| 409 | `run_busy` | The run is being worked on right now; retry shortly. |
+| 409 | `not_awaiting_approval` | `approve` on a run that is not waiting for one. |
+| 409 | `not_resumable` | `resume` on a run that is not `error` or `interrupted`. |
+| 411 | `length_required` | The body was sent chunked; send `Content-Length`. |
+| 413 | `too_large` | The body is larger than `max_body_bytes`. |
+| 422 | `missing_prices` | A flow has a `cost` budget, but a model it uses has no price configured. |
+| 500 | `hook_misconfigured` | The server does not have the hook's secret. |
+| 500 | `internal_error` | A bug. Details go to the server log, never to the client. |

@@ -1,0 +1,115 @@
+# Python API
+
+The `ganymede-flow` package can run projects from Python, with the same checks, budgets, journal and sandbox as
+`gmd run`.
+
+```python
+import ganymede_flow
+
+with ganymede_flow.load("my-app") as app:
+    r = app.run("triage", "I was charged twice!")
+    if r.suspended:                                  # waiting at human.approve
+        print(r.awaiting["asking"])
+        r = app.resume(r.run_id, approve=True)
+    print(r.status, r.result)
+```
+
+## What is public
+
+**The public API is exactly the names in `ganymede_flow.__all__`**, with the members listed on this page:
+
+`load`, `run`, `Project`, `RunResult`, `GanymedeError`, `GanymedeCheckError`, `GanymedeUsageError`,
+`RunFailed`, `__version__`
+
+Everything else is internal and can change in any release, including:
+- every submodule (`ganymede_flow.parser`, `.checker`, `.journal`, `.runner`, ...)
+- any name starting with `_`
+- any attribute of `Project` not listed below
+- the whole `ganymede_flow_cli` package
+
+Use the documented `gmd` commands and the [HTTP API](http-api.md) instead of importing the CLI.
+
+### Compatibility
+
+- **Patch releases** (0.8.x) do not change the public API.
+- **Before 1.0**, a minor release (0.9) may change it. Any such change is listed in the release notes, and a
+  name being removed first keeps working for one minor release with a `DeprecationWarning`.
+- **From 1.0**, public names and their parameters are only added to, never removed or changed incompatibly,
+  until 2.0. New keyword parameters always have defaults.
+
+## Functions
+
+### `load(path=".", **options) -> Project`
+
+Opens a project folder, or a single `.gmd` file, and its journal. Use it as a context manager, or call
+`close()`. The options are those of `Project`.
+
+### `run(path, flow, *args, auto_approve=False, file=None, **options_and_kwargs)`
+
+Runs a flow once and returns its result. Raises `RunFailed` if the run does not finish, including when it
+stops for a person and `auto_approve` is false.
+- `api_key`, `provider`, `mock`, `journal`, `model` and `trace` are passed to `Project`.
+- Any other keyword arguments are the flow's own arguments, by name.
+
+## `Project(path=".", *, api_key=None, provider=None, mock=None, journal=None, model=None, trace=False)`
+
+| Option | Meaning |
+|---|---|
+| `path` | A project folder (its `ganymede.toml` is found as `gmd` finds it) or a single `.gmd` file. |
+| `api_key` | The Anthropic API key. Defaults to `ANTHROPIC_API_KEY`. |
+| `mock` | Scripted model answers instead of a model: a dict, or the path of a JSON file, as for `gmd run --mock`. |
+| `provider` | **Experimental.** An object that answers model calls in place of the built-in provider. Its interface is internal and may change in a minor release. |
+| `journal` | The journal file, or `":memory:"`. Defaults to the project's (`.ganymede/journal.db`). |
+| `model` | A model alias or id that overrides every agent's, like `gmd run --model`. |
+| `trace` | `True` prints progress to stderr; a file-like object receives it instead. Off by default: nothing is printed and nothing prompts. |
+
+Model access is chosen in this order: `provider`, then `mock`, then `api_key`, then `ANTHROPIC_API_KEY`.
+
+| Member | Returns | Meaning |
+|---|---|---|
+| `run(flow, *args, file=None, auto_approve=False, **kwargs)` | `RunResult` | Start a run and carry it as far as it goes: a result, a failure, or a pause for a person. Arguments go by position or by name, not both. |
+| `resume(run_id, *, approve=None, rerun=False, by="python")` | `RunResult` | Answer a pending approval (`approve=True` / `False`), or continue a run that errored. `rerun=True` re-runs an interrupted, non-idempotent tool call. `by` is recorded as who decided. |
+| `get(run_id)` | `RunResult` | A run's current state, without running anything. |
+| `runs(status=None, limit=50)` | `list[dict]` | Recent runs, newest first. Each dict has `run_id`, `flow`, `status`, `trigger`, `created` (Unix time). |
+| `check()` | `dict[Path, list[Diagnostic]]` | Every file's diagnostics. Empty lists mean clean. |
+| `flows()` | `list[str]` | Names of the flows in files that check cleanly. |
+| `estimate(flow, *, file=None)` | `dict` | The flow's static worst case: `calls`, `input_tokens`, `output_tokens`, `cost_usd` (`None` without prices) and `seconds`. |
+| `close()` | | Release the journal. Also called when a `with` block ends. |
+| `root` | `Path` | The project folder. |
+
+A `Diagnostic` from `check()` has these public fields:
+- `code` (`"E031"`, see [the language reference](language.md#diagnostic-codes))
+- `level` (`"error"` or `"warning"`) and `is_error`
+- `message`, `help` and `notes`
+- `pos.line` and `pos.col` (both 1-based)
+
+## `RunResult`
+
+| Field | Meaning |
+|---|---|
+| `run_id` | e.g. `"run_1a2b3c4d"`; works with `gmd show` and the HTTP API. |
+| `status` | `done`, `suspended`, `failed`, `error` or `interrupted`. |
+| `result` | The flow's return value as plain Python data (dicts, lists, strings, numbers) when `done`, else `None`. |
+| `message` | Why the run stopped, when it did not finish. |
+| `awaiting` | While `suspended`: `{"step": "1", "asking": <the value passed to human.approve>}`. |
+| `replayed` | How many steps were answered from the journal instead of being run again. |
+| `done`, `suspended` | Shortcuts for the two statuses you usually branch on. |
+| `value()` | The result, or raises `RunFailed` if the run did not finish. |
+
+## Errors
+
+Everything the library raises on purpose is a `GanymedeError`, so `except ganymede_flow.GanymedeError`
+catches it all. Of its subclasses, these are public:
+
+| Error | Raised when | Useful attributes |
+|---|---|---|
+| `GanymedeCheckError` | A `.gmd` file does not parse or check. `str()` shows the problems like `gmd check`. | `path`, `source`, `diagnostics` |
+| `GanymedeUsageError` | The call itself is wrong: an unknown flow, wrong arguments, no model access, a missing price. | |
+| `RunFailed` | `run()` or `RunResult.value()` on a run that did not finish. | `result` (the `RunResult`) |
+
+Other subclasses can be raised, for example for an invalid `ganymede.toml` or a journal written by a newer
+version. Their class names are internal, so catch them as `GanymedeError`. `load()` also raises
+`FileNotFoundError` if `path` does not exist.
+
+A run that fails is not an exception: `run()` and `resume()` return a `RunResult` with `status` `failed` or
+`error`. Only the module-level `run()` and `value()` turn that into `RunFailed`.

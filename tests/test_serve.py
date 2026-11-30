@@ -468,7 +468,8 @@ class Api:
 
 def test_http_health_needs_no_token_but_everything_else_does():
     with Api() as api:
-        assert api.request("GET", "/health")[:2] == (200, {"status": "ok"})
+        status, body = api.request("GET", "/health")[:2]
+        assert status == 200 and body["status"] == "ok" and body["api"] == "1" and body["version"]
         for path in ("/flows", "/runs"):
             status, body, headers = api.request("GET", path)
             assert status == 401 and body["error"]["code"] == "unauthorized" and "Bearer" in headers["WWW-Authenticate"]

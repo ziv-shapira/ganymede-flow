@@ -24,7 +24,8 @@ This repo holds two Python packages that are versioned and released together:
 
 `demo/` is a ready-made project; see its README. The language reference, including every diagnostic code and
 how language versions work, is [docs/language.md](docs/language.md). How run journals stay readable across
-upgrades is in [docs/journal.md](docs/journal.md).
+upgrades is in [docs/journal.md](docs/journal.md). The stable interfaces are the
+[Python API](docs/python-api.md) and the [HTTP API](docs/http-api.md); everything else is internal.
 
 ## Commands
 
@@ -62,7 +63,7 @@ Without the script installed, use `python -m ganymede_flow_cli <command>`.
     ganymede_flow/       engine: parser (ganymede.lark), checker, interpreter, runner, journal, host (sandboxed
                          tool workers), budgets, estimate, doctor, project manifests, scaffold, Python API
     cli/                 the ganymede-flow-cli package: gmd command line, serve (HTTP), lsp
-    docs/                the language reference (language.md) and journal compatibility (journal.md)
+    docs/                language reference, journal compatibility, Python API, HTTP API
     tests/               all tests: python -m pytest   (works from a checkout, no install needed)
     examples/            example .gmd programs used by the tests
     demo/                a ready-made project
