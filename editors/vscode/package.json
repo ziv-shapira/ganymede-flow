@@ -5,6 +5,11 @@
   "version": "0.7.0",
   "publisher": "ganymede-flow",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ziv-shapira/ganymede-flow.git",
+    "directory": "editors/vscode"
+  },
   "engines": {
     "vscode": "^1.82.0"
   },
@@ -21,7 +26,7 @@
           "Ganymede"
         ],
         "extensions": [
-          ".ganymede"
+          ".gmd"
         ],
         "configuration": "./language-configuration.json"
       }
