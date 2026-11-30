@@ -95,3 +95,12 @@ jobs:
           cd smoke-app
           gmd check
           gmd run src/main.flow triage "I was charged twice!" --mock mock.json --yes
+          
+      # Right after the build, so the packages are downloadable even if a later check fails.
+      - name: Upload the packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: ganymede-flow-packages
+          path: dist/
+          if-no-files-found: error
+
