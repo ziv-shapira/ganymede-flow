@@ -145,6 +145,10 @@ def check_event(policy, event, args, cwd, always_read=(), code_roots=()):
                 or _path_check(policy, "fs.write", args[1], cwd, always_read, "move to"))
     if event in ("os.symlink", "os.link") and len(args) >= 2:
         return _path_check(policy, "fs.write", args[1], cwd, always_read, "create")
+    if event == "os.chdir":
+        # Relative paths are checked against the project folder, so moving away from it would let a scoped
+        # grant reach files outside its scope; the folder would also stay changed for later calls.
+        return "cannot change the working directory: tool calls run in the project folder"
     if event.startswith("socket."):
         return _net_check(policy, event, args)
     if event in ("subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty"):
@@ -232,6 +236,7 @@ def _op_call(msg):
     fn = _load(msg["target"])                # import first, outside the policy: loading code is not the tool's act
     policy = msg.get("policy")
     result, error = None, None
+    before = {t.ident for t in threading.enumerate()}
     _state["policy"] = policy
     try:
         result = fn(**(msg.get("args") or {}))
@@ -240,7 +245,19 @@ def _op_call(msg):
     except BaseException as e:  # noqa: BLE001  (a tool may raise anything, including SystemExit)
         error = e
     finally:
-        _state["policy"] = None              # before formatting anything: reading source files must not be policed
+        leftover = [t for t in threading.enumerate() if t.ident not in before and t.is_alive()]
+        if leftover:
+            # Threads the tool started are still running. The policy is process-wide, so clearing it would let
+            # them act unchecked; keep it in force and retire this worker as soon as the reply is sent.
+            _state["retire"] = True
+        else:
+            _state["policy"] = None          # before formatting anything: reading source files must not be policed
+        if os.getcwd() != _state["cwd"]:     # a tool run without a policy (or a native call) may have moved
+            _guard.busy = True               # exempts only this thread's own chdir; the policy stays in force
+            try:
+                os.chdir(_state["cwd"])
+            finally:
+                _guard.busy = False
     if error is not None:
         raise error
     return result
@@ -296,9 +313,16 @@ def main():
                 json.dumps(result)
             except (TypeError, ValueError) as e:
                 raise TypeError(f"result is not JSON-serializable: {e}") from None
-            send({"id": mid, "ok": True, "result": result})
+            reply = {"id": mid, "ok": True, "result": result}
         except BaseException as e:  # noqa: BLE001
-            send({"id": mid, "ok": False, "error": _error_payload(e)})
+            reply = {"id": mid, "ok": False, "error": _error_payload(e)}
+        if _state.get("retire"):
+            reply["retire"] = True                      # the runtime starts a fresh worker for the next call
+        send(reply)
+        if _state.get("retire"):
+            sys.stderr.write("worker retired: a tool left threads running after its call returned\n")
+            sys.stderr.flush()
+            os._exit(0)                                 # now: those threads must not outlive this call
 
 
 if __name__ == "__main__":

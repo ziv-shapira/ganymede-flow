@@ -43,6 +43,7 @@
     name = "ticket"
     flow = "triage"
     secret_env = "TICKET_HOOK_SECRET"   # the secret itself lives in the environment, never in this file
+    signature = "timestamped"           # (default) or "body" for senders like GitHub that sign the body alone
 
     [[serve.schedules]]                 # `every` = interval ("30s", "5min", "1h") or `at` = daily "09:00"
     name = "morning"
@@ -81,12 +82,16 @@ class ManifestError(GanymedeError):
     """ganymede.toml is missing a required value, has a wrong type, or cannot be read."""
 
 
+HOOK_SIGNATURES = ("timestamped", "body")
+
+
 @dataclass
 class HookConfig:
     name: str
     flow: str
     secret_env: str
     file: Optional[str] = None
+    signature: str = "timestamped"          # "body": GitHub-style, the body alone is signed (replayable)
 
 
 @dataclass
@@ -300,7 +305,11 @@ def _load_serve(m: Manifest, serve: dict, path) -> None:
         if name in seen:
             raise ManifestError(f"{path}: duplicate hook name `{name}`")
         seen.add(name)
-        c.hooks.append(HookConfig(name, flow, secret, h.get("file")))
+        signature = h.get("signature", "timestamped")
+        if signature not in HOOK_SIGNATURES:
+            raise ManifestError(f'{path}: hook `{name}`: signature must be "timestamped" (the default) or "body" '
+                                f'(GitHub-style, for senders that cannot add a timestamp)')
+        c.hooks.append(HookConfig(name, flow, secret, h.get("file"), signature))
 
     seen = set()
     for i, sc in enumerate(serve.get("schedules", []) or []):

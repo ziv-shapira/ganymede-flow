@@ -348,6 +348,8 @@ class _Worker:
 
     def call(self, target: str, args: dict, policy: Optional[dict]) -> Any:
         reply = self.request({"op": "call", "target": target, "args": args, "policy": policy}, self.s.timeout)
+        if reply.get("retire"):
+            self.kill()                     # the tool left threads running; the worker exits, never to be reused
         if reply.get("ok"):
             return reply.get("result")
         err = reply.get("error") or {}
