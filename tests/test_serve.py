@@ -131,6 +131,10 @@ def test_serve_section_of_flow_toml():
                                             '[[serve.schedules]]\nname = "poll"\nflow = "check"\nevery = "5min"\n'))
         assert (m.serve.port, m.serve.max_concurrent_runs, m.warnings) == (9000, 2, [])
         assert m.serve.hooks[0].secret_env == "S" and m.serve.schedules[1].every_ms == 300_000
+        assert m.serve.hooks[0].signature == "timestamped"                                    # the default
+        gh = load_manifest(write_manifest(d, '[[serve.hooks]]\nname = "gh"\nflow = "f"\nsecret_env = "S"\n'
+                                             'signature = "body"\n'))
+        assert gh.serve.hooks[0].signature == "body"
         assert m.serve.schedules[0].at == "09:00" and m.serve.schedules[0].args == ["d"]
         from ganymede_flow.project import ManifestError
         for bad in ('[[serve.hooks]]\nname = "t"\nflow = "f"\n',                                  # unsigned hook
@@ -139,6 +143,7 @@ def test_serve_section_of_flow_toml():
                     '[[serve.schedules]]\nname = "s"\nflow = "f"\nat = "25:00"\n',
                     '[[serve.schedules]]\nname = "s"\nflow = "f"\nevery = "5"\n',
                     '[[serve.hooks]]\nname = "bad name"\nflow = "f"\nsecret_env = "S"\n',
+                    '[[serve.hooks]]\nname = "t"\nflow = "f"\nsecret_env = "S"\nsignature = "none"\n',
                     "[serve]\nport = 70000\n"):
             raises(ManifestError, lambda: load_manifest(write_manifest(d, bad)))
 
@@ -284,12 +289,14 @@ def test_idempotency_keys_make_retries_safe():
 
 
 # ====================================================================== webhooks
-def hook_fixture(program=None, flow="triage", script=ROUTINE):
-    return Fixture(script=script, program=program, config=ServeConfig(hooks=[HookConfig("ticket", flow, "TICKET_SECRET")]))
+def hook_fixture(program=None, flow="triage", script=ROUTINE, signature="timestamped"):
+    return Fixture(script=script, program=program,
+                   config=ServeConfig(hooks=[HookConfig("ticket", flow, "TICKET_SECRET", signature=signature)]))
 
 
-def signed(body: bytes):
-    return {"x-ganymede-signature": Service.sign(SECRET, body)}
+def signed(body: bytes, timestamp=None, secret=SECRET):
+    ts = int(time.time()) if timestamp is None else timestamp
+    return {"x-ganymede-timestamp": str(ts), "x-ganymede-signature": Service.sign(secret, body, ts)}
 
 
 def test_a_signed_webhook_starts_a_run_with_the_body_as_the_single_text_argument():
@@ -303,12 +310,50 @@ def test_a_signed_webhook_starts_a_run_with_the_body_as_the_single_text_argument
 def test_webhooks_reject_bad_signatures_before_doing_anything():
     with Env(TICKET_SECRET=SECRET), hook_fixture() as fx:
         body = b"hello"
-        for headers in ({}, {"x-ganymede-signature": "sha256=" + "0" * 64}, {"x-ganymede-signature": Service.sign("wrong", body)},
-                        {"x-ganymede-signature": Service.sign(SECRET, b"different body")}, {"x-ganymede-signature": "é"}):
+        now = str(int(time.time()))
+        for headers in ({"x-ganymede-timestamp": now},
+                        {"x-ganymede-timestamp": now, "x-ganymede-signature": "sha256=" + "0" * 64},
+                        signed(body, secret="wrong"),
+                        signed(b"different body"),
+                        {"x-ganymede-timestamp": now, "x-ganymede-signature": "é"},
+                        {"x-ganymede-timestamp": now, "x-ganymede-signature": Service.sign(SECRET, body)},   # body only
+                        {**signed(body), "x-ganymede-timestamp": str(int(now) + 1)}):                    # re-stamped
             assert raises_service(401, lambda: fx.service.trigger_hook("ticket", body, headers)).code == "bad_signature"
+        for headers in ({}, {"x-ganymede-signature": Service.sign(SECRET, body)},
+                        {"x-ganymede-timestamp": "soon", "x-ganymede-signature": "x"}):
+            assert raises_service(401, lambda: fx.service.trigger_hook("ticket", body, headers)).code == "bad_timestamp"
         assert fx.journal.list_runs() == []
         raises_service(404, lambda: fx.service.trigger_hook("nope", body, signed(body)))
-        assert fx.service.trigger_hook("ticket", body, {"x-hub-signature-256": Service.sign(SECRET, body)})  # GitHub style
+        assert fx.service.trigger_hook("ticket", body, signed(body))
+        fx.wait()
+
+
+def test_timestamped_webhooks_cannot_be_replayed():
+    with Env(TICKET_SECRET=SECRET), hook_fixture() as fx:
+        body = b"refund please"
+        headers = signed(body)
+        first = fx.service.trigger_hook("ticket", body, headers)
+        for extra in ({}, {"x-delivery-id": "a-new-id"}, {"idempotency-key": "another"}):   # unsigned headers
+            again = fx.service.trigger_hook("ticket", body, {**headers, **extra})
+            assert again["run_id"] == first["run_id"] and again["duplicate"]
+        later = time.time() + 301
+        fx.service.clock = lambda: later                                     # the same capture, 5 minutes on
+        assert raises_service(401, lambda: fx.service.trigger_hook("ticket", body, headers)).code == "bad_timestamp"
+        early = time.time() - 301
+        fx.service.clock = lambda: early                                     # ...or stamped in the future
+        assert raises_service(401, lambda: fx.service.trigger_hook("ticket", b"x", signed(b"x"))).code == "bad_timestamp"
+        assert len(fx.journal.list_runs()) == 1
+        fx.wait()
+
+
+def test_body_signed_hooks_accept_github_style_deliveries():
+    with Env(TICKET_SECRET=SECRET), hook_fixture(signature="body") as fx:
+        body = b"push event"
+        github = {"x-hub-signature-256": Service.sign(SECRET, body), "x-github-delivery": "d-1"}
+        first = fx.service.trigger_hook("ticket", body, github)
+        assert fx.service.trigger_hook("ticket", body, github)["run_id"] == first["run_id"]  # redelivery
+        assert raises_service(401, lambda: fx.service.trigger_hook(
+            "ticket", body, {"x-hub-signature-256": Service.sign(SECRET, b"other")})).code == "bad_signature"
         fx.wait()
 
 
@@ -527,7 +572,8 @@ def test_http_webhook_uses_the_signature_not_the_token():
     cfg = ServeConfig(hooks=[HookConfig("ticket", "triage", "TICKET_SECRET")])
     with Env(TICKET_SECRET=SECRET), Api(script=ROUTINE, config=cfg) as api:
         body = b"printer is on fire"
-        sig = {"X-Ganymede-Signature": Service.sign(SECRET, body)}
+        ts = int(time.time())
+        sig = {"X-Ganymede-Timestamp": str(ts), "X-Ganymede-Signature": Service.sign(SECRET, body, ts)}
         status, run, _ = api.request("POST", "/hooks/ticket", raw=body, headers=sig)       # no bearer token needed
         assert status == 202 and run["trigger"] == "hook:ticket"
         assert api.request("POST", "/hooks/ticket", raw=body, token=ADMIN)[0] == 401        # a token is not a signature
