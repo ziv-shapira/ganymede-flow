@@ -2,6 +2,7 @@
 
 [project]
 name = "ganymede_flow-examples"
+language = "1"
 
 # PLACEHOLDER PRICES so the demos run with --mock. These are NOT real prices: build_ok.gmd declares a
 # `cost` budget, and Ganymede refuses to enforce one without a price per model. For real runs, replace them with
