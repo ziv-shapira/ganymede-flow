@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77"]          # 77+ for the SPDX `license` string
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "ganymede-flow"
 version = "0.8.0"
 description = "Ganymede: typed agent workflows, written in their own small language, that can pause for a human and resume after a crash."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["lark>=1.1"]
 
