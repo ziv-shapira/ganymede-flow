@@ -8,7 +8,9 @@
     GET  /runs/{id}                 admin or approver   (includes the journal's steps)
     POST /runs/{id}/approve         admin or approver   {"approved": true | false}
     POST /runs/{id}/resume          admin               {"rerun": false}
-    POST /hooks/{name}              HMAC signature (X-Ganymede-Signature: sha256=<hex of the raw body>), no token
+    POST /hooks/{name}              HMAC signature, no token: X-Ganymede-Timestamp: <unix seconds> and
+                                              X-Ganymede-Signature: sha256=<hex of HMAC("<timestamp>." + body)>
+                                              (or the body alone, for hooks with signature = "body")
 
 Two bearer tokens, two roles. The approver token can read a run and answer its pending approval, and nothing
 else: it cannot start runs or resume them. There is no CORS and no TLS here; bind to loopback and put a
@@ -33,6 +35,16 @@ from .serve import Service, ServiceError
 API_VERSION = "1"            # the HTTP contract in docs/http-api.md; GET /health reports it
 ADMIN, APPROVER = "admin", "approver"
 DRAIN_EXTRA = 64 * 1024     # an oversized body up to max_body + this is still read and discarded before replying
+REQUEST_TIMEOUT = 30        # seconds a connection may sit idle or trickle a request before it is dropped
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
+
+
+def _host_name(header: Optional[str]) -> str:
+    """The host part of a Host header, lower-cased: "localhost:8787" -> "localhost", "[::1]:80" -> "[::1]"."""
+    h = (header or "").strip().lower()
+    if h.startswith("["):
+        return h[: h.find("]") + 1] if "]" in h else h
+    return h.rsplit(":", 1)[0] if h.count(":") == 1 else h
 
 
 @dataclass
@@ -66,14 +78,19 @@ ROUTES = [
 ]
 
 
-def make_server(service: Service, auth: Auth, host: str, port: int, max_body: int = 1_000_000) -> ThreadingHTTPServer:
+def make_server(service: Service, auth: Auth, host: str, port: int, max_body: int = 1_000_000,
+                request_timeout: float = REQUEST_TIMEOUT) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         server_version = "ganymede"
         sys_version = ""
         protocol_version = "HTTP/1.1"
+        timeout = request_timeout                # without it, a silent client holds a server thread forever
 
         # ---------------------------------------------------------------- plumbing
         def log_message(self, fmt, *args):                           # one quiet line per request
+            if not hasattr(self, "command"):                         # dropped before a request line arrived
+                service.log(f"{self.address_string()} " + (fmt % args if args else fmt))
+                return
             service.log(f"{self.address_string()} {self.command} {self.path.split('?')[0]} -> "
                         f"{args[1] if len(args) > 1 else ''}")
 
@@ -163,6 +180,8 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
                 try:
                     role = None
                     if roles not in (None, "hook"):
+                        if auth.open:
+                            self._guard_open_mode(method)
                         role = auth.role(self.headers.get("Authorization"))
                         if role is None:
                             raise ServiceError(401, "unauthorized", "a valid bearer token is required")
@@ -181,6 +200,20 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
                 self._error(405, "method_not_allowed", f"{method} is not allowed here (allowed: {', '.join(allowed)})")
             else:
                 self._error(404, "not_found", f"no such endpoint: {url.path}")
+
+        def _guard_open_mode(self, method: str) -> None:
+            """--no-auth trusts whoever can reach the port, and a web page in the user's browser can reach it too.
+            Two checks keep such pages out, while scripts and curl on this machine keep working:
+              * the Host header must name loopback, which defeats DNS rebinding (evil.example -> 127.0.0.1);
+              * POSTs must be application/json, which a page cannot send cross-site without a CORS preflight,
+                and this server answers no preflight."""
+            if _host_name(self.headers.get("Host")) not in LOOPBACK_HOSTS:
+                raise ServiceError(403, "bad_host", "without tokens (--no-auth), requests must address the server "
+                                                    "as localhost or 127.0.0.1")
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if method == "POST" and ctype != "application/json":
+                raise ServiceError(415, "unsupported_media_type", "without tokens (--no-auth), POST requests must "
+                                                                  "send Content-Type: application/json")
 
         def _handle(self, method, url, match, role):
             path = url.path

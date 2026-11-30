@@ -38,6 +38,7 @@ from ganymede_flow.typeops import TypeEnv, ValidationError
 from ganymede_flow.values import to_jsonable
 
 ACTIVE_STATUSES = ("queued", "running", "suspended")
+SIGNATURE_TOLERANCE = 300      # seconds a timestamped webhook may be off from the server's clock, either way
 
 
 class ServiceError(Exception):
@@ -307,8 +308,39 @@ class Service:
 
     # ---------------------------------------------------------------- webhooks
     @staticmethod
-    def sign(secret: str, body: bytes) -> str:
-        return "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    def sign(secret: str, body: bytes, timestamp: Optional[int] = None) -> str:
+        """`sha256=<hex>`: HMAC-SHA256 of `"<timestamp>." + body`, or of the body alone when timestamp is None."""
+        message = body if timestamp is None else f"{int(timestamp)}.".encode("ascii") + body
+        return "sha256=" + hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
+
+    def _verify_hook(self, hook, secret: str, body: bytes, headers: dict) -> Optional[str]:
+        """Authenticate a delivery; returns the idempotency key to run it under (None: none available).
+
+        timestamped (default): the signature covers the timestamp and the body, so a captured delivery cannot be
+            replayed later (the timestamp must be within SIGNATURE_TOLERANCE) and cannot be replayed now either:
+            the signature itself is the idempotency key, so a resend returns the run it already started.
+        body: GitHub-style, the body alone is signed. A resend can start a second run unless the sender's
+            delivery id, which is not signed, matches."""
+        if hook.signature == "body":
+            given = headers.get("x-ganymede-signature") or headers.get("x-hub-signature-256") or ""
+            if not hmac.compare_digest(given.encode("utf-8"), self.sign(secret, body).encode("utf-8")):
+                raise ServiceError(401, "bad_signature", "missing or invalid signature")
+            key = (headers.get("idempotency-key") or headers.get("x-delivery-id") or headers.get("x-request-id")
+                   or headers.get("x-github-delivery"))
+            return f"hook:{hook.name}:{key}" if key else None
+        stamp = (headers.get("x-ganymede-timestamp") or "").strip()
+        if not stamp.isdigit() or len(stamp) > 12:
+            raise ServiceError(401, "bad_timestamp", "send X-Ganymede-Timestamp (Unix seconds) and sign "
+                                                     "\"<timestamp>.<body>\"; see docs/http-api.md")
+        given = headers.get("x-ganymede-signature") or ""
+        expected = self.sign(secret, body, int(stamp))
+        if not hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8")):
+            raise ServiceError(401, "bad_signature", "missing or invalid signature")
+        if abs(self.clock() - int(stamp)) > SIGNATURE_TOLERANCE:        # checked after the signature: only the
+            raise ServiceError(401, "bad_timestamp",                     # secret's holder learns about the clock
+                               f"the timestamp is more than {SIGNATURE_TOLERANCE}s from the server's clock; "
+                               f"a delivery must be signed when it is sent")
+        return f"hook:{hook.name}:sig:{expected[7:]}"
 
     def trigger_hook(self, name: str, body: bytes, headers: dict) -> dict:
         """`headers` has lower-cased names. The body is authenticated before anything is parsed."""
@@ -318,9 +350,7 @@ class Service:
         secret = os.environ.get(hook.secret_env, "")
         if not secret:
             raise ServiceError(500, "hook_misconfigured", f"the secret for hook `{name}` is not set on the server")
-        given = headers.get("x-ganymede-signature") or headers.get("x-hub-signature-256") or ""
-        if not hmac.compare_digest(given.encode("utf-8"), self.sign(secret, body).encode("utf-8")):
-            raise ServiceError(401, "bad_signature", "missing or invalid signature")
+        idempotency_key = self._verify_hook(hook, secret, body, headers)
         entry, flow = self._find(hook.flow, hook.file)
         tenv = TypeEnv(entry.chk.types)
         try:
@@ -335,10 +365,7 @@ class Service:
             except ValueError:
                 raise ServiceError(400, "bad_body", f"flow `{flow.name}` takes {len(flow.params)} arguments, so "
                                    f"the body must be a JSON object keyed by parameter name") from None
-        key = (headers.get("idempotency-key") or headers.get("x-delivery-id") or headers.get("x-request-id")
-               or headers.get("x-github-delivery"))
-        return self.start(hook.flow, args, file=hook.file, trigger=f"hook:{name}",
-                          idempotency_key=f"hook:{name}:{key}" if key else None)
+        return self.start(hook.flow, args, file=hook.file, trigger=f"hook:{name}", idempotency_key=idempotency_key)
 
     # ---------------------------------------------------------------- lifecycle
     def validate(self) -> list:
