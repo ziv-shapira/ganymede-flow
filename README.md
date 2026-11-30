@@ -22,7 +22,8 @@ This repo holds two Python packages that are versioned and released together:
     gmd doctor
     gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
 
-`demo/` is a ready-made project; see its README.
+`demo/` is a ready-made project; see its README. The language reference, including every diagnostic code and
+how language versions work, is [docs/language.md](docs/language.md).
 
 ## Commands
 
@@ -60,6 +61,7 @@ Without the script installed, use `python -m ganymede_flow_cli <command>`.
     ganymede_flow/       engine: parser (ganymede.lark), checker, interpreter, runner, journal, host (sandboxed
                          tool workers), budgets, estimate, doctor, project manifests, scaffold, Python API
     cli/                 the ganymede-flow-cli package: gmd command line, serve (HTTP), lsp
+    docs/                the language reference (language.md)
     tests/               all tests: python -m pytest   (works from a checkout, no install needed)
     examples/            example .gmd programs used by the tests
     demo/                a ready-made project
