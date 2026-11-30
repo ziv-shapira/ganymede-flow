@@ -31,8 +31,8 @@ class Check:
 def check_python() -> Check:
     v = sys.version_info
     label = f"Python {v.major}.{v.minor}.{v.micro}"
-    if v < (3, 11):                  # matches requires-python in pyproject.toml
-        return Check(FAIL, label, "Ganymede needs Python 3.11 or newer")
+    if v < (3, 12):                  # matches requires-python in pyproject.toml
+        return Check(FAIL, label, "Ganymede needs Python 3.12 or newer")
     return Check(OK, label)
 
 
