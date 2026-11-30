@@ -290,6 +290,7 @@ def test_a_journal_without_the_cost_column_is_upgraded_in_place():
         j.close()
         db = sqlite3.connect(path)
         db.execute("ALTER TABLE journal DROP COLUMN cost")               # recreate the v0.4 shape
+        db.execute("PRAGMA user_version = 0")                            # ...which predates format numbers
         db.commit()
         db.close()
         j = Journal(path)
