@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77"]          # 77+ for the SPDX `license` string
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "ganymede-flow-cli"
 version = "0.8.0"
 description = "The gmd command line, HTTP server and language server for Ganymede agent workflows."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]                # a copy of the repo's LICENSE: a package can only ship files inside it
 requires-python = ">=3.11"
 # Released together with the engine from the same repo; it uses engine internals, so pin the version.
 dependencies = ["ganymede-flow==0.8.0"]
