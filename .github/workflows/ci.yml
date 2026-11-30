@@ -108,6 +108,25 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
+      - name: Bundle the extension into dist/extension.js
+        run: npm run bundle
+
+      # Load the bundle the way VS Code would, with a stand-in for the `vscode` module (the only thing left
+      # outside it): this fails if a dependency did not make it into the bundle or `activate` is missing.
+      - name: Check that the bundle loads on its own
+        run: |
+          node -e '
+            const Module = require("module"), load = Module._load;
+            const stub = new Proxy(function () {}, { get: (_, k) => (k === "__esModule" ? false : stub),
+                                                     construct: () => stub, apply: () => stub });
+            Module._load = function (request, ...rest) { return request === "vscode" ? stub : load.call(this, request, ...rest); };
+            const ext = require("./dist/extension.js");
+            if (typeof ext.activate !== "function" || typeof ext.deactivate !== "function") {
+              console.error("the bundle does not export activate and deactivate"); process.exit(1);
+            }
+            console.log("bundle ok: " + require("fs").statSync("./dist/extension.js").size + " bytes");
+          '
+
       - name: Check that every file the manifest points at exists
         run: |
           node -e '
@@ -128,10 +147,11 @@ jobs:
         run: python3 .github/scripts/stamp_build.py
 
       - name: List what the extension will ship
-        run: npx --yes @vscode/vsce@3 ls --tree
+        run: npx --yes @vscode/vsce@3 ls --tree --no-dependencies
 
+      # --no-dependencies: everything the extension needs is in the bundle, so no node_modules ship
       - name: Package the extension
-        run: npx --yes @vscode/vsce@3 package --out "${{ steps.build.outputs.vsix_name }}"
+        run: npx --yes @vscode/vsce@3 package --no-dependencies --out "${{ steps.build.outputs.vsix_name }}"
 
       - name: Upload the extension
         uses: actions/upload-artifact@v7

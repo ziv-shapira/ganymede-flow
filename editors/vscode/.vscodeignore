@@ -1,9 +1,10 @@
-# Files left out of the .vsix. Everything else in this folder ships: extension.js, package.json,
-# language-configuration.json, syntaxes/, README.md, LICENSE, and the runtime dependencies in node_modules
-# (vsce adds those itself and leaves devDependencies out).
-*.vsix
+# The extension ships as one bundled file, dist/extension.js (built by `npm run bundle`, which `vsce package`
+# runs first). What is left in the .vsix: package.json, dist/, language-configuration.json, syntaxes/,
+# README.md and LICENSE. The source and node_modules are already inside the bundle.
+extension.js
+node_modules/**
 package-lock.json
-node_modules/.package-lock.json
+*.vsix
 .vscode/**
 .vscode-test/**
 **/*.map
