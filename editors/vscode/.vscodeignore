@@ -1,0 +1,10 @@
+# Files left out of the .vsix. Everything else in this folder ships: extension.js, package.json,
+# language-configuration.json, syntaxes/, README.md, LICENSE, and the runtime dependencies in node_modules
+# (vsce adds those itself and leaves devDependencies out).
+*.vsix
+package-lock.json
+node_modules/.package-lock.json
+.vscode/**
+.vscode-test/**
+**/*.map
+**/.DS_Store
