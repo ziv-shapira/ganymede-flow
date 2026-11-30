@@ -1,4 +1,6 @@
 name: CI
+# Every run is titled and numbered by its branch, e.g. "main #57"; the builds carry the same number.
+run-name: ${{ github.head_ref || github.ref_name }} #${{ github.run_number }}
 
 on:
   push:
@@ -51,6 +53,90 @@ jobs:
       - name: Run the tests
         run: python -m pytest -ra
 
+  # One Windows job instead of a full matrix: the tool sandbox (worker processes, clean environments,
+  # path rules) and path handling are where Windows differs, so it runs the full suite plus the CLI.
+  windows:
+    name: windows smoke (Python 3.15, Node LTS)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            cli/pyproject.toml
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+
+      - name: Install both packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . -e cli pytest
+
+      - name: Run the tests
+        run: python -m pytest -ra
+
+      - name: Run gmd end to end
+        shell: bash                       # stops at the first failing command (pwsh only checks the last one)
+        run: |
+          cd "$RUNNER_TEMP"
+          gmd --version
+          gmd new smoke-app
+          cd smoke-app
+          gmd doctor
+          gmd check
+          gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
+
+  extension:
+    name: build the VS Code extension
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Check that every file the manifest points at exists
+        run: |
+          node -e '
+            const pkg = require("./package.json"), fs = require("fs");
+            const paths = [pkg.main, ...pkg.contributes.grammars.map(g => g.path),
+                           ...pkg.contributes.languages.map(l => l.configuration)];
+            const missing = paths.filter(p => !fs.existsSync(p));
+            if (missing.length) { console.error("missing: " + missing.join(", ")); process.exit(1); }
+            for (const p of paths.filter(p => p.endsWith(".json"))) JSON.parse(fs.readFileSync(p, "utf8"));
+            const exts = pkg.contributes.languages.flatMap(l => l.extensions);
+            if (!exts.includes(".gmd")) { console.error("language is not registered for .gmd: " + exts); process.exit(1); }
+            console.log("manifest paths ok: " + paths.join(", ") + "; extensions: " + exts.join(", "));
+          '
+
+      - name: Number the build (branch + run number)
+        id: build
+        working-directory: .
+        run: python3 .github/scripts/stamp_build.py
+
+      - name: Package the extension
+        run: npx --yes @vscode/vsce@3 package --out "${{ steps.build.outputs.vsix_name }}"
+
+      - name: Upload the extension
+        uses: actions/upload-artifact@v7
+        with:
+          name: ganymede-vscode-extension-${{ steps.build.outputs.build_id }}
+          path: editors/vscode/${{ steps.build.outputs.vsix_name }}
+          if-no-files-found: error
+
   package:
     name: build and smoke-test the packages
     runs-on: ubuntu-latest
@@ -61,6 +147,10 @@ jobs:
         with:
           python-version: "3.15"
 
+      - name: Number the build (branch + run number)
+        id: build
+        run: python .github/scripts/stamp_build.py
+
       - name: Build both packages
         run: |
           python -m pip install --upgrade pip build
@@ -69,20 +159,26 @@ jobs:
 
       - name: Check what each wheel contains
         shell: python
+        env:
+          PY_VERSION: ${{ steps.build.outputs.py_version }}
         run: |
-          import glob, zipfile
+          import glob, os, zipfile
 
           def top_level(wheel):
               return {n.split("/")[0] for n in zipfile.ZipFile(wheel).namelist() if ".dist-info" not in n}
 
-          engine = glob.glob("dist/ganymede_flow-*.whl")[0]
-          cli = glob.glob("dist/ganymede_flow_cli-*.whl")[0]
+          version = os.environ["PY_VERSION"]
+          engine = glob.glob(f"dist/ganymede_flow-{version}-*.whl")[0]
+          cli = glob.glob(f"dist/ganymede_flow_cli-{version}-*.whl")[0]
           assert top_level(engine) == {"ganymede_flow"}, f"engine wheel contains {top_level(engine)}"
           assert top_level(cli) == {"ganymede_flow_cli"}, f"CLI wheel contains {top_level(cli)}"
           names = zipfile.ZipFile(engine).namelist()
           for data_file in ("ganymede_flow/ganymede.lark", "ganymede_flow/host/worker_node.mjs"):
               assert data_file in names, f"engine wheel is missing {data_file}"
-          print("wheel contents ok")
+          for wheel in (engine, cli):
+              assert any(n.endswith(".dist-info/licenses/LICENSE") for n in zipfile.ZipFile(wheel).namelist()), \
+                  f"{wheel} is missing its LICENSE"
+          print(f"wheel contents ok ({version})")
 
       - name: Install the wheels in a clean environment and run gmd
         run: |
@@ -90,17 +186,17 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install dist/ganymede_flow-*.whl dist/ganymede_flow_cli-*.whl
           export PATH="$RUNNER_TEMP/venv/bin:$PATH"
           cd "$RUNNER_TEMP"
-          gmd --version
+          gmd --version | tee version.txt
+          grep -qF "gmd ${{ steps.build.outputs.py_version }} (ganymede-flow ${{ steps.build.outputs.py_version }})" version.txt
           gmd new smoke-app
           cd smoke-app
           gmd check
           gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
-          
-      # Right after the build, so the packages are downloadable even if a later check fails.
+
       - name: Upload the packages
         uses: actions/upload-artifact@v7
         with:
-          name: ganymede-flow-packages
+          name: ganymede-flow-packages-${{ steps.build.outputs.build_id }}
           path: dist/
           if-no-files-found: error
 
