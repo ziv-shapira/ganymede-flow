@@ -84,8 +84,22 @@ def _close_journals() -> None:
         _OPEN_JOURNALS.pop().close()
 
 
+def _missing_file_hint(path: Path) -> str:
+    """` Did you mean ...?` for a path that is not a file: same name as .gmd, else a close .gmd name nearby."""
+    if path.suffix != ".gmd" and path.with_suffix(".gmd").is_file():
+        return f" Did you mean `{path.with_suffix('.gmd')}`?"
+    folder = path.parent if path.parent.is_dir() else None
+    if folder is None:
+        return ""
+    near = difflib.get_close_matches(path.with_suffix(".gmd").name, [p.name for p in folder.glob("*.gmd")], n=1)
+    return f" Did you mean `{folder / near[0]}`?" if near else ""
+
+
 def _load(path: Path):
     """Parse and check. Returns (program, checker, diagnostics, source), or None on a syntax error."""
+    if not path.is_file():
+        what = "is a folder, not a .gmd file" if path.is_dir() else "does not exist"
+        raise SystemExit(f"error: {path} {what}.{_missing_file_hint(path)}")
     source = path.read_text(encoding="utf-8")
     try:
         program = parse(source)
