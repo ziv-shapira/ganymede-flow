@@ -59,7 +59,7 @@ def check_manifest(start: Path):
     if m is None:
         return [Check(WARN, "no ganymede.toml found here or in any parent folder",
                       "run `gmd new my-app` to scaffold a project (everything still works without one)")], None
-    out = [Check(OK, f"project {m.name or '(unnamed)'}: {m.path}")]
+    out = [Check(OK, f"project {m.name or '(unnamed)'} (language {m.language}): {m.path}")]
     out += [Check(WARN, f"ganymede.toml: {w}") for w in m.warnings]
     return out, m
 

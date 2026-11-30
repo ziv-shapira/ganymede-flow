@@ -12,6 +12,7 @@ class ScaffoldError(Exception):
 
 MANIFEST = '''[project]
 name = @NAME@
+language = "1"             # the Ganymede language version these .gmd files are written in
 
 [run]
 journal = ".ganymede/journal.db"

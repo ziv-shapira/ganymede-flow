@@ -2,6 +2,7 @@
 
     [project]
     name = "my-app"
+    language = "1"                      # the language version (docs/language.md); absent means "1"
 
     [run]
     journal = ".ganymede/journal.db"        # relative to the manifest's directory
@@ -65,11 +66,13 @@ except ImportError:                      # Python < 3.11
     tomllib = None
 
 MANIFEST_NAME = "ganymede.toml"
+LANGUAGE_VERSIONS = ("1",)              # language versions this engine can check and run (docs/language.md)
+LANGUAGE_DEFAULT = "1"                  # what a project without `language`, or a lone .gmd file, is written in
 RUN_LIMITS = ("max_tokens", "max_rounds", "max_retries")
 ESTIMATE_KEYS = ("input_tokens", "tool_result_tokens", "tools_per_round", "model_seconds", "tool_seconds")
 SERVE_KEYS = {"host", "port", "max_concurrent_runs", "resume_interrupted", "token_env", "approver_token_env",
               "max_body_bytes", "hooks", "schedules"}
-KNOWN_KEYS = {"project": {"name"}, "run": {"journal", *RUN_LIMITS}, "serve": SERVE_KEYS, "host": {"paths", "mode", "python", "node", "timeout_seconds", "env"},
+KNOWN_KEYS = {"project": {"name", "language"}, "run": {"journal", *RUN_LIMITS}, "serve": SERVE_KEYS, "host": {"paths", "mode", "python", "node", "timeout_seconds", "env"},
               "estimate": set(ESTIMATE_KEYS)}
 
 
@@ -112,6 +115,7 @@ class ServeConfig:
 class Manifest:
     path: Path
     name: Optional[str] = None
+    language: str = LANGUAGE_DEFAULT
     journal: Optional[str] = None
     models: dict = field(default_factory=dict)
     host_paths: list = field(default_factory=list)
@@ -174,6 +178,7 @@ def load_manifest(path: Path) -> Manifest:
         if value is not None and not isinstance(value, str):
             raise ManifestError(f"{path}: {label} must be a string")
     m.name, m.journal = proj.get("name"), run.get("journal")
+    m.language = _language_version(proj.get("language"), path)
     if not all(isinstance(k, str) and isinstance(v, str) for k, v in models.items()):
         raise ManifestError(f"{path}: every entry in [models] must be a string")
     m.models = dict(models)
@@ -231,6 +236,24 @@ def load_manifest(path: Path) -> Manifest:
             nums[k] = Decimal(str(v))
         m.prices[model] = Price(nums["input"], nums["output"])
     return m
+
+
+def _language_version(value, path) -> str:
+    """`[project] language`: absent means 1; a version this engine does not know is refused, never guessed at."""
+    if value is None:
+        return LANGUAGE_DEFAULT
+    if not isinstance(value, str) or not value.isdigit() or value != str(int(value)):
+        raise ManifestError(f'{path}: project.language must be a version number in quotes, like "1"')
+    if value in LANGUAGE_VERSIONS:
+        return value
+    newest = max(LANGUAGE_VERSIONS, key=int)
+    if int(value) > int(newest):
+        from . import __version__
+        raise ManifestError(f"{path}: this project is written in Ganymede language version {value}, but "
+                            f"ganymede-flow {__version__} supports up to version {newest}. Upgrade ganymede-flow "
+                            f"and ganymede-flow-cli to run it.")
+    raise ManifestError(f"{path}: there is no Ganymede language version {value} "
+                        f"(supported: {', '.join(LANGUAGE_VERSIONS)})")
 
 
 _NAME = re.compile(r"^[A-Za-z0-9_-]+$")
