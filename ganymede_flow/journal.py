@@ -13,11 +13,17 @@ Two tables:
 
 Run statuses:  queued | running | suspended | done | failed (a `fail` statement) | error (resumable) | interrupted
 Step statuses: started | ok | error | pending (waiting for a human) | breach (a budget stopped it; replayed as the same breach)
+
+Format versions (docs/journal.md): the file's format number is SQLite's `PRAGMA user_version`. Opening a
+journal brings an older format up to JOURNAL_FORMAT, after copying the file to `<name>.format<N>.bak`;
+a newer format is refused without touching the file. Each run also records the engine version and the
+language version it was started with.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sqlite3
 import threading
 import time
@@ -25,14 +31,17 @@ import uuid
 from pathlib import Path
 from typing import Any, Optional
 
+from .errors import GanymedeError
 from .values import decode, encode
+
+JOURNAL_FORMAT = 1                     # bump with a new entry in MIGRATIONS whenever SCHEMA or replay changes
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     run_id TEXT PRIMARY KEY, flow TEXT NOT NULL, args TEXT NOT NULL,
     source TEXT NOT NULL, source_hash TEXT NOT NULL, file_path TEXT, base_dirs TEXT NOT NULL,
     status TEXT NOT NULL, result TEXT, error TEXT, created REAL NOT NULL, updated REAL NOT NULL,
-    trigger TEXT
+    trigger TEXT, engine_version TEXT, language TEXT
 );
 CREATE TABLE IF NOT EXISTS triggers (
     key TEXT PRIMARY KEY, run_id TEXT NOT NULL, created REAL NOT NULL
@@ -49,6 +58,65 @@ CREATE TABLE IF NOT EXISTS journal (
 
 _OLD_COLUMNS = ("run_id, step, sub, kind, name, flow, input_hash, input, output, status, rounds, "
                 "tokens_in, tokens_out, duration_ms, error, ts")
+
+
+class JournalFormatError(GanymedeError):
+    """The journal file uses a format this version of ganymede-flow cannot read."""
+
+
+def _statements(script: str) -> list:
+    return [s.strip() for s in script.split(";") if s.strip()]
+
+
+def _columns(db, table: str) -> dict:
+    return {r["name"]: r["type"] for r in db.execute(f"PRAGMA table_info({table})")}
+
+
+def _to_format_1(db) -> None:
+    """Journals from before format numbers existed (user_version 0). They come in several shapes, told apart
+    by their columns: integer steps and no checkpoints, no `cost`, no `trigger`, no recorded versions."""
+    cols = _columns(db, "journal")
+    if cols and not ("convo" in cols and cols.get("step", "").upper() == "TEXT"):
+        db.execute("ALTER TABLE journal RENAME TO journal_old")
+        for s in _statements(SCHEMA):
+            db.execute(s)
+        db.execute(f"INSERT INTO journal ({_OLD_COLUMNS}) SELECT run_id, CAST(step AS TEXT), sub, kind, name, "
+                   f"flow, input_hash, input, output, status, rounds, tokens_in, tokens_out, duration_ms, "
+                   f"error, ts FROM journal_old")
+        db.execute("DROP TABLE journal_old")
+    elif cols and "cost" not in cols:
+        db.execute("ALTER TABLE journal ADD COLUMN cost INTEGER DEFAULT 0")
+    for s in _statements(SCHEMA):                   # tables an older journal never had (e.g. `triggers`)
+        db.execute(s)
+    run_cols = _columns(db, "runs")
+    for col in ("trigger", "engine_version", "language"):
+        if col not in run_cols:
+            db.execute(f"ALTER TABLE runs ADD COLUMN {col} TEXT")
+
+
+# MIGRATIONS[n] brings a format n-1 journal to format n. Keep every entry: a journal may skip versions.
+MIGRATIONS = {1: _to_format_1}
+assert sorted(MIGRATIONS) == list(range(1, JOURNAL_FORMAT + 1)), "every format needs a migration"
+
+
+def file_format(path) -> Optional[int]:
+    """The format number of an existing journal file, read without changing it; None if it is not a journal."""
+    try:
+        db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            return db.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            db.close()
+    except sqlite3.DatabaseError:
+        return None
+
+
+def _too_new(path, found: int) -> JournalFormatError:
+    from . import __version__
+    return JournalFormatError(
+        f"journal {path} uses format {found}, written by a newer ganymede-flow; version {__version__} reads up to "
+        f"format {JOURNAL_FORMAT}. Upgrade ganymede-flow and ganymede-flow-cli to use it, or point --journal at "
+        f"another file. The file was not changed.")
 
 
 def dumps(v: Any) -> str:
@@ -82,12 +150,11 @@ class Journal:
         self.closed = False
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
-        self._migrate()
-        self.db.executescript(SCHEMA)
-        run_cols = {r["name"] for r in self.db.execute("PRAGMA table_info(runs)")}
-        if "trigger" not in run_cols:                    # journals from before `gmd serve` existed
-            self.db.execute("ALTER TABLE runs ADD COLUMN trigger TEXT")
-            self.db.commit()
+        try:
+            self._upgrade()
+        except BaseException:
+            self.close()
+            raise
 
     def close(self) -> None:
         """Release the file. Windows cannot delete or move a database that is still open."""
@@ -102,23 +169,53 @@ class Journal:
     def __exit__(self, *exc) -> None:
         self.close()
 
-    def _migrate(self) -> None:
-        """Upgrade journals written by earlier versions (integer steps, no checkpoint columns)."""
-        cols = {r["name"]: r["type"] for r in self.db.execute("PRAGMA table_info(journal)")}
-        if not cols:
+    @property
+    def format(self) -> int:
+        return self.db.execute("PRAGMA user_version").fetchone()[0]
+
+    def _upgrade(self) -> None:
+        """Create a new journal at JOURNAL_FORMAT, or bring an older one up to it; refuse a newer one.
+
+        Runs under a write lock (BEGIN IMMEDIATE), so two processes opening the same old file cannot both
+        migrate it; each step and the new format number commit together or not at all."""
+        if self.format == JOURNAL_FORMAT:
             return
-        if "convo" in cols and cols.get("step", "").upper() == "TEXT":
-            if "cost" not in cols:                       # journals from before budgets existed
-                self.db.execute("ALTER TABLE journal ADD COLUMN cost INTEGER DEFAULT 0")
-                self.db.commit()
+        if self.format > JOURNAL_FORMAT:
+            raise _too_new(self.path, self.format)
+        saved, self.db.isolation_level = self.db.isolation_level, None     # explicit transactions below
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                found = self.format                     # re-read under the lock: another process may have won
+                if found > JOURNAL_FORMAT:
+                    raise _too_new(self.path, found)
+                is_new = not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone()
+                if is_new:
+                    for s in _statements(SCHEMA):
+                        self.db.execute(s)
+                elif found < JOURNAL_FORMAT:
+                    self._backup(found)
+                    for n in range(found + 1, JOURNAL_FORMAT + 1):
+                        MIGRATIONS[n](self.db)
+                self.db.execute(f"PRAGMA user_version = {JOURNAL_FORMAT}")
+                self.db.execute("COMMIT")
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
+        finally:
+            self.db.isolation_level = saved
+
+    def _backup(self, found: int) -> None:
+        """Keep a copy of the file as it was before migrating, so an upgrade can always be undone by hand."""
+        if self.path == ":memory:":
             return
-        self.db.execute("ALTER TABLE journal RENAME TO journal_old")
-        self.db.executescript(SCHEMA)
-        self.db.execute(f"INSERT INTO journal ({_OLD_COLUMNS}) SELECT run_id, CAST(step AS TEXT), sub, kind, name, "
-                        f"flow, input_hash, input, output, status, rounds, tokens_in, tokens_out, duration_ms, "
-                        f"error, ts FROM journal_old")
-        self.db.execute("DROP TABLE journal_old")
-        self.db.commit()
+        target = Path(f"{self.path}.format{found}.bak")
+        if target.exists():
+            target = Path(f"{self.path}.format{found}.{int(time.time())}.bak")
+        # A plain copy, not sqlite3's online backup (which cannot progress while this connection holds the
+        # write lock). It is consistent: we hold that lock and have written nothing, so no one else is
+        # writing and the file on disk is complete. Uncommitted data would sit in a WAL file, which we never use.
+        shutil.copyfile(self.path, target)
 
     def _one(self, sql, params=()):
         with self._lock:
@@ -134,13 +231,17 @@ class Journal:
             self.db.execute(sql, params)
 
     # ---------------- runs ----------------
-    def create_run(self, run_id, flow, args, source, file_path, base_dirs, trigger: str = "cli") -> None:
-        """`trigger` records what started the run: cli, api, hook:<name>, schedule:<name>, recovery."""
+    def create_run(self, run_id, flow, args, source, file_path, base_dirs, trigger: str = "cli",
+                   language: str = "1") -> None:
+        """`trigger` records what started the run: cli, api, hook:<name>, schedule:<name>, recovery.
+        The engine version and the source's language version are recorded so a later resume can check them."""
+        from . import __version__
         now = time.time()
         self._exec("INSERT INTO runs (run_id, flow, args, source, source_hash, file_path, base_dirs, status, result,"
-                   " error, created, updated, trigger) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   " error, created, updated, trigger, engine_version, language) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (run_id, flow, dumps(args), source, hashlib.sha256(source.encode("utf-8")).hexdigest(),
-                    file_path, json.dumps([str(d) for d in base_dirs]), "running", None, None, now, now, trigger))
+                    file_path, json.dumps([str(d) for d in base_dirs]), "running", None, None, now, now, trigger,
+                    __version__, language))
 
     def get_run(self, run_id) -> Optional[dict]:
         return self._one("SELECT * FROM runs WHERE run_id=?", (run_id,))

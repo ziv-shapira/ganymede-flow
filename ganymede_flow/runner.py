@@ -16,6 +16,7 @@ from .errors import (AmbiguousEffect, BudgetConfigError, BudgetExceeded, Ganymed
                      ReplayMismatch, Suspended, ValidationFailure)
 from .interp import Interpreter
 from .journal import Journal, loads, new_run_id
+from .project import LANGUAGE_DEFAULT, LANGUAGE_VERSIONS
 from .trace import Tracer
 
 EXIT_OK, EXIT_FAIL, EXIT_INVALID, EXIT_PROVIDER, EXIT_RUNTIME, EXIT_REPLAY, EXIT_BUDGET, EXIT_SUSPENDED = (
@@ -37,6 +38,7 @@ class RunOptions:
     max_rounds: Optional[int] = None
     max_retries: Optional[int] = None
     host: Optional[HostSettings] = None  # how tools run; None = in this process (tests, debugging)
+    language: str = LANGUAGE_DEFAULT    # the source's language version (ganymede.toml [project] language)
 
 
 @dataclass
@@ -54,7 +56,8 @@ class Outcome:
 def start_run(journal: Journal, chk, flow, args: dict, source: str, file_path, base_dirs,
               provider, tracer: Tracer, opts: RunOptions) -> Outcome:
     run_id = new_run_id()
-    journal.create_run(run_id, flow.name, args, source, str(file_path) if file_path else None, base_dirs)
+    journal.create_run(run_id, flow.name, args, source, str(file_path) if file_path else None, base_dirs,
+                       language=opts.language)
     tracer.header(f"▷ {run_id}")
     return execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, opts)
 
@@ -72,6 +75,14 @@ def resume_run(journal: Journal, run_id: str, loader: Callable, provider, tracer
         return Outcome(run_id, "failed", EXIT_FAIL,
                        message=f"run failed on a `fail` statement or a human rejection ({run['error']}); "
                                f"start a new run instead")
+    language = run.get("language") or LANGUAGE_DEFAULT      # runs from before versions were recorded are 1
+    if language not in LANGUAGE_VERSIONS:
+        started = run.get("engine_version") or "an unknown version"
+        return Outcome(run_id, "error", EXIT_RUNTIME,
+                       message=f"run `{run_id}` was started by ganymede-flow {started} on language version "
+                               f"{language}, which this version cannot run (it supports "
+                               f"{', '.join(LANGUAGE_VERSIONS)}). Resume it with a ganymede-flow that supports "
+                               f"language version {language}.")
     chk = loader(run["source"])
     tracer.header(f"▷ {run_id} (resuming)")
     flow = chk.callables[run["flow"]]

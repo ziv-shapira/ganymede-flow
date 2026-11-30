@@ -259,6 +259,7 @@ class Project:
         m = self.manifest
         return RunOptions(interactive=False, model=self._model, models=m.models if m else None,
                           prices=m.prices if m else None, host=settings_for(m, self.root),
+                          language=m.language if m else "1",
                           **(m.run_limits if m else {}), **extra)
 
     def _result(self, outcome) -> RunResult:

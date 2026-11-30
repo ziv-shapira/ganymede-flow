@@ -13,6 +13,7 @@ from .checker import Checker
 from .effects import MODEL_ALIASES
 from .estimate import missing_prices
 from .host import HostSettings, SubprocessBridge
+from .journal import JOURNAL_FORMAT, file_format
 from .parser import GanymedeSyntaxError
 from .project import Manifest, ManifestError, discover, tomllib
 
@@ -84,6 +85,10 @@ def check_models(manifest: Optional[Manifest], env) -> Check:
 def check_journal(path: Path) -> Check:
     if not path.exists():
         return Check(OK, f"journal {path}: not created yet (it appears on your first run)")
+    fmt = file_format(path)
+    if fmt is not None and fmt > JOURNAL_FORMAT:
+        return Check(FAIL, f"journal {path} uses format {fmt}, newer than this version reads ({JOURNAL_FORMAT})",
+                     "upgrade ganymede-flow and ganymede-flow-cli, or use another --journal")
     try:
         db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
         try:
@@ -98,7 +103,11 @@ def check_journal(path: Path) -> Check:
     detail = ", ".join(f"{n} {s}" for s, n in rows)
     waiting = dict(rows).get("suspended", 0)
     hint = f"{waiting} run(s) waiting for approval: `gmd runs`" if waiting else ""
-    return Check(OK if not waiting else WARN, f"journal {path}: {total} run(s)" + (f" ({detail})" if detail else ""), hint)
+    if fmt is not None and fmt < JOURNAL_FORMAT:
+        hint = "; ".join(x for x in (hint, f"format {fmt} is upgraded to {JOURNAL_FORMAT} the next time it is "
+                                           f"opened (a .bak copy is kept)") if x)
+    status = WARN if waiting or (fmt is not None and fmt < JOURNAL_FORMAT) else OK
+    return Check(status, f"journal {path} (format {fmt}): {total} run(s)" + (f" ({detail})" if detail else ""), hint)
 
 
 def check_host_mode(settings: HostSettings) -> Check:
