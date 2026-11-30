@@ -105,6 +105,31 @@ def test_unknown_run_is_a_clean_error():
             raise AssertionError("expected SystemExit")
 
 
+def _exit_message(*argv) -> str:
+    try:
+        call_main(*argv)
+    except SystemExit as e:
+        return str(e)
+    raise AssertionError("expected SystemExit")
+
+
+def test_missing_source_file_is_a_clean_error_with_a_hint():
+    with tempfile.TemporaryDirectory() as d:
+        open(os.path.join(d, "main.gmd"), "w", encoding="utf-8").write("x")
+        old_ext = os.path.join(d, "main.flow")                       # the extension before the rename
+        for cmd in (["run", old_ext, "triage"], ["estimate", old_ext], ["check", old_ext]):
+            msg = _exit_message(*cmd)
+            assert "does not exist" in msg and "Did you mean" in msg and "main.gmd" in msg, (cmd, msg)
+
+        msg = _exit_message("run", os.path.join(d, "mian.gmd"), "triage")          # typo: closest .gmd nearby
+        assert "does not exist" in msg and "main.gmd" in msg
+
+        msg = _exit_message("run", os.path.join(d, "nothing", "x.gmd"), "triage")  # no folder, no hint
+        assert "does not exist" in msg and "Did you mean" not in msg
+
+        assert "is a folder" in _exit_message("run", d, "triage")
+
+
 def test_every_command_closes_the_journal_it_opened():
     """Windows cannot delete an open SQLite file; this checks the cause on every platform."""
     decls, script = approval_flow("high")
