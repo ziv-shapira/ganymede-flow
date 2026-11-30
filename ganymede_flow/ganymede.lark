@@ -1,4 +1,4 @@
-// Ganymede prototype grammar.
+// Ganymede grammar.
 // Parsed with Earley + the basic lexer: forgiving about ambiguity while the
 // language is still changing, and keywords (e.g. `let`) are still kept apart
 // from identifiers (e.g. `letter`). Once the grammar settles, try
