@@ -1,0 +1,233 @@
+"""The HTTP face of `gmd serve` (standard library only).
+
+    GET  /health                    no auth
+    GET  /flows                     admin
+    GET  /runs?status=&limit=       admin
+    POST /runs                      admin     {"flow": "triage", "args": [...] | {...}, "file": "src/x.flow"?}
+                                              header Idempotency-Key: dedupes client retries
+    GET  /runs/{id}                 admin or approver   (includes the journal's steps)
+    POST /runs/{id}/approve         admin or approver   {"approved": true | false}
+    POST /runs/{id}/resume          admin               {"rerun": false}
+    POST /hooks/{name}              HMAC signature (X-Flow-Signature: sha256=<hex of the raw body>), no token
+
+Two bearer tokens, two roles. The approver token can read a run and answer its pending approval, and nothing
+else: it cannot start runs or resume them. There is no CORS and no TLS here; bind to loopback and put a
+reverse proxy in front of anything you expose.
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import re
+import traceback
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Optional
+from urllib.parse import parse_qs, urlparse
+
+from .serve import Service, ServiceError
+
+ADMIN, APPROVER = "admin", "approver"
+DRAIN_EXTRA = 64 * 1024     # an oversized body up to max_body + this is still read and discarded before replying
+
+
+@dataclass
+class Auth:
+    admin: Optional[str] = None
+    approver: Optional[str] = None
+    open: bool = False                       # --no-auth (loopback only)
+
+    def role(self, header: Optional[str]) -> Optional[str]:
+        if self.open:
+            return ADMIN
+        if not header or not header.lower().startswith("bearer "):
+            return None
+        presented = header[7:].strip().encode("utf-8")
+        for role, token in ((ADMIN, self.admin), (APPROVER, self.approver)):
+            if token and hmac.compare_digest(presented, token.encode("utf-8")):
+                return role
+        return None
+
+
+_RUN_ID = r"(run_[0-9a-f]{8})"
+ROUTES = [
+    ("GET", re.compile(r"^/health$"), None),
+    ("GET", re.compile(r"^/flows$"), {ADMIN}),
+    ("GET", re.compile(r"^/runs$"), {ADMIN}),
+    ("POST", re.compile(r"^/runs$"), {ADMIN}),
+    ("GET", re.compile(rf"^/runs/{_RUN_ID}$"), {ADMIN, APPROVER}),
+    ("POST", re.compile(rf"^/runs/{_RUN_ID}/approve$"), {ADMIN, APPROVER}),
+    ("POST", re.compile(rf"^/runs/{_RUN_ID}/resume$"), {ADMIN}),
+    ("POST", re.compile(r"^/hooks/([A-Za-z0-9_-]+)$"), "hook"),
+]
+
+
+def make_server(service: Service, auth: Auth, host: str, port: int, max_body: int = 1_000_000) -> ThreadingHTTPServer:
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "flow"
+        sys_version = ""
+        protocol_version = "HTTP/1.1"
+
+        # ---------------------------------------------------------------- plumbing
+        def log_message(self, fmt, *args):                           # one quiet line per request
+            service.log(f"{self.address_string()} {self.command} {self.path.split('?')[0]} -> "
+                        f"{args[1] if len(args) > 1 else ''}")
+
+        def _drain(self) -> bool:
+            """Read and discard a request body nobody consumed (say, a POST rejected with 401 or 403).
+
+            Closing a socket with unread data makes the OS reset the connection instead of closing it, and a
+            reset can destroy the response before the client reads it (WinError 10053 on Windows). Reading the
+            body first gives a clean close, and the connection can even be reused. Returns False when the body
+            cannot be drained safely (chunked, malformed, or far too large): the connection must then close."""
+            if getattr(self, "_body_read", False) or self.command not in ("POST", "PUT"):
+                return True
+            if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
+                return False
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return False
+            if length < 0 or length > max_body + DRAIN_EXTRA:
+                return False
+            remaining = length
+            try:
+                while remaining > 0:
+                    chunk = self.rfile.read(min(remaining, 65536))
+                    if not chunk:
+                        return False
+                    remaining -= len(chunk)
+            except OSError:
+                return False
+            self._body_read = True
+            return True
+
+        def _send(self, status: int, obj) -> None:
+            drained = self._drain()
+            body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            if status == 401:
+                self.send_header("WWW-Authenticate", 'Bearer realm="flow"')
+            if not drained:
+                self.close_connection = True                     # an unread body would corrupt the next request
+                self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _error(self, status: int, code: str, message: str) -> None:
+            self._send(status, {"error": {"code": code, "message": message}})
+
+        def _read_body(self) -> bytes:
+            if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
+                raise ServiceError(411, "length_required", "chunked bodies are not supported; send Content-Length")
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                raise ServiceError(400, "bad_length", "invalid Content-Length") from None
+            if length < 0:
+                raise ServiceError(400, "bad_length", "invalid Content-Length")
+            if length > max_body:
+                raise ServiceError(413, "too_large", f"the body is larger than {max_body:,} bytes")
+            data = self.rfile.read(length) if length else b""
+            self._body_read = True
+            return data
+
+        def _json_body(self) -> dict:
+            raw = self._read_body()
+            if not raw:
+                return {}
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                raise ServiceError(400, "bad_json", "the body is not valid JSON") from None
+            if not isinstance(body, dict):
+                raise ServiceError(400, "bad_json", "the body must be a JSON object")
+            return body
+
+        # ---------------------------------------------------------------- dispatch
+        def _dispatch(self, method: str) -> None:
+            url = urlparse(self.path)
+            self._body_read = False
+            for m, pattern, roles in ROUTES:
+                match = pattern.match(url.path)
+                if match is None or m != method:
+                    continue
+                try:
+                    role = None
+                    if roles not in (None, "hook"):
+                        role = auth.role(self.headers.get("Authorization"))
+                        if role is None:
+                            raise ServiceError(401, "unauthorized", "a valid bearer token is required")
+                        if role not in roles:
+                            raise ServiceError(403, "forbidden", f"the `{role}` token cannot do this")
+                    status, payload = self._handle(method, url, match, role)
+                    self._send(status, payload)
+                except ServiceError as e:
+                    self._error(e.status, e.code, e.message)
+                except Exception:  # noqa: BLE001
+                    service.log("internal error:\n" + traceback.format_exc())
+                    self._error(500, "internal_error", "something went wrong on the server")
+                return
+            allowed = sorted({m for m, p, _ in ROUTES if p.match(url.path)})
+            if allowed:
+                self._error(405, "method_not_allowed", f"{method} is not allowed here (allowed: {', '.join(allowed)})")
+            else:
+                self._error(404, "not_found", f"no such endpoint: {url.path}")
+
+        def _handle(self, method, url, match, role):
+            path = url.path
+            if path == "/health":
+                return 200, {"status": "ok"}
+            if path == "/flows":
+                return 200, service.flows()
+            if path == "/runs" and method == "GET":
+                q = parse_qs(url.query)
+                try:
+                    limit = int(q.get("limit", ["50"])[0])
+                except ValueError:
+                    raise ServiceError(400, "bad_query", "`limit` must be a whole number") from None
+                return 200, {"runs": service.list_runs(q.get("status", [None])[0], limit)}
+            if path == "/runs":
+                body = self._json_body()
+                name = body.get("flow")
+                if not isinstance(name, str):
+                    raise ServiceError(400, "bad_request", "`flow` (the flow's name) is required")
+                file = body.get("file")
+                if file is not None and not isinstance(file, str):
+                    raise ServiceError(400, "bad_request", "`file` must be a string")
+                run = service.start(name, body.get("args", []), file=file, trigger="api",
+                                    idempotency_key=self.headers.get("Idempotency-Key"))
+                return (200 if run.get("duplicate") else 202), run
+            if path.startswith("/hooks/"):
+                return 202, service.trigger_hook(match.group(1), self._read_body(),
+                                                 {k.lower(): v for k, v in self.headers.items()})
+            run_id = match.group(1)
+            if path.endswith("/approve"):
+                body = self._json_body()
+                if not isinstance(body.get("approved"), bool):
+                    raise ServiceError(400, "bad_request", '`approved` must be true or false, e.g. {"approved": true}')
+                return 202, service.approve(run_id, body["approved"], role)
+            if path.endswith("/resume"):
+                body = self._json_body()
+                return 202, service.resume(run_id, role, bool(body.get("rerun", False)))
+            return 200, service.get_run(run_id)
+
+        def do_GET(self):
+            self._dispatch("GET")
+
+        def do_POST(self):
+            self._dispatch("POST")
+
+        def do_PUT(self):
+            self._dispatch("PUT")
+
+        def do_DELETE(self):
+            self._dispatch("DELETE")
+
+    server = ThreadingHTTPServer((host, port), Handler)
+    server.daemon_threads = True
+    return server

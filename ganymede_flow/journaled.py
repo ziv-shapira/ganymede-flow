@@ -1,0 +1,233 @@
+"""JournaledEffects: wraps LiveEffects so every effect is recorded, and replayed on resume.
+
+The only source of nondeterminism in a Flow program is an effect (agent call, tool call,
+human decision). The interpreter is deterministic, so re-running a flow from the top and
+answering each effect from the journal reproduces the exact same state: that is how a run
+resumes after a crash, a restart, or days of waiting for a human.
+
+Step ids are *structural paths* ("0", "1", "2.0.0", "2.1.0"), not arrival order, so parallel
+`par` branches replay correctly no matter which one finished first.
+
+Recovery rules for an effect that did not finish:
+  * agent call      continue from its last conversation checkpoint (nothing is repeated: tools run
+                    only after the model's decision has been checkpointed, and each tool result is
+                    recorded under the model's tool-call id)
+  * tool call       if it started but never recorded a result we cannot know whether it ran:
+                    re-run silently if the tool is declared `idempotent`, otherwise refuse unless
+                    the user passes --rerun
+  * human approval  still pending: wait for a decision
+  * budget breach   recorded as the step's outcome ("breach") and re-raised on replay, with the spend it
+                    had already caused, so a run never depends on timing to decide where a limit trips
+"""
+from __future__ import annotations
+
+import json
+import sys
+import threading
+import time
+from contextlib import ExitStack, contextmanager
+from typing import Any, Optional
+
+from .effects import Effects, LiveEffects
+from .errors import AmbiguousEffect, BudgetExceeded, FlowFail, ReplayMismatch, Suspended
+from .journal import Journal, digest, loads
+from .trace import Tracer
+from .values import render
+
+
+class JournaledEffects(Effects):
+    def __init__(self, inner: LiveEffects, journal: Journal, run_id: str, tracer: Tracer, *,
+                 rerun: bool = False, decision: Optional[bool] = None, decision_source: str = "resume flag"):
+        self.inner, self.j, self.run_id, self.tracer = inner, journal, run_id, tracer
+        self.rerun = rerun                  # allow re-executing tool calls that may have run already
+        self.decision = decision            # True/False from `resume --approve/--reject`, else None
+        self.decision_source = decision_source   # who decided, recorded with the decision (audit)
+        self.interp = None                  # set by the runner; used to label steps with their flow
+        self.replayed = 0
+        self._tl = threading.local()        # per-thread step counter and current step (par branches)
+        self._lock = threading.RLock()
+        self._prompt_lock = threading.Lock()
+        inner.recorder = self
+
+    # ------------------------------------------------------------------ step ids
+    def _ctx(self) -> list:
+        c = getattr(self._tl, "ctx", None)
+        if c is None:
+            c = self._tl.ctx = [(), 0]      # [path prefix, next index]
+        return c
+
+    def _next_id(self) -> str:
+        c = self._ctx()
+        n, c[1] = c[1], c[1] + 1
+        return ".".join(str(x) for x in c[0] + (n,))
+
+    def par_begin(self, n: int):
+        """Reserve one slot for a `par` node; its branches get ids under this slot."""
+        c = self._ctx()
+        slot, c[1] = c[1], c[1] + 1
+        return (c[0] + (slot,), self.inner.par_begin(n))
+
+    @contextmanager
+    def branch(self, token, index: int):
+        path, inner_token = token
+        old = getattr(self._tl, "ctx", None)
+        self._tl.ctx = [tuple(path) + (index,), 0]
+        try:
+            with self.inner.branch(inner_token, index):      # same budget scopes as the parent
+                yield
+        finally:
+            self._tl.ctx = old
+
+    def budget_scope(self, label: str, budget):
+        return self.inner.budget_scope(label, budget)
+
+    # ------------------------------------------------------------------ helpers
+    def _flow(self) -> str:
+        stack = getattr(self.interp, "flow_stack", None)
+        return stack[-1].name if stack else ""
+
+    def _prepare(self, kind: str, name: str, input_value: Any) -> dict:
+        step = self._next_id()
+        h = digest({"kind": kind, "name": name, "input": input_value})
+        row = self.j.get_step(self.run_id, step)
+        done = row is not None and row["status"] == "ok"
+        breach = row is not None and row["status"] == "breach"
+        if (done or breach) and (row["kind"], row["name"], row["input_hash"]) != (kind, name, h):
+            raise ReplayMismatch(
+                f"step {step}: the journal recorded {row['kind']} `{row['name']}` with different input than "
+                f"this run now produces for {kind} `{name}`. The flow or a host tool behaved "
+                f"non-deterministically; this run cannot be resumed safely.")
+        return {"step": step, "hash": h, "row": row, "done": done, "breach": breach,
+                "input": input_value, "kind": kind, "name": name}
+
+    def _account(self, row: dict) -> None:
+        """Spend recorded by an earlier session counts toward budgets again when its step is replayed."""
+        meter = self.inner.meter
+        if meter is not None:
+            meter.replay(row["rounds"] or 0, (row["tokens_in"] or 0) + (row["tokens_out"] or 0),
+                         row["cost"] or 0, row["duration_ms"] or 0)
+
+    def _raise_breach(self, p: dict):
+        self._account(p["row"])
+        raise BudgetExceeded.from_record(json.loads(p["row"]["error"]))
+
+    def _replay(self, p: dict, shown: Any = None) -> Any:
+        with self._lock:
+            self.replayed += 1
+        self._account(p["row"])
+        value = loads(p["row"]["output"])
+        self.tracer.replayed(p["kind"], p["name"], value if shown is None else shown)
+        return value
+
+    def _is_idempotent(self, tool_name: str) -> bool:
+        return bool(getattr(self.inner.chk.callables.get(tool_name), "idempotent", False))
+
+    def confirm_rerun(self, tool_name: str) -> None:
+        """A tool call started but never recorded a result: may it safely run again?"""
+        if self.rerun or self._is_idempotent(tool_name):
+            return
+        raise AmbiguousEffect(
+            f"tool `{tool_name}` started but never recorded a result, so it may or may not have run. "
+            f"Inspect with `show {self.run_id}`, mark the tool `idempotent` if repeating it is safe, "
+            f"or resume with --rerun to execute it again.")
+
+    def _run(self, p: dict, fn) -> Any:
+        step, row = p["step"], p["row"]
+        if p["kind"] == "tool" and row is not None and row["status"] == "started":
+            self.confirm_rerun(p["name"])
+        if p["kind"] == "agent" and row is not None and row.get("convo"):
+            self.j.set_started(self.run_id, step)         # keep checkpoint and tool records
+        else:
+            self.j.begin(self.run_id, step, p["kind"], p["name"], self._flow(), p["hash"], p["input"])
+        self._tl.cur = step
+        t0 = time.monotonic()
+
+        def spent() -> tuple:
+            info = self.inner.last_call if p["kind"] == "agent" else {}
+            usage = info.get("usage")
+            return (info.get("rounds", 0), usage.input_tokens if usage else 0, usage.output_tokens if usage else 0,
+                    info.get("ms", int((time.monotonic() - t0) * 1000)), info.get("cost", 0))
+
+        try:
+            value = fn()
+        except BudgetExceeded as e:         # the breach itself is the step's recorded outcome
+            self.j.mark_breach(self.run_id, step, e.to_record(), *spent())
+            raise
+        except BaseException as e:          # includes KeyboardInterrupt: the step is then "error" and resumable
+            self.j.mark_error(self.run_id, step, f"{type(e).__name__}: {e}")
+            raise
+        self.j.finish(self.run_id, step, value, *spent())
+        return value
+
+    # ------------------------------------------------------------------ Effects interface
+    def call_agent(self, agent, args: dict) -> Any:
+        p = self._prepare("agent", agent.name, args)
+        if p["breach"]:
+            self._raise_breach(p)
+        if p["done"]:
+            return self._replay(p)
+        return self._run(p, lambda: self.inner.call_agent(agent, args))
+
+    def call_tool(self, tool, args: dict, held=None, holder: str = "flow") -> Any:
+        p = self._prepare("tool", tool.name, args)
+        if p["breach"]:
+            self._raise_breach(p)
+        if p["done"]:
+            return self._replay(p)
+        return self._run(p, lambda: self.inner.call_tool(tool, args, held, holder))
+
+    def human_approve(self, value: Any) -> None:
+        p = self._prepare("human", "human.approve", {"value": value})
+        if p["done"]:
+            out = loads(p["row"]["output"])
+            self._replay(p, shown="approved" if out["approved"] else "rejected")
+            if not out["approved"]:
+                raise FlowFail("human declined")
+            return
+
+        inner, row = self.inner, p["row"]
+        if inner.auto_yes:
+            approved, source = True, "auto (--yes)"
+        elif row is not None and row["status"] == "pending" and self.decision is not None:
+            approved, source = self.decision, self.decision_source
+        elif inner.interactive:
+            with self._prompt_lock:         # one question at a time, even from parallel branches
+                print("\nApproval requested:\n" + render(value)[:800], file=sys.stderr)
+                approved = inner.input_fn("Approve? [y/N] ").strip().lower() in ("y", "yes")
+            source = "prompt"
+        else:
+            self.j.pend(self.run_id, p["step"], "human", "human.approve", self._flow(), p["hash"], p["input"])
+            raise Suspended(self.run_id, p["step"], value)
+
+        self.j.record(self.run_id, p["step"], "human", "human.approve", self._flow(), p["hash"], p["input"],
+                      {"approved": approved, "source": source})
+        self.tracer.note(f"human.approve → {'approved' if approved else 'rejected'} · {source}")
+        if not approved:
+            raise FlowFail("human declined")
+
+    # ------------------------------------------------------------------ recorder (used by LiveEffects)
+    def _cur(self) -> str:
+        return self._tl.cur
+
+    def load_checkpoint(self) -> Optional[dict]:
+        return self.j.load_checkpoint(self.run_id, self._cur())
+
+    def save_checkpoint(self, messages: list, rounds: int, spent: Optional[dict] = None) -> None:
+        self.j.save_checkpoint(self.run_id, self._cur(), messages, rounds, spent)
+
+    def lookup_tool(self, call_id: str) -> Optional[dict]:
+        """A tool call this agent step already made (found by the model's tool-call id)."""
+        row = self.j.find_sub(self.run_id, self._cur(), call_id)
+        if row is None:
+            return None
+        import json
+        return {"status": row["status"], "block": json.loads(row["result"]) if row.get("result") else None}
+
+    def tool_started(self, name: str, call_id: str, args: dict) -> int:
+        existing = self.j.find_sub(self.run_id, self._cur(), call_id)
+        sub = existing["sub"] if existing else self.j.next_sub(self.run_id, self._cur())
+        self.j.add_sub(self.run_id, self._cur(), sub, name, call_id, args)
+        return sub
+
+    def tool_finished(self, sub: int, ok: bool, block: dict, ms: int) -> None:
+        self.j.finish_sub(self.run_id, self._cur(), sub, ok, block, ms)

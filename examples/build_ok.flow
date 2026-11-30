@@ -1,0 +1,52 @@
+// A clean build pipeline: every capability is declared and nests correctly.
+
+type Plan    = { steps: [Text], risk: low | medium | high }
+type Diff    = { patch: Text }
+type Verdict = approved | rejected(Text)
+
+// Tools declare only the KIND of authority they need. Scopes live on grants,
+// so the same tool can be scoped differently for different agents.
+caps readonly = [fs.read]
+caps editor   = [fs.read, fs.write("src/**")]
+
+tool fs.read(path: Text) -> Text
+  needs [fs.read] idempotent = python "tools.fs:read"
+
+tool fs.write(path: Text, data: Text) -> Unit
+  needs [fs.write] = python "tools.fs:write"
+
+agent planner(task: Text) -> Plan
+  uses readonly tools [fs.read]
+  { "Break this task into steps and rate its risk: {task}" }
+
+agent replan(plan: Plan, why: Text) -> Plan
+  uses readonly tools [fs.read]
+  { "Revise {plan} to address this feedback: {why}" }
+
+agent coder(plan: Plan) -> Diff
+  uses editor tools [fs.read, fs.write]
+  { "Implement this plan: {plan}" }
+
+agent reviewer(d: Diff) -> Verdict
+  uses readonly tools [fs.read]
+  { "Review this diff: {d}" }
+
+flow build(task: Text) -> Diff
+  grants editor
+  within { cost: $0.50, time: 5min, calls: 20 }
+{
+  let mut plan = planner(task)
+
+  if plan.risk == high {
+    await human.approve(plan)
+  }
+
+  loop max 3 {
+    let diff = coder(plan)
+    match reviewer(diff) {
+      approved      => return diff
+      rejected(why) => plan = replan(plan, why)
+    }
+  }
+  fail "review loop exhausted"
+}

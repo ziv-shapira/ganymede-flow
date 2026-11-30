@@ -1,0 +1,410 @@
+"""`gmd lsp`: a Language Server Protocol server over stdio (standard library only).
+
+Any LSP-capable editor can use it (VS Code through editors/vscode, Neovim, Helix, Zed, Emacs, ...).
+
+  diagnostics      syntax errors, type and capability errors, warnings, and budget warnings (B001/B002),
+                   re-checked on every edit; budget warnings use the flow.toml nearest to the file
+  hover            the signature of an agent, tool, flow, type or capability set, and which type a variant
+                   belongs to
+  go to definition for agents, tools, flows, types, capability sets and variants
+  outline          the file's declarations (document symbols)
+  completion       keywords, declared names, variants and built-ins
+
+The core is `Server.handle(message) -> [outgoing messages]`, so it is testable without pipes.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+import threading
+from pathlib import Path
+from typing import Callable, Optional
+from urllib.parse import unquote, urlparse
+
+from . import __version__
+from ganymede_flow import nodes as N
+from ganymede_flow.checker import Checker
+from ganymede_flow.diagnostics import Diagnostic
+from ganymede_flow.parser import FlowSyntaxError, MissingDependency
+
+KEYWORDS = ["type", "caps", "tool", "agent", "flow", "needs", "uses", "tools", "model", "within", "grants",
+            "idempotent", "let", "mut", "if", "else", "match", "loop", "max", "par", "on_exceed", "return",
+            "fail", "await", "effect", "python", "ts"]
+BUILTINS = ["human.approve"]
+BUDGET_KEYS = ["cost", "time", "calls", "tokens"]
+
+# LSP enums
+SEV = {"error": 1, "warning": 2}
+SYM_FUNCTION, SYM_STRUCT, SYM_CONSTANT, SYM_ENUM = 12, 23, 14, 10
+CK_KEYWORD, CK_FUNCTION, CK_STRUCT, CK_ENUM_MEMBER, CK_CONSTANT, CK_MODULE = 14, 3, 22, 20, 21, 9
+
+_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+
+
+# ---------------------------------------------------------------- wire format
+def encode(msg: dict) -> bytes:
+    body = json.dumps(msg, ensure_ascii=False).encode("utf-8")
+    return b"Content-Length: " + str(len(body)).encode("ascii") + b"\r\n\r\n" + body
+
+
+def read_message(stream) -> Optional[dict]:
+    """Read one framed message from a binary stream; None at end of input."""
+    length = None
+    while True:
+        line = stream.readline()
+        if not line:
+            return None
+        line = line.strip()
+        if not line:
+            break
+        name, _, value = line.decode("ascii", "replace").partition(":")
+        if name.strip().lower() == "content-length":
+            length = int(value.strip())
+    if length is None:
+        return None
+    body = stream.read(length)
+    return json.loads(body.decode("utf-8")) if body else None
+
+
+# ---------------------------------------------------------------- positions (LSP counts UTF-16 code units)
+def _utf16_len(s: str) -> int:
+    return sum(2 if ord(ch) > 0xFFFF else 1 for ch in s)
+
+
+def _char_to_utf16(line: str, index: int) -> int:
+    return _utf16_len(line[:index])
+
+
+def _utf16_to_char(line: str, units: int) -> int:
+    count = 0
+    for i, ch in enumerate(line):
+        if count >= units:
+            return i
+        count += 2 if ord(ch) > 0xFFFF else 1
+    return len(line)
+
+
+def uri_to_path(uri: str) -> Optional[Path]:
+    parsed = urlparse(uri)
+    if parsed.scheme != "file":
+        return None
+    path = unquote(parsed.path)
+    if re.match(r"^/[A-Za-z]:", path):                    # file:///C:/x on Windows
+        path = path[1:]
+    return Path(path)
+
+
+# ---------------------------------------------------------------- the analysed document
+class Document:
+    def __init__(self, uri: str, text: str, version: int = 0):
+        self.uri, self.text, self.version = uri, text, version
+        self.lines = text.split("\n")
+        self.program: Optional[N.Program] = None
+        self.chk: Optional[Checker] = None
+
+    def range(self, line: int, col: int, length: int) -> dict:
+        """1-based (line, col) from the AST/diagnostics -> an LSP range."""
+        if line < 1:
+            return {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
+        text = self.lines[line - 1] if line - 1 < len(self.lines) else ""
+        start = max(col - 1, 0)
+        end = min(start + max(length, 1), len(text)) if text else start + max(length, 1)
+        return {"start": {"line": line - 1, "character": _char_to_utf16(text, start)},
+                "end": {"line": line - 1, "character": _char_to_utf16(text, max(end, start))}}
+
+    def word_at(self, line: int, character: int) -> Optional[str]:
+        if not 0 <= line < len(self.lines):
+            return None
+        text = self.lines[line]
+        idx = _utf16_to_char(text, character)
+        for m in _WORD.finditer(text):
+            if m.start() <= idx <= m.end():
+                # on a dotted name, the part up to the cursor's segment end ("fs.read" stays whole)
+                return m.group(0)
+        return None
+
+
+def _fmt_type(variants) -> str:
+    out = []
+    for v in variants or []:
+        out.append(f"{v.name}({v.payload})" if v.payload else v.name)
+    return " | ".join(out)
+
+
+def _fmt_params(params) -> str:
+    return ", ".join(f"{p.name}: {_fmt_type(p.type)}" for p in params)
+
+
+def _fmt_caps(spec) -> str:
+    if spec is None:
+        return "[]"
+    if spec.set_ref:
+        return spec.set_ref
+    return "[" + ", ".join(c.name if c.scope is None else f'{c.name}("{c.scope}")' for c in spec.caps) + "]"
+
+
+def _fmt_budget(budget) -> str:
+    return "within { " + ", ".join(f"{k}: {v}" for k, v in budget.items()) + " }" if budget else ""
+
+
+def describe(decl) -> str:
+    """Markdown for a hover."""
+    if isinstance(decl, N.AgentDecl):
+        sig = f"agent {decl.name}({_fmt_params(decl.params)}) -> {_fmt_type(decl.ret)}"
+        extra = [f"uses {_fmt_caps(decl.uses)}" if decl.uses else "",
+                 f"tools [{', '.join(decl.tools)}]" if decl.tools else "",
+                 f"model {decl.model}" if decl.model else "", _fmt_budget(decl.budget)]
+    elif isinstance(decl, N.FlowDecl):
+        sig = f"flow {decl.name}({_fmt_params(decl.params)}) -> {_fmt_type(decl.ret)}"
+        extra = [f"grants {_fmt_caps(decl.grants)}" if decl.grants else "grants nothing", _fmt_budget(decl.budget)]
+    elif isinstance(decl, N.ToolDecl):
+        sig = f"tool {decl.name}({_fmt_params(decl.params)}) -> {_fmt_type(decl.ret)}"
+        extra = [f"needs {_fmt_caps(decl.needs)}" + (" idempotent" if decl.idempotent else ""),
+                 f'= {decl.host_lang} "{decl.host_target}"']
+    elif isinstance(decl, N.TypeDecl):
+        if decl.fields is not None:
+            body = "{ " + ", ".join(f"{k}: {_fmt_type(v)}" for k, v in decl.fields.items()) + " }"
+        else:
+            body = _fmt_type(decl.variants)
+        sig, extra = f"type {decl.name} = {body}", []
+    elif isinstance(decl, N.CapsDecl):
+        sig, extra = f"caps {decl.name} = {_fmt_caps(decl.spec)}", []
+    else:
+        return ""
+    lines = [sig] + [e for e in extra if e]
+    return "```flow\n" + "\n  ".join(lines) + "\n```"
+
+
+class Server:
+    def __init__(self, parse_fn: Optional[Callable] = None, diagnostics_extra: Optional[Callable] = None):
+        if parse_fn is None:
+            from ganymede_flow.parser import parse as parse_fn
+        self.parse = parse_fn
+        self.extra = diagnostics_extra if diagnostics_extra is not None else _budget_warnings
+        self.docs: dict = {}
+        self.shutting_down = False
+        self.exit_code: Optional[int] = None
+
+    # ---------------------------------------------------------------- analysis
+    def analyse(self, doc: Document) -> list:
+        diags: list = []
+        doc.program, doc.chk = None, None
+        try:
+            doc.program = self.parse(doc.text)
+        except FlowSyntaxError as e:
+            diags.append(e.diag)
+        except MissingDependency as e:
+            diags.append(Diagnostic("error", "E999", str(e), N.NOPOS))
+        if doc.program is not None:
+            doc.chk = Checker(doc.program)
+            diags += doc.chk.run()
+            if not any(d.is_error for d in diags):
+                try:
+                    diags += self.extra(doc)
+                except Exception:  # noqa: BLE001  (an optional extra must never break the core diagnostics)
+                    pass
+        return [self.to_lsp(doc, d) for d in diags]
+
+    @staticmethod
+    def to_lsp(doc: Document, d: Diagnostic) -> dict:
+        message = d.message
+        if d.notes:
+            message += "\n" + "\n".join(f"note: {n}" for n in d.notes)
+        if d.help:
+            message += f"\nhelp: {d.help}"
+        return {"range": doc.range(d.pos.line, d.pos.col, d.length), "severity": SEV.get(d.level, 3),
+                "code": d.code, "source": "flow", "message": message}
+
+    def _publish(self, doc: Document) -> dict:
+        return {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+                "params": {"uri": doc.uri, "version": doc.version, "diagnostics": self.analyse(doc)}}
+
+    # ---------------------------------------------------------------- symbol lookup
+    @staticmethod
+    def _decls(doc: Document) -> list:
+        return list(doc.program.decls) if doc.program else []
+
+    def _lookup(self, doc: Document, name: str):
+        """(declaration, note) for a name: a declaration directly, or the type a variant belongs to."""
+        for d in self._decls(doc):
+            if getattr(d, "name", None) == name:
+                return d, None
+        for d in self._decls(doc):
+            if isinstance(d, N.TypeDecl):
+                pools = [d.variants or []] + [v for v in (d.fields or {}).values()]
+                for pool in pools:
+                    if any(v.name == name for v in pool):
+                        return d, f"`{name}` is a variant of `{d.name}`"
+        return None, None
+
+    # ---------------------------------------------------------------- requests
+    def hover(self, doc: Document, pos: dict) -> Optional[dict]:
+        word = doc.word_at(pos["line"], pos["character"])
+        if word is None:
+            return None
+        if word in BUILTINS:
+            return {"contents": {"kind": "markdown", "value": "```flow\nhuman.approve(value)\n```\nPauses the run "
+                    "until a person approves or rejects. With nobody at a console the run suspends; answer with "
+                    "`gmd resume RUN --approve` or `POST /runs/RUN/approve`."}}
+        decl, note = self._lookup(doc, word)
+        if decl is None and "." in word:                       # `plan.risk`: describe the variable's root later
+            decl, note = self._lookup(doc, word.split(".")[0])
+        if decl is None:
+            return None
+        text = describe(decl)
+        if note:
+            text = note + "\n\n" + text
+        return {"contents": {"kind": "markdown", "value": text}}
+
+    def definition(self, doc: Document, pos: dict) -> Optional[dict]:
+        word = doc.word_at(pos["line"], pos["character"])
+        if word is None:
+            return None
+        decl, _ = self._lookup(doc, word)
+        if decl is None or not decl.pos.line:
+            return None
+        return {"uri": doc.uri, "range": doc.range(decl.pos.line, decl.pos.col, len(decl.name))}
+
+    def symbols(self, doc: Document) -> list:
+        kinds = {N.AgentDecl: (SYM_FUNCTION, "agent"), N.FlowDecl: (SYM_FUNCTION, "flow"),
+                 N.ToolDecl: (SYM_FUNCTION, "tool"), N.TypeDecl: (SYM_STRUCT, "type"),
+                 N.CapsDecl: (SYM_CONSTANT, "caps")}
+        out = []
+        for d in self._decls(doc):
+            kind, label = kinds.get(type(d), (None, None))
+            if kind is None or not d.pos.line:
+                continue
+            r = doc.range(d.pos.line, d.pos.col, len(d.name))
+            out.append({"name": d.name, "detail": label, "kind": kind, "range": r, "selectionRange": r})
+        return out
+
+    def completion(self, doc: Document, pos: dict) -> list:
+        items = [{"label": k, "kind": CK_KEYWORD} for k in KEYWORDS + BUDGET_KEYS]
+        items += [{"label": b, "kind": CK_FUNCTION, "detail": "built-in"} for b in BUILTINS]
+        kinds = {N.AgentDecl: CK_FUNCTION, N.FlowDecl: CK_FUNCTION, N.ToolDecl: CK_FUNCTION,
+                 N.TypeDecl: CK_STRUCT, N.CapsDecl: CK_CONSTANT}
+        seen = set()
+        for d in self._decls(doc):
+            if type(d) in kinds and d.name not in seen:
+                seen.add(d.name)
+                items.append({"label": d.name, "kind": kinds[type(d)], "detail": describe(d).split("\n")[1]})
+            if isinstance(d, N.TypeDecl):
+                for pool in [d.variants or []] + list((d.fields or {}).values()):
+                    for v in pool:
+                        if v.payload is None and v.name not in seen and v.name[:1].islower():
+                            seen.add(v.name)
+                            items.append({"label": v.name, "kind": CK_ENUM_MEMBER, "detail": f"variant of {d.name}"})
+        return items
+
+    # ---------------------------------------------------------------- dispatch
+    def handle(self, msg: dict) -> list:
+        method, mid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
+
+        def reply(result):
+            return [{"jsonrpc": "2.0", "id": mid, "result": result}]
+
+        def error(code, message):
+            return [{"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}]
+
+        if method == "initialize":
+            return reply({"capabilities": {"textDocumentSync": {"openClose": True, "change": 1, "save": False},
+                                           "hoverProvider": True, "definitionProvider": True,
+                                           "documentSymbolProvider": True,
+                                           "completionProvider": {"triggerCharacters": ["."]}},
+                          "serverInfo": {"name": "flow", "version": __version__}})
+        if method in ("initialized", "$/cancelRequest", "$/setTrace", "workspace/didChangeConfiguration",
+                      "workspace/didChangeWatchedFiles", "textDocument/didSave"):
+            return []
+        if method == "shutdown":
+            self.shutting_down = True
+            return reply(None)
+        if method == "exit":
+            self.exit_code = 0 if self.shutting_down else 1
+            return []
+
+        if method == "textDocument/didOpen":
+            td = params["textDocument"]
+            doc = Document(td["uri"], td.get("text", ""), td.get("version", 0))
+            self.docs[doc.uri] = doc
+            return [self._publish(doc)]
+        if method == "textDocument/didChange":
+            td = params["textDocument"]
+            doc = self.docs.get(td["uri"])
+            changes = params.get("contentChanges") or []
+            if doc is None or not changes:
+                return []
+            doc = Document(td["uri"], changes[-1]["text"], td.get("version", doc.version))   # full sync
+            self.docs[doc.uri] = doc
+            return [self._publish(doc)]
+        if method == "textDocument/didClose":
+            uri = params["textDocument"]["uri"]
+            self.docs.pop(uri, None)
+            return [{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+                     "params": {"uri": uri, "diagnostics": []}}]
+
+        if method in ("textDocument/hover", "textDocument/definition", "textDocument/documentSymbol",
+                      "textDocument/completion") and mid is not None:
+            doc = self.docs.get(params.get("textDocument", {}).get("uri"))
+            if doc is None:
+                return reply(None)
+            if method == "textDocument/hover":
+                return reply(self.hover(doc, params["position"]))
+            if method == "textDocument/definition":
+                return reply(self.definition(doc, params["position"]))
+            if method == "textDocument/documentSymbol":
+                return reply(self.symbols(doc))
+            if method == "textDocument/completion":
+                return reply(self.completion(doc, params["position"]))
+
+        if mid is not None:                                   # an unknown request must still be answered
+            return error(-32601, f"method not supported: {method}")
+        return []                                             # unknown notifications are ignored
+
+    # ---------------------------------------------------------------- stdio loop
+    def serve(self, stdin, stdout) -> int:
+        lock = threading.Lock()
+
+        def send(m):
+            with lock:
+                stdout.write(encode(m))
+                stdout.flush()
+
+        while self.exit_code is None:
+            try:
+                msg = read_message(stdin)
+            except (ValueError, json.JSONDecodeError):
+                send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+                continue
+            if msg is None:
+                return 0 if self.shutting_down else 1
+            try:
+                out = self.handle(msg)
+            except Exception as e:  # noqa: BLE001  (one bad request must not kill the editor's server)
+                out = ([{"jsonrpc": "2.0", "id": msg["id"],
+                         "error": {"code": -32603, "message": f"{type(e).__name__}: {e}"}}]
+                       if msg.get("id") is not None else [])
+            for m in out:
+                send(m)
+        return self.exit_code
+
+
+def _budget_warnings(doc: Document) -> list:
+    """B001/B002 using the flow.toml nearest to the file, exactly as `gmd check` would."""
+    from ganymede_flow.estimate import EstimateConfig, Estimator, budget_diagnostics
+    from ganymede_flow.project import ManifestError, discover
+    path = uri_to_path(doc.uri)
+    manifest = None
+    if path is not None:
+        try:
+            manifest = discover(path.parent)
+        except ManifestError:
+            manifest = None
+    cfg = EstimateConfig(**({**manifest.run_limits, **manifest.estimate} if manifest else {}))
+    est = Estimator(doc.chk, cfg, prices=manifest.prices if manifest else None,
+                    models=manifest.models if manifest else None)
+    return budget_diagnostics(doc.chk, est)
+
+
+def main() -> int:
+    return Server().serve(sys.stdin.buffer, sys.stdout.buffer)

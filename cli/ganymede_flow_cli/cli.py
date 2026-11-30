@@ -1,0 +1,593 @@
+"""The `gmd` command line: new, doctor, check, estimate, run, resume, runs, show, serve, lsp."""
+from __future__ import annotations
+
+import argparse
+import difflib
+import hashlib
+import json
+import os
+import secrets
+import sys
+import threading
+from datetime import datetime
+from pathlib import Path
+
+from . import __version__
+from ganymede_flow import __version__ as ENGINE_VERSION
+from ganymede_flow import nodes as N
+from ganymede_flow.checker import Checker
+from ganymede_flow.diagnostics import render
+from ganymede_flow.budget import fmt_cost
+from ganymede_flow.doctor import (FAIL, Check, check_api_key, check_flow_file, check_host_mode, check_journal, check_lark, check_manifest,
+                     check_models, check_python, check_toml, flow_files, format_checks)
+from ganymede_flow.host import HostSettings, settings_for
+from .httpapi import Auth, make_server
+from ganymede_flow.estimate import EstimateConfig, Estimator, budget_diagnostics, format_estimate, missing_prices
+from ganymede_flow.journal import Journal, loads
+from ganymede_flow.parser import FlowSyntaxError, MissingDependency, parse
+from ganymede_flow.project import Manifest, ManifestError, ServeConfig, discover
+from ganymede_flow.providers import AnthropicProvider, MockProvider
+from ganymede_flow.runner import RunOptions, resume_run, start_run
+from ganymede_flow.scaffold import ScaffoldError, create_project
+from .serve import Scheduler, Service
+from ganymede_flow.trace import Tracer
+from ganymede_flow.typeops import TypeEnv, ValidationError
+from ganymede_flow.values import short, to_jsonable
+
+CAP_CODES = {"E031", "E032", "E033", "E034", "E063"}
+DEFAULT_JOURNAL = ".flow/journal.db"
+VERSION_LINE = f"gmd {__version__} (ganymede-flow {ENGINE_VERSION})"
+
+
+def _prog() -> str:
+    """How to invoke ourselves in hints: `gmd` if installed as a script, else `python -m ganymede_flow_cli`."""
+    stem = Path(sys.argv[0]).stem if sys.argv and sys.argv[0] else ""
+    return "gmd" if stem == "gmd" else "python -m ganymede_flow_cli"
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def _manifest(start: Path):
+    try:
+        return discover(start)
+    except ManifestError as e:
+        raise SystemExit(f"error: {e}")
+
+
+def _journal_path(args, manifest) -> Path:
+    if getattr(args, "journal", None):
+        return Path(args.journal)
+    if manifest is not None and manifest.journal_path() is not None:
+        return manifest.journal_path()
+    return Path(DEFAULT_JOURNAL)
+
+
+_OPEN_JOURNALS: list = []        # every journal a command opens; main() closes them all, even on errors
+
+
+def _open_journal(args, manifest, must_exist: bool = False) -> Journal:
+    if getattr(args, "no_journal", False):
+        journal = Journal(":memory:")
+    else:
+        path = _journal_path(args, manifest)
+        if must_exist and not path.exists():
+            raise SystemExit(f"no journal at {path} (use --journal PATH, or run from your project folder)")
+        journal = Journal(path)
+    _OPEN_JOURNALS.append(journal)
+    return journal
+
+
+def _close_journals() -> None:
+    while _OPEN_JOURNALS:
+        _OPEN_JOURNALS.pop().close()
+
+
+def _load(path: Path):
+    """Parse and check. Returns (program, checker, diagnostics, source), or None on a syntax error."""
+    source = path.read_text(encoding="utf-8")
+    try:
+        program = parse(source)
+    except FlowSyntaxError as e:
+        print(render(e.diag, source, str(path)))
+        return None
+    chk = Checker(program)
+    return program, chk, chk.run(), source
+
+
+def _estimator(chk, manifest, override=None) -> Estimator:
+    cfg = EstimateConfig(**({**manifest.run_limits, **manifest.estimate} if manifest else {}))
+    return Estimator(chk, cfg, prices=manifest.prices if manifest else None,
+                     models=manifest.models if manifest else None, model_override=override)
+
+
+def _host_settings(manifest, fallback_cwd) -> HostSettings:
+    return settings_for(manifest, fallback_cwd)
+
+
+def _run_options(args, manifest, fallback_cwd=None, **extra) -> RunOptions:
+    return RunOptions(auto_yes=getattr(args, "yes", False), model=getattr(args, "model", None),
+                      models=manifest.models if manifest else None, prices=manifest.prices if manifest else None,
+                      host=_host_settings(manifest, fallback_cwd or Path.cwd()),
+                      **(manifest.run_limits if manifest else {}), **extra)
+
+
+# ---------------------------------------------------------------- new
+def cmd_new(args) -> int:
+    target = Path(args.path)
+    try:
+        created = create_project(target, args.name)
+    except ScaffoldError as e:
+        raise SystemExit(f"error: {e}")
+    print(f"created {target}{os.sep}")
+    for rel in created:
+        print(f"  {rel}")
+    p = _prog()
+    print(f"\nNext:\n  cd {target}\n  {p} doctor\n"
+          f'  {p} run src/main.flow triage "I was charged twice!" --mock mock.json --yes\n'
+          f"\n(no API key needed for that last one; see README.md for the real thing)")
+    return 0
+
+
+# ---------------------------------------------------------------- doctor
+def _doctor_file_checks(f: Path, root: Path) -> list:
+    """Check one .flow file exactly as `run` would see it: the manifest nearest to the file (not just the one
+    above the folder doctor was started in) and the same host-tool search path."""
+    here = f.resolve().parent
+    try:
+        manifest = discover(here)
+    except ManifestError as e:
+        return [Check(FAIL, f"{f}: {e}", "fix the flow.toml nearest to this file")]
+    base = (manifest.host_dirs() if manifest else []) + [here, here.parent, Path.cwd()]
+    return check_flow_file(f, parse, root, base, manifest, _host_settings(manifest, here))
+
+
+def cmd_doctor(args) -> int:
+    start = Path(args.path)
+    checks = [check_python(), check_lark(), check_toml()]
+    manifest_checks, manifest = check_manifest(start)
+    checks += manifest_checks
+    checks.append(check_api_key(os.environ))
+    checks.append(check_models(manifest, os.environ))
+    checks.append(check_host_mode(_host_settings(manifest, start.resolve())))
+    root = manifest.root if manifest else start.resolve()
+    checks.append(check_journal(manifest.journal_path() if manifest and manifest.journal_path()
+                                else start.resolve() / DEFAULT_JOURNAL))
+
+    files = flow_files(root)
+    lark_ok = next(c for c in checks if c.text.startswith("lark")).status != FAIL
+    if not files:
+        checks.append(Check("warn", f"no .flow files found under {root}", "create one, or run `gmd new`"))
+    elif not lark_ok:
+        checks.append(Check("warn", f"{_plural(len(files), '.flow file')} found but not checked (needs lark)"))
+    else:
+        for f in files:
+            checks += _doctor_file_checks(f, root)
+
+    print(f"{VERSION_LINE}\n")
+    print(format_checks(checks))
+    failed = sum(c.status == FAIL for c in checks)
+    warned = sum(c.status == "warn" for c in checks)
+    print(f"\n{_plural(failed, 'problem')}, {_plural(warned, 'warning')}")
+    return 1 if failed else 0
+
+
+# ---------------------------------------------------------------- check
+def _check_file(path: Path) -> int:
+    loaded = _load(path)
+    if loaded is None:
+        return 1
+    program, chk, diags, source = loaded
+    if not any(d.is_error for d in diags):                   # estimates only make sense for a valid program
+        diags = diags + budget_diagnostics(chk, _estimator(chk, _manifest(path.resolve().parent)))
+    for d in diags:
+        print(render(d, source, str(path)))
+        print()
+    count = lambda t: sum(isinstance(x, t) for x in program.decls)  # noqa: E731
+    errors = sum(d.is_error for d in diags)
+    print("  " + ", ".join([_plural(count(N.TypeDecl), "type"), _plural(count(N.ToolDecl), "tool"),
+                            _plural(count(N.AgentDecl), "agent"), _plural(count(N.FlowDecl), "flow")]))
+    if not any(d.code in CAP_CODES for d in diags):
+        print("  ✓ capabilities: ok")
+    print(f"  {_plural(errors, 'error')}, {_plural(len(diags) - errors, 'warning')}")
+    return 1 if errors else 0
+
+
+def cmd_check(args) -> int:
+    files = [Path(f) for f in args.files]
+    if not files:
+        manifest = _manifest(Path.cwd())
+        root = manifest.root if manifest else Path.cwd()
+        files = flow_files(root)
+        if not files:
+            print(f"no .flow files found under {root}", file=sys.stderr)
+            return 1
+    code = 0
+    for i, path in enumerate(files):
+        if len(files) > 1:
+            print(f"── {path}")
+        code |= _check_file(path)
+        if len(files) > 1 and i < len(files) - 1:
+            print()
+    return code
+
+
+# ---------------------------------------------------------------- shared run helpers
+def _coerce_args(flow: N.FlowDecl, raw: list, tenv: TypeEnv) -> dict:
+    if len(raw) != len(flow.params):
+        sig = ", ".join(p.name for p in flow.params) or "no arguments"
+        raise SystemExit(f"flow `{flow.name}` takes {_plural(len(flow.params), 'argument')} ({sig}), got {len(raw)}")
+    out = {}
+    for p, s in zip(flow.params, raw):
+        if tenv.is_text(p.type):
+            out[p.name] = s
+            continue
+        try:
+            out[p.name] = tenv.validate(p.type, json.loads(s))
+        except (ValueError, ValidationError) as e:
+            raise SystemExit(f"argument `{p.name}` must be JSON matching its type: {e}")
+    return out
+
+
+def _provider(args):
+    if getattr(args, "mock", None):
+        return MockProvider.from_file(args.mock)
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key:
+        raise SystemExit("ANTHROPIC_API_KEY is not set (or pass --mock FILE to replay a script). "
+                         f"`{_prog()} doctor` shows what is missing.")
+    return AnthropicProvider(key)
+
+
+def _report(outcome, tracer: Tracer, journaled: bool) -> int:
+    o, p = outcome, _prog()
+    if o.status == "done":
+        tracer.summary(True, "done")
+        out = to_jsonable(o.result)
+        print(out if isinstance(out, str) else json.dumps(out, indent=2, ensure_ascii=False))
+    elif o.status == "suspended":
+        print(f"\n⏸ suspended: {o.message}", file=sys.stderr)
+        print(f"  asking about: {short(o.value, 100)}", file=sys.stderr)
+        if journaled:
+            print(f"  resume with:  {p} resume {o.run_id} --approve    (or --reject)", file=sys.stderr)
+        else:
+            print("  journaling is off, so this run cannot be resumed; rerun with --yes or without --no-journal",
+                  file=sys.stderr)
+    else:
+        first, _, rest = o.message.partition("\n")
+        tracer.summary(False, first or o.status)
+        if rest:
+            print(rest, file=sys.stderr)
+        if journaled and o.status in ("error", "interrupted"):
+            print(f"  run {o.run_id} is saved; fix the cause and run: {p} resume {o.run_id}", file=sys.stderr)
+    return o.exit_code
+
+
+# ---------------------------------------------------------------- run
+def cmd_run(args) -> int:
+    path = Path(args.file)
+    manifest = _manifest(path.resolve().parent)
+    loaded = _load(path)
+    if loaded is None:
+        return 1
+    program, chk, diags, source = loaded
+    if not any(d.is_error for d in diags):
+        diags = diags + [d for d in budget_diagnostics(chk, _estimator(chk, manifest, args.model))
+                         if d.code == "B001"]
+    for d in diags:
+        print(render(d, source, str(path)), file=sys.stderr)
+        print(file=sys.stderr)
+    if any(d.is_error for d in diags):
+        print("not running: fix the errors above first (see `check`)", file=sys.stderr)
+        return 1
+    absent = missing_prices(chk, manifest.prices if manifest else {}, manifest.models if manifest else None,
+                            args.model)
+    if absent:
+        print("not running: a budget limits `cost`, but no price is configured for: " + ", ".join(absent) +
+              "\nAdd it to flow.toml (USD per million tokens, from your provider's pricing page):\n",
+              file=sys.stderr)
+        for m in absent:
+            print(f'[prices."{m}"]\ninput = <price>\noutput = <price>\n', file=sys.stderr)
+        return 1
+
+    flows = [d.name for d in program.decls if isinstance(d, N.FlowDecl)]
+    flow = next((d for d in program.decls if isinstance(d, N.FlowDecl) and d.name == args.flow), None)
+    if flow is None:
+        near = difflib.get_close_matches(args.flow, flows, n=1)
+        hint = f" Did you mean `{near[0]}`?" if near else ""
+        raise SystemExit(f"no flow named `{args.flow}`.{hint} Flows in this file: {', '.join(flows) or '(none)'}")
+    values = _coerce_args(flow, args.args, TypeEnv(chk.types))
+    provider = _provider(args)
+
+    journal = _open_journal(args, manifest)
+    tracer = Tracer(enabled=not args.quiet)
+    base_dirs = (manifest.host_dirs() if manifest else []) + [path.resolve().parent, path.resolve().parent.parent,
+                                                              Path.cwd()]
+    opts = _run_options(args, manifest, path.resolve().parent)
+    outcome = start_run(journal, chk, flow, values, source, path, base_dirs, provider, tracer, opts)
+    return _report(outcome, tracer, journaled=not args.no_journal)
+
+
+# ---------------------------------------------------------------- resume
+def cmd_resume(args) -> int:
+    manifest = _manifest(Path.cwd())
+    journal = _open_journal(args, manifest, must_exist=True)
+    run = journal.get_run(args.run_id)
+    if run is None:
+        known = [r["run_id"] for r in journal.list_runs()]
+        near = difflib.get_close_matches(args.run_id, known, n=1)
+        raise SystemExit(f"no run `{args.run_id}` in {journal.path}" + (f". Did you mean `{near[0]}`?" if near else ""))
+
+    if run["file_path"] and Path(run["file_path"]).exists():
+        now = hashlib.sha256(Path(run["file_path"]).read_text(encoding="utf-8").encode("utf-8")).hexdigest()
+        if now != run["source_hash"]:
+            print(f"note: {run['file_path']} changed since this run started; "
+                  f"resuming with the version the run began with", file=sys.stderr)
+
+    def loader(source: str):
+        try:
+            chk = Checker(parse(source))
+        except FlowSyntaxError as e:
+            raise SystemExit(f"stored source no longer parses: {e.diag.message}")
+        if any(d.is_error for d in chk.run()):
+            raise SystemExit("stored source has check errors; this run cannot be resumed")
+        return chk
+
+    decision = True if args.approve else False if args.reject else None
+    opts = _run_options(args, manifest, Path.cwd(), rerun=args.rerun, decision=decision)
+    tracer = Tracer(enabled=not args.quiet)
+    outcome = resume_run(journal, args.run_id, loader, _provider(args), tracer, opts)
+    return _report(outcome, tracer, journaled=True)
+
+
+# ---------------------------------------------------------------- runs / show
+def _when(ts: float) -> str:
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def cmd_runs(args) -> int:
+    journal = _open_journal(args, _manifest(Path.cwd()), must_exist=True)
+    rows = journal.list_runs()
+    if not rows:
+        print("no runs yet")
+    for r in rows:
+        print(f"{r['run_id']}  {r['status']:<11} {r['flow']:<16} {_when(r['created'])}  {r['file_path'] or ''}")
+    return 0
+
+
+def cmd_show(args) -> int:
+    journal = _open_journal(args, _manifest(Path.cwd()), must_exist=True)
+    run = journal.get_run(args.run_id)
+    if run is None:
+        known = [r["run_id"] for r in journal.list_runs()]
+        near = difflib.get_close_matches(args.run_id, known, n=1)
+        raise SystemExit(f"no run `{args.run_id}` in {journal.path}" + (f". Did you mean `{near[0]}`?" if near else ""))
+    print(f"{run['run_id']}  flow={run['flow']}  status={run['status']}  started={_when(run['created'])}")
+    print(f"args:   {short(loads(run['args']), 100)}")
+    if run["error"]:
+        print(f"note:   {run['error']}")
+    if run["result"]:
+        print(f"result: {short(loads(run['result']), 100)}")
+    print(f"\n{'step':>7}  {'kind':<6} {'name':<16} {'status':<8} {'tokens':>12} {'cost':>9} {'ms':>7}")
+    for r in journal.steps(args.run_id):
+        tokens = f"{r['tokens_in']:,}→{r['tokens_out']:,}" if r["sub"] == 0 and r["kind"] == "agent" else ""
+        if r["sub"] == 0:
+            cost = fmt_cost(r["cost"]) if r.get("cost") else ""
+            print(f"{r['step']:>7}  {r['kind']:<6} {r['name']:<16} {r['status']:<8} {tokens:>12} {cost:>9} "
+                  f"{r['duration_ms'] or 0:>7}")
+        else:
+            print(f"         └ tool {r['name']:<12} {r['status']:<8} {short(loads(r['input']), 40)}")
+        if r["status"] in ("error", "breach") and r["error"]:
+            text = r["error"]
+            if r["status"] == "breach":
+                try:
+                    text = json.loads(text)["message"]
+                except (ValueError, KeyError, TypeError):
+                    pass
+            print(f"        ! {text[:110]}")
+    return 0
+
+
+# ---------------------------------------------------------------- estimate
+def cmd_estimate(args) -> int:
+    path = Path(args.file)
+    manifest = _manifest(path.resolve().parent)
+    loaded = _load(path)
+    if loaded is None:
+        return 1
+    program, chk, diags, source = loaded
+    errors = [d for d in diags if d.is_error]
+    for d in errors:
+        print(render(d, source, str(path)))
+        print()
+    if errors:
+        print("fix the errors above first (see `check`)", file=sys.stderr)
+        return 1
+    flows = [d for d in program.decls if isinstance(d, N.FlowDecl)]
+    if args.flow:
+        names = [f.name for f in flows]
+        flows = [f for f in flows if f.name == args.flow]
+        if not flows:
+            near = difflib.get_close_matches(args.flow, names, n=1)
+            raise SystemExit(f"no flow named `{args.flow}`." + (f" Did you mean `{near[0]}`?" if near else "")
+                             + f" Flows in this file: {', '.join(names) or '(none)'}")
+    if not flows:
+        print("no flows in this file")
+        return 0
+    est = _estimator(chk, manifest, args.model)
+    for i, f in enumerate(flows):
+        if i:
+            print()
+        print(format_estimate(chk, est, f))
+    return 0
+
+
+# ---------------------------------------------------------------- serve
+def cmd_serve(args) -> int:
+    root = Path(args.path).resolve()
+    manifest = _manifest(root)
+    cfg = manifest.serve if manifest else ServeConfig()
+    host = args.host or cfg.host
+    port = cfg.port if args.port is None else args.port
+    loopback = host in ("127.0.0.1", "localhost", "::1")
+
+    if args.no_auth:
+        if not loopback:
+            raise SystemExit("error: --no-auth is only allowed when binding to a loopback address (127.0.0.1)")
+        auth = Auth(open=True)
+    else:
+        admin = os.environ.get(cfg.token_env) or None
+        if admin is None:
+            admin = secrets.token_urlsafe(24)
+            print(f"admin token (generated for this run; set {cfg.token_env} to choose your own):\n  {admin}",
+                  file=sys.stderr)
+        auth = Auth(admin, os.environ.get(cfg.approver_token_env) or None)
+
+    if args.mock:
+        mock_path = args.mock
+        factory = lambda: MockProvider.from_file(mock_path)           # noqa: E731  (fresh script per run)
+    else:
+        key = os.environ.get("ANTHROPIC_API_KEY")
+        if not key:
+            raise SystemExit("ANTHROPIC_API_KEY is not set (or pass --mock FILE to replay a script). "
+                             f"`{_prog()} doctor` shows what is missing.")
+        factory = lambda: AnthropicProvider(key)                      # noqa: E731
+
+    journal = _open_journal(args, manifest)
+    service = Service(root, journal, manifest, provider_factory=factory, host_settings=_host_settings(manifest, root),
+                      config=cfg, parse_fn=lambda src: parse(src))
+    problems = service.validate()
+    if problems:
+        print("not starting:\n  " + "\n  ".join(problems), file=sys.stderr)
+        return 1
+    recovered = service.recover()
+
+    server = make_server(service, auth, host, port, cfg.max_body_bytes)
+    bound = server.server_address[1]
+    stop = threading.Event()
+    if cfg.schedules:
+        scheduler = Scheduler(service, cfg.schedules)
+        threading.Thread(target=scheduler.run_forever, args=(stop,), daemon=True, name="flow-scheduler").start()
+
+    n_flows = len(service.flows()["flows"])
+    print(f"gmd serve: http://{host}:{bound}  ({_plural(n_flows, 'flow')}, {_plural(len(cfg.hooks), 'hook')}, "
+          f"{_plural(len(cfg.schedules), 'schedule')}, up to {cfg.max_concurrent_runs} runs at once)", file=sys.stderr)
+    if recovered:
+        print(f"{_plural(len(recovered), 'run')} left in progress by a previous process "
+              f"{'resumed' if cfg.resume_interrupted else 'marked interrupted'}: {', '.join(recovered)}", file=sys.stderr)
+    if not loopback:
+        print("warning: this address is not loopback and there is no TLS here; put a reverse proxy in front",
+              file=sys.stderr)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nshutting down (running runs stay resumable)...", file=sys.stderr)
+    finally:
+        stop.set()
+        server.server_close()
+        service.shutdown()
+    return 0
+
+
+# ---------------------------------------------------------------- lsp
+def cmd_lsp(args) -> int:
+    from .lsp import main as lsp_main
+    return lsp_main()
+
+
+# ---------------------------------------------------------------- main
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="gmd", description="Ganymede: typed agent workflows that can pause and resume.")
+    ap.add_argument("--version", action="version", version=VERSION_LINE)
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="command")
+
+    def journal_opt(p):
+        p.add_argument("--journal", help=f"journal database (default: from flow.toml, else {DEFAULT_JOURNAL})")
+
+    n = sub.add_parser("new", help="create a project that runs with just an API key (or --mock)")
+    n.add_argument("path")
+    n.add_argument("--name", help="project name (default: the folder name)")
+    n.set_defaults(fn=cmd_new)
+
+    d = sub.add_parser("doctor", help="check your setup and say how to fix what is missing")
+    d.add_argument("path", nargs="?", default=".", help="project folder (default: current)")
+    d.set_defaults(fn=cmd_doctor)
+
+    c = sub.add_parser("check", help="statically check .flow files (default: every one in the project)")
+    c.add_argument("files", nargs="*")
+    c.set_defaults(fn=cmd_check)
+
+    ls = sub.add_parser("lsp", help="language server for editors (speaks LSP on stdin/stdout)")
+    ls.set_defaults(fn=cmd_lsp)
+
+    sv = sub.add_parser("serve", help="run an HTTP API, webhooks and schedules for this project")
+    sv.add_argument("path", nargs="?", default=".", help="project folder (default: current)")
+    sv.add_argument("--host", help="address to bind (default: from flow.toml, else 127.0.0.1)")
+    sv.add_argument("--port", type=int, help="port (default: from flow.toml, else 8787; 0 picks a free one)")
+    sv.add_argument("--mock", metavar="FILE", help="scripted agent responses instead of calling a model")
+    sv.add_argument("--no-auth", action="store_true", help="no bearer token (loopback only; for local experiments)")
+    journal_opt(sv)
+    sv.set_defaults(fn=cmd_serve)
+
+    e = sub.add_parser("estimate", help="worst-case calls, tokens, cost and time of a flow (static, no API calls)")
+    e.add_argument("file")
+    e.add_argument("flow", nargs="?", help="flow name (default: every flow in the file)")
+    e.add_argument("--model", help="price every agent as if it used this model")
+    e.set_defaults(fn=cmd_estimate)
+
+    r = sub.add_parser("run", help="execute a flow (journaled, so it can be resumed)")
+    r.add_argument("file")
+    r.add_argument("flow", help="name of the flow to run")
+    r.add_argument("args", nargs="*", help="flow arguments in order (Text as-is, other types as JSON)")
+    r.add_argument("--mock", metavar="FILE", help="replay scripted agent responses instead of calling a model")
+    r.add_argument("--yes", action="store_true", help="auto-approve human.approve steps")
+    r.add_argument("--quiet", action="store_true", help="suppress the execution trace")
+    r.add_argument("--model", help="override the model for every agent")
+    r.add_argument("--no-journal", action="store_true", help="do not persist this run (cannot be resumed)")
+    journal_opt(r)
+    r.set_defaults(fn=cmd_run)
+
+    s = sub.add_parser("resume", help="continue a suspended, failed or interrupted run")
+    s.add_argument("run_id")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--approve", action="store_true", help="answer a pending human.approve with yes")
+    g.add_argument("--reject", action="store_true", help="answer a pending human.approve with no")
+    s.add_argument("--rerun", action="store_true",
+                   help="re-execute a tool call that may already have run (its side effects may repeat)")
+    s.add_argument("--mock", metavar="FILE", help="scripted responses (replayed steps are skipped automatically)")
+    s.add_argument("--yes", action="store_true")
+    s.add_argument("--quiet", action="store_true")
+    s.add_argument("--model")
+    journal_opt(s)
+    s.set_defaults(fn=cmd_resume)
+
+    l = sub.add_parser("runs", help="list runs")
+    journal_opt(l)
+    l.set_defaults(fn=cmd_runs)
+
+    w = sub.add_parser("show", help="show one run and its journal")
+    w.add_argument("run_id")
+    journal_opt(w)
+    w.set_defaults(fn=cmd_show)
+    return ap
+
+
+def main(argv=None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    args = build_parser().parse_args(argv)
+    try:
+        return args.fn(args)
+    except MissingDependency as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    finally:
+        _close_journals()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

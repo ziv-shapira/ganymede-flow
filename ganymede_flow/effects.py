@@ -1,0 +1,414 @@
+"""Effects: every nondeterministic or side-effecting operation goes through here.
+
+The interpreter never calls a model, runs a tool, or asks a human directly. It calls
+an `Effects` object. That is the seam where the journal (replay/durability) and the
+budget meter will plug in later: wrap an Effects instance and you see every effect.
+"""
+from __future__ import annotations
+
+import fnmatch
+from pathlib import Path
+import json
+import os
+import re
+import sys
+import threading
+import time
+from contextlib import contextmanager, nullcontext
+from typing import Any, Optional
+
+from .budget import BudgetMeter, estimate_input_tokens, strict_limits
+from .checker import INTERP, covers_kind
+from .errors import (AmbiguousEffect, BudgetExceeded, FlowFail, HostError, ProviderError, RuntimeFlowError,
+                     ValidationFailure)
+from .host import InProcessBridge
+from .sandbox import compute_policy
+from .providers import ToolCall, Usage
+from .trace import Tracer
+from .typeops import TypeEnv, ValidationError
+from .values import render, short, to_jsonable
+
+MODEL_ALIASES = {"fast": "claude-haiku-5-5", "default": "claude-sonnet-5-5", "large": "claude-opus-5-5"}
+
+
+def _alias(name: str) -> str:
+    """Provider-safe tool name (API names can't contain dots)."""
+    return name.replace(".", "__")
+
+
+def resolve_model(agent, models: dict, override: str | None = None) -> str:
+    """The model an agent runs on: --model, else FLOW_MODEL_<ALIAS>, else flow.toml [models], else built-in."""
+    if override:
+        return override
+    name = agent.model or "default"
+    return os.environ.get(f"FLOW_MODEL_{name.upper()}") or models.get(name, name)
+
+
+def _resolve_in(root: Path, p: Any) -> Optional[str]:
+    """The real location of path `p` relative to `root`, written like a scope ("out/a.txt"), after following
+    symbolic links. An absolute path stays absolute; a path that ends up outside `root` comes back absolute so
+    that it cannot match a relative scope."""
+    raw = str(p)
+    real = Path(os.path.realpath(raw if os.path.isabs(raw) else os.path.join(root, raw)))
+    root_real = Path(os.path.realpath(root))
+    if os.path.isabs(raw):
+        return real.as_posix()
+    try:
+        return real.relative_to(root_real).as_posix()
+    except ValueError:
+        return real.as_posix()
+
+
+def _norm_path(p: Any) -> str:
+    s = str(p).replace("\\", "/")
+    while s.startswith("./"):
+        s = s[2:]
+    return s
+
+
+class Effects:
+    """Interface. Subclass or wrap to add journaling, budgets, sandboxing..."""
+
+    def call_agent(self, agent, args: dict) -> Any:
+        raise NotImplementedError
+
+    def call_tool(self, tool, args: dict, held=None, holder: str = "flow") -> Any:
+        """`held` = the caller's capabilities (scopes are enforced against them); None skips the check."""
+        raise NotImplementedError
+
+    def human_approve(self, value: Any) -> None:
+        raise NotImplementedError
+
+    # `par` support: wrappers that need structural step ids (the journal) override these.
+    def par_begin(self, n: int) -> Any:
+        return None
+
+    def branch(self, token: Any, index: int):
+        return nullcontext()
+
+    def budget_scope(self, label: str, budget):
+        """Context manager enforcing a `within` budget; yields the scope (or None if nothing is enforced)."""
+        return nullcontext(None)
+
+
+class LiveEffects(Effects):
+    def __init__(self, checker, provider, tracer: Tracer, *, auto_yes: bool = False,
+                 base_dirs=(), model: str | None = None, max_retries: int = 2,
+                 max_rounds: int = 8, max_tokens: int = 4096, input_fn=input, interactive=None,
+                 models: dict | None = None, meter: BudgetMeter | None = None, host=None):
+        self.chk = checker
+        self.host = host or InProcessBridge(base_dirs)      # how `tool` declarations actually run
+        # the folder relative paths are resolved against when checking scopes (the tools' working directory)
+        self.root = Path(getattr(getattr(self.host, "s", None), "cwd", None) or os.getcwd())
+        self.meter = meter
+        self.types = TypeEnv(checker.types)
+        self.provider, self.tracer = provider, tracer
+        self.auto_yes, self.model_override = auto_yes, model
+        self.models = {**MODEL_ALIASES, **(models or {})}      # flow.toml [models] overrides the defaults
+        self.max_retries, self.max_rounds, self.max_tokens = max_retries, max_rounds, max_tokens
+        self.input_fn = input_fn
+        self.recorder = None            # set by JournaledEffects: checkpoints + tool-call records
+        self._tl = threading.local()    # per-thread last_call (parallel `par` branches)
+        self.interactive = sys.stdin.isatty() if interactive is None else interactive
+        self.tool_alias = {_alias(n): d for n, d in checker.callables.items() if hasattr(d, "needs")}
+
+    # ------------------------------------------------------------------ budgets
+    def budget_scope(self, label: str, budget):
+        if self.meter is None or not budget:
+            return nullcontext(None)
+        return self.meter.scope(label, strict_limits(budget))
+
+    def par_begin(self, n: int):
+        return self.meter.snapshot() if self.meter else None
+
+    @contextmanager
+    def branch(self, token, index: int):
+        """A `par` branch spends from the same budget scopes as the code that forked it."""
+        if self.meter is None or token is None:
+            yield
+            return
+        prev = self.meter.snapshot()
+        self.meter.adopt(token)
+        try:
+            yield
+        finally:
+            self.meter.adopt(prev)
+
+    # ------------------------------------------------------------------ agents
+    @property
+    def last_call(self) -> dict:
+        """Facts about the most recent agent call on this thread: rounds, usage, cost, time. Set even when the
+        call failed, so the journal can record what a breached or failed call had already spent."""
+        return getattr(self._tl, "last_call", {})
+
+    def call_agent(self, agent, args: dict) -> Any:
+        with self.budget_scope(f"agent `{agent.name}`", agent.budget):
+            return self._call_agent(agent, args)
+
+    def _call_agent(self, agent, args: dict) -> Any:
+        if agent.prompt is None:
+            raise RuntimeFlowError(f"agent `{agent.name}` is a host agent; host agents are not supported yet")
+        t0 = time.monotonic()
+        text_mode = self.types.is_text(agent.ret)
+        unit_mode = self.types.is_unit(agent.ret)
+        system = self._system(agent, text_mode or unit_mode)
+        tools = self._tool_specs(agent)
+        rec, meter = self.recorder, self.meter
+        saved = rec.load_checkpoint() if rec else None
+        if saved:                        # an interrupted call: continue the conversation where it stopped
+            messages, rounds = saved["messages"], saved["rounds"]
+            sp = saved.get("spent") or {}
+        else:
+            messages, rounds, sp = [{"role": "user", "content": self._render_prompt(agent, args)}], 0, {}
+        model, retries = self._model(agent), 0
+        usage = Usage(sp.get("in", 0), sp.get("out", 0))
+        cost_acc, ms_acc = sp.get("cost", 0), sp.get("ms", 0)
+        if saved and meter:              # what the interrupted attempt already spent still counts
+            meter.replay(rounds, usage.input_tokens + usage.output_tokens, cost_acc, ms_acc)
+
+        def spent() -> dict:
+            return {"in": usage.input_tokens, "out": usage.output_tokens, "cost": cost_acc, "ms": ms_acc}
+
+        # A checkpoint can end with the model's tool-call message whose tools never (fully) ran:
+        # execute those calls first instead of asking the model again.
+        pending = None
+        if saved:
+            last = messages[-1]
+            if last.get("role") == "assistant" and isinstance(last.get("content"), list):
+                pending = [ToolCall(b["id"], b["name"], b.get("input") or {})
+                           for b in last["content"] if b.get("type") == "tool_use"] or None
+
+        try:
+            while True:
+                if pending is not None:
+                    calls, pending = pending, None
+                else:
+                    rounds += 1
+                    if rounds > self.max_rounds:
+                        raise RuntimeFlowError(f"agent `{agent.name}` exceeded {self.max_rounds} model rounds")
+                    if meter:
+                        meter.preflight(model, estimate_input_tokens(system, messages), self.max_tokens)
+                    t_call = time.monotonic()
+                    turn = self.provider.complete(model=model, system=system, messages=messages,
+                                                  tools=tools or None, max_tokens=self.max_tokens, label=agent.name)
+                    dt = int((time.monotonic() - t_call) * 1000)
+                    usage.add(turn.usage)
+                    self.tracer.add_usage(turn.usage)
+                    ms_acc += dt
+                    if meter:
+                        c = meter.record(model, turn.usage.input_tokens, turn.usage.output_tokens, dt)
+                        if c is not None:
+                            cost_acc += c
+                            self.tracer.add_cost(c)
+                        meter.check_after()
+                    calls = turn.tool_calls
+                    if calls:
+                        messages.append({"role": "assistant", "content": turn.raw_content})
+                        if rec:          # BEFORE any tool runs: a crash then never loses the model's decision
+                            rec.save_checkpoint(messages, rounds, spent())
+
+                if calls:
+                    t_tools = time.monotonic()
+                    results = [self._tool_result_for_model(agent, tc) for tc in calls]
+                    dt = int((time.monotonic() - t_tools) * 1000)
+                    ms_acc += dt
+                    messages.append({"role": "user", "content": results})
+                    if rec:
+                        rec.save_checkpoint(messages, rounds, spent())
+                    if meter:
+                        meter.add_time(dt)
+                        meter.check_after()
+                    continue
+
+                if unit_mode:
+                    value = None
+                    break
+                if text_mode:
+                    value = turn.text.strip()
+                    break
+                try:
+                    value = self.types.validate(agent.ret, _extract_json(turn.text))
+                    break
+                except (ValidationError, ValueError) as e:
+                    retries += 1
+                    if retries > self.max_retries:
+                        raise ValidationFailure(agent.name, str(e), turn.text) from None
+                    messages.append({"role": "assistant", "content": turn.text or "(empty)"})
+                    messages.append({"role": "user", "content":
+                                     f"That reply was invalid: {e}. Reply again with ONLY a JSON value "
+                                     f"matching the schema, with no prose and no code fences."})
+                    if rec:
+                        rec.save_checkpoint(messages, rounds, spent())
+        finally:
+            self._tl.last_call = {"rounds": rounds, "retries": retries, "usage": usage,
+                                  "cost": cost_acc, "ms": ms_acc}
+
+        self.tracer.agent(agent.name, time.monotonic() - t0, usage, value, retries)
+        return value
+
+    def _model(self, agent) -> str:
+        return resolve_model(agent, self.models, self.model_override)
+
+    def _render_prompt(self, agent, args: dict) -> str:
+        def sub(m):
+            root, *path = m.group(1).split(".")
+            if root not in args:
+                raise RuntimeFlowError(f"prompt of `{agent.name}` refers to unknown variable `{m.group(1)}`")
+            v = args[root]
+            for seg in path:
+                v = v[seg]
+            return render(v)
+        return INTERP.sub(sub, agent.prompt)
+
+    def _system(self, agent, plain: bool) -> str:
+        parts = [f"You are `{agent.name}`, one step in an automated workflow. "
+                 f"Do the task described in the user message."]
+        if agent.tools:
+            parts.append("Use the provided tools when you need to read or change things. "
+                         "Never claim to have done something you have not done.")
+        if not plain:
+            schema = json.dumps(self.types.schema(agent.ret), indent=1)
+            parts.append("Your final reply must be ONLY one JSON value (no prose, no markdown fences) "
+                         "conforming to this JSON Schema:\n" + schema)
+        return "\n\n".join(parts)
+
+    # ------------------------------------------------------------------ tools
+    def _tool_specs(self, agent) -> list:
+        specs = []
+        for tn in agent.tools:
+            t = self.chk.callables.get(tn)
+            if t is None or not hasattr(t, "needs"):
+                continue
+            specs.append({
+                "name": _alias(t.name),
+                "description": f"Host tool `{t.name}` ({t.host_lang}).",
+                "input_schema": {"type": "object",
+                                 "properties": {p.name: self.types.schema(p.type) for p in t.params},
+                                 "required": [p.name for p in t.params]},
+            })
+        return specs
+
+    def _tool_result_for_model(self, agent, tc) -> dict:
+        tool = self.tool_alias.get(tc.name)
+        name = tool.name if tool else tc.name.replace("__", ".")
+        rec = self.recorder
+        if rec:
+            prior = rec.lookup_tool(tc.id)
+            if prior is not None and prior["block"] is not None:
+                return prior["block"]              # already ran before the interruption: never run twice
+            if prior is not None:                  # started, but we never saw it finish
+                rec.confirm_rerun(name)            # raises unless idempotent or --rerun
+        sub = rec.tool_started(name, tc.id, tc.input) if rec else None
+        t0 = time.monotonic()
+        ms = lambda: int((time.monotonic() - t0) * 1000)  # noqa: E731
+        try:
+            if tool is None or tool.name not in agent.tools:
+                raise PermissionError(f"tool `{tc.name}` is not available to `{agent.name}`")
+            self._enforce(self.chk.resolve(agent.uses), f"agent `{agent.name}`", tool, tc.input)
+            result = self._exec(tool, tc.input, self.chk.resolve(agent.uses))
+            content = render(result) or "(ok)"
+            self.tracer.tool(name, True, short(tc.input, 48))
+            block = {"type": "tool_result", "tool_use_id": tc.id, "content": content}
+            if rec:
+                rec.tool_finished(sub, True, block, ms())
+            return block
+        except (PermissionError, RuntimeFlowError, ValidationError, ValueError, TypeError, OSError, KeyError) as e:
+            self.tracer.tool(name, False, str(e))
+            block = {"type": "tool_result", "tool_use_id": tc.id, "content": f"Error: {e}", "is_error": True}
+            if rec:
+                rec.tool_finished(sub, False, block, ms())
+            return block
+
+    def _enforce(self, held: list, holder: str, tool, args: dict) -> None:
+        """Runtime capability check (defence in depth on top of the static checker).
+
+        The tool declares only the kind of authority it needs; the *caller's* grants decide
+        how far it may reach. If every relevant grant is scoped, the tool's `path` argument
+        must match at least one scope.
+        """
+        for need in self.chk.resolve(tool.needs):
+            rel = [g for g in held if covers_kind(g, need)]
+            if not rel:
+                raise PermissionError(f"{holder} has no `{need.name}` capability for `{tool.name}`")
+            if any(g.scope is None for g in rel):
+                continue
+            scopes = [g.scope for g in rel]
+            if "path" not in args:
+                raise PermissionError(f"{holder} is scoped to {scopes} but `{tool.name}` got no `path` argument")
+            p = _norm_path(args["path"])
+            if ".." in p.split("/"):
+                raise PermissionError(f"path {p!r} contains `..`")
+            if not any(fnmatch.fnmatchcase(p, sc) for sc in scopes):
+                raise PermissionError(f"path {p!r} is outside the scope {scopes} granted to {holder}")
+            # The text matched; now make sure the file it really names does too. A symlink inside a scope
+            # (out/link -> ../secret) must not lead outside it; Node's own sandbox would follow such a link.
+            real = _resolve_in(self.root, args["path"])
+            if real is not None and not any(fnmatch.fnmatchcase(real, sc) for sc in scopes):
+                raise PermissionError(f"path {p!r} resolves to {real!r} (through a symbolic link), which is outside "
+                                      f"the scope {scopes} granted to {holder}")
+
+    def _exec(self, tool, args: dict, held=None) -> Any:
+        """Run one tool call through the host bridge.
+
+        Arguments are type-checked here and travel as plain JSON. If the bridge can enforce capabilities (a
+        worker process), it is given the call's policy: what the tool declares AND the caller holds.
+        """
+        kwargs = {}
+        for p in tool.params:
+            if p.name not in args:
+                raise ValueError(f"missing argument `{p.name}`")
+            kwargs[p.name] = to_jsonable(self.types.validate(p.type, args[p.name], path=p.name))
+        policy = None
+        if held is not None and getattr(self.host, "sandboxed", False):
+            policy = compute_policy(self.chk.resolve(tool.needs), held)
+        result = self.host.call(tool, kwargs, policy)
+        if self.types.is_unit(tool.ret):
+            return None
+        return self.types.validate(tool.ret, result, path=f"{tool.name} result")
+
+    def close(self) -> None:
+        """Stop any tool worker processes."""
+        self.host.close()
+
+    def call_tool(self, tool, args: dict, held=None, holder: str = "flow") -> Any:
+        if held is not None:
+            try:
+                self._enforce(held, holder, tool, args)
+            except PermissionError as e:
+                raise RuntimeFlowError(str(e)) from None
+        t0 = time.monotonic()
+        result = self._exec(tool, args, held)
+        self.tracer.tool(tool.name, True, short(args, 48))
+        if self.meter:
+            self.meter.add_time(int((time.monotonic() - t0) * 1000))
+            self.meter.check_after()
+        return result
+
+    # ------------------------------------------------------------------ humans
+    def human_approve(self, value: Any) -> None:
+        if self.auto_yes:
+            self.tracer.note("human.approve → auto-approved (--yes)")
+            return
+        if not self.interactive:
+            raise FlowFail("human approval required but stdin is not interactive (rerun with --yes)")
+        print("\nApproval requested:\n" + render(value)[:800], file=sys.stderr)
+        answer = self.input_fn("Approve? [y/N] ").strip().lower()
+        if answer not in ("y", "yes"):
+            raise FlowFail("human declined")
+        self.tracer.note("human.approve → approved")
+
+
+_FENCE = re.compile(r"^```[a-zA-Z]*\s*|\s*```$")
+
+
+def _extract_json(text: str) -> Any:
+    s = _FENCE.sub("", text.strip()).strip()
+    try:
+        return json.loads(s)
+    except ValueError:
+        starts = [i for i in (s.find("{"), s.find("[")) if i != -1]
+        if not starts:
+            raise
+        i = min(starts)
+        j = max(s.rfind("}"), s.rfind("]"))
+        return json.loads(s[i:j + 1])

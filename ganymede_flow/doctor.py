@@ -1,0 +1,178 @@
+"""`gmd doctor`: what is set up, what is missing, and exactly how to fix it."""
+from __future__ import annotations
+
+import shutil
+import sqlite3
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+from . import nodes as N
+from .checker import Checker
+from .effects import MODEL_ALIASES
+from .estimate import missing_prices
+from .host import HostSettings, SubprocessBridge
+from .parser import FlowSyntaxError
+from .project import Manifest, ManifestError, discover, tomllib
+
+OK, WARN, FAIL = "ok", "warn", "fail"
+SYMBOL = {OK: "✓", WARN: "⚠", FAIL: "✗"}
+
+
+@dataclass
+class Check:
+    status: str
+    text: str
+    hint: str = ""
+
+
+def check_python() -> Check:
+    v = sys.version_info
+    label = f"Python {v.major}.{v.minor}.{v.micro}"
+    if v < (3, 10):
+        return Check(FAIL, label, "Flow needs Python 3.10 or newer")
+    return Check(OK, label)
+
+
+def check_lark() -> Check:
+    try:
+        import lark
+    except ImportError:
+        return Check(FAIL, "lark is not installed (the parser needs it)", "pip install lark")
+    return Check(OK, f"lark {getattr(lark, '__version__', '')}".strip())
+
+
+def check_toml() -> Check:
+    if tomllib is None:
+        return Check(WARN, "tomllib unavailable (Python < 3.11): flow.toml will be ignored",
+                     "upgrade to Python 3.11+ to use flow.toml")
+    return Check(OK, "can read flow.toml")
+
+
+def check_manifest(start: Path):
+    """Returns (Check list, Manifest | None)."""
+    try:
+        m = discover(start)
+    except ManifestError as e:
+        return [Check(FAIL, str(e), "fix flow.toml, or delete it and run `gmd new` in a scratch folder to compare")], None
+    if m is None:
+        return [Check(WARN, "no flow.toml found here or in any parent folder",
+                      "run `gmd new my-app` to scaffold a project (everything still works without one)")], None
+    out = [Check(OK, f"project {m.name or '(unnamed)'}: {m.path}")]
+    out += [Check(WARN, f"flow.toml: {w}") for w in m.warnings]
+    return out, m
+
+
+def check_api_key(env) -> Check:
+    if (env.get("ANTHROPIC_API_KEY") or "").strip():
+        return Check(OK, "ANTHROPIC_API_KEY is set")
+    return Check(WARN, "ANTHROPIC_API_KEY is not set: only --mock runs will work",
+                 "set it, e.g.  export ANTHROPIC_API_KEY=...   (Windows cmd: set ANTHROPIC_API_KEY=...)")
+
+
+def check_models(manifest: Optional[Manifest], env) -> Check:
+    models = {**MODEL_ALIASES, **(manifest.models if manifest else {})}
+    shown = []
+    for alias in sorted(models):
+        override = env.get(f"FLOW_MODEL_{alias.upper()}")
+        shown.append(f"{alias}={override or models[alias]}" + (" (env)" if override else ""))
+    return Check(OK, "models: " + ", ".join(shown),
+                 "if a model id is rejected by the API, change it in [models] or set FLOW_MODEL_<ALIAS>")
+
+
+def check_journal(path: Path) -> Check:
+    if not path.exists():
+        return Check(OK, f"journal {path}: not created yet (it appears on your first run)")
+    try:
+        db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            rows = db.execute("SELECT status, COUNT(*) FROM runs GROUP BY status ORDER BY 2 DESC").fetchall()
+        finally:
+            db.close()
+    except sqlite3.OperationalError:
+        return Check(OK, f"journal {path}: empty")
+    except sqlite3.DatabaseError as e:
+        return Check(FAIL, f"journal {path} is unreadable: {e}", "move it aside; a new one is created on the next run")
+    total = sum(n for _, n in rows)
+    detail = ", ".join(f"{n} {s}" for s, n in rows)
+    waiting = dict(rows).get("suspended", 0)
+    hint = f"{waiting} run(s) waiting for approval: `gmd runs`" if waiting else ""
+    return Check(OK if not waiting else WARN, f"journal {path}: {total} run(s)" + (f" ({detail})" if detail else ""), hint)
+
+
+def check_host_mode(settings: HostSettings) -> Check:
+    if settings.mode == "inprocess":
+        return Check(WARN, "tools run inside the flow process (host mode \"inprocess\"): no isolation, no sandbox",
+                     'remove `mode = "inprocess"` from [host] in flow.toml unless you are debugging a tool')
+    return Check(OK, f"tools run in separate worker processes (timeout {settings.timeout:g}s, clean environment"
+                     + (f", passing through {', '.join(settings.env)}" if settings.env else "") + ")")
+
+
+def check_host_tools(program: N.Program, base_dirs, label: str, settings: Optional[HostSettings] = None) -> list:
+    """Can every `tool` actually be loaded, by the same kind of worker that will run it?"""
+    tools = [t for t in program.decls if isinstance(t, N.ToolDecl)]
+    if not tools:
+        return []
+    settings = settings or HostSettings(mode="subprocess")
+    bridge = SubprocessBridge(settings, base_dirs)
+    out = []
+    try:
+        for t in tools:
+            if t.host_lang in ("ts", "js") and not (settings.node or shutil.which("node")):
+                out.append(Check(FAIL, f"{label}: tool `{t.name}` is a `{t.host_lang}` tool but Node.js was not found",
+                                 'install Node 22.6 or newer, or set `node = "path"` under [host] in flow.toml'))
+                continue
+            problem = bridge.probe(t)
+            if problem is None:
+                out.append(Check(OK, f"{label}: tool `{t.name}` -> {t.host_target}"))
+            else:
+                out.append(Check(FAIL, f"{label}: tool `{t.name}` -> {t.host_target} cannot be loaded: {problem}",
+                                 "check the module path and that its folder is listed under [host] paths in "
+                                 "flow.toml (Python tools run in their own worker; set `python` there to use a venv)"))
+    finally:
+        bridge.close()
+    return out
+
+
+def check_flow_file(path: Path, parse_fn, root: Path, base_dirs, manifest: Optional[Manifest] = None,
+                    settings: Optional[HostSettings] = None) -> list:
+    """Parse and check one .flow file, then verify its host tools can be imported."""
+    try:
+        label = str(path.resolve().relative_to(root.resolve()))
+    except ValueError:
+        label = str(path)
+    try:
+        program = parse_fn(path.read_text(encoding="utf-8"))
+    except FlowSyntaxError as e:
+        return [Check(FAIL, f"{label}: {e.diag.message} (line {e.diag.pos.line})", f"see `gmd check {label}`")]
+    chk = Checker(program)
+    diags = chk.run()
+    errors = sum(d.is_error for d in diags)
+    warnings = len(diags) - errors
+    if errors:
+        out = [Check(FAIL, f"{label}: {errors} error(s), {warnings} warning(s)", f"see `gmd check {label}`")]
+    elif warnings:
+        out = [Check(WARN, f"{label}: {warnings} warning(s)", f"see `gmd check {label}`")]
+    else:
+        out = [Check(OK, f"{label}: ok")]
+    absent = missing_prices(chk, manifest.prices if manifest else {}, manifest.models if manifest else None)
+    if absent:
+        out.append(Check(WARN, f"{label}: a cost budget needs a price for {', '.join(absent)}",
+                         f'add [prices."{absent[0]}"] with input and output (USD per million tokens) to flow.toml; '
+                         f"until then `run` refuses to start"))
+    return out + check_host_tools(program, base_dirs, label, settings)
+
+
+def flow_files(root: Path) -> list:
+    return sorted(p for p in root.rglob("*.flow")
+                  if not any(part in (".flow", "node_modules", ".git", "__pycache__") for part in p.parts))
+
+
+def format_checks(checks: list) -> str:
+    lines = []
+    for c in checks:
+        lines.append(f"{SYMBOL[c.status]} {c.text}")
+        if c.hint and c.status != OK:
+            lines.append(f"    {c.hint}")
+    return "\n".join(lines)

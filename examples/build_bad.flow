@@ -1,0 +1,59 @@
+// Deliberately broken: each problem below should be reported by `check`.
+
+type Plan    = { steps: [Text], risk: low | medium | high }
+type Diff    = { patch: Text }
+type Abort   = { reason: Text }
+type Verdict = approved | rejected(Text)
+
+caps readonly = [fs.read]
+caps editor   = [fs.read, fs.write("src/**")]
+
+tool fs.read(path: Text) -> Text
+  needs [fs.read] idempotent = python "tools.fs:read"
+
+tool fs.write(path: Text, data: Text) -> Unit
+  needs [fs.write] = python "tools.fs:write"
+
+tool fs.delete(path: Text) -> Unit
+  needs [fs.delete] = python "tools.fs:delete"
+
+agent planner(task: Text) -> Plan
+  uses readonly tools [fs.read]
+  { "Plan: {task}" }
+
+agent replan(plan: Plan, why: Text) -> Plan
+  uses readonly tools [fs.read]
+  { "Revise {plan}: {why}" }
+
+// E031: fs.delete is not covered by `uses`.  E050: {mode} is not a parameter.
+agent cleaner(d: Diff) -> Unit
+  uses readonly tools [fs.read, fs.delete]
+  { "Delete scratch files made for {d} in {mode} mode" }
+
+agent risky_coder(plan: Plan) -> Diff | Abort
+  uses editor tools [fs.read, fs.write]
+  { "Try to implement {plan}" }
+
+agent reviewer(d: Diff) -> Verdict
+  uses readonly tools [fs.read]
+  { "Review {d}" }
+
+// E032: the flow grants only `readonly`, but risky_coder writes files.
+flow build(task: Text) -> Diff
+  grants readonly
+{
+  let plan = planner(task)
+
+  if plan.risk == critical {            // W004: no such variant
+    fail "too risky"
+  }
+
+  let diff = risky_coder(plan)
+
+  match reviewer(diff) {                // E012: Diff | Abort passed where Diff expected
+    approved => return diff             // E012: may return Abort
+  }                                     // E013: `rejected` not handled
+
+  plan = replan(plan, "retry")          // E015: `plan` is not `let mut`
+  fail "unreachable"
+}

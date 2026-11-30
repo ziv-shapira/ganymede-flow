@@ -1,0 +1,237 @@
+"""Tree-walking interpreter for checked Flow programs.
+
+It only does control flow and data. Anything with side effects or nondeterminism
+(agents, tools, human approval) is delegated to an `Effects` object.
+"""
+from __future__ import annotations
+
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Optional
+
+from . import nodes as N
+from .errors import BudgetExceeded, FlowFail, RuntimeFlowError
+from .trace import Tracer
+from .values import Variant
+
+
+class _Return(Exception):
+    def __init__(self, value):
+        self.value = value
+
+
+class Scope:
+    def __init__(self, parent: Optional["Scope"] = None):
+        self.vars: dict = {}
+        self.parent = parent
+
+    def lookup(self, name: str):
+        s = self
+        while s is not None:
+            if name in s.vars:
+                return s
+            s = s.parent
+        return None
+
+    def get(self, name: str):
+        s = self.lookup(name)
+        if s is None:
+            raise KeyError(name)
+        return s.vars[name]
+
+    def define(self, name: str, value) -> None:
+        self.vars[name] = value
+
+    def assign(self, name: str, value) -> None:
+        s = self.lookup(name)
+        if s is None:
+            raise RuntimeFlowError(f"assignment to undefined variable `{name}`")
+        s.vars[name] = value
+
+
+class Interpreter:
+    def __init__(self, checker, effects, tracer: Tracer):
+        self.chk = checker                     # a Checker that has already run()
+        self.fx = effects
+        self.tracer = tracer
+        self.variants = checker.variants
+        self._tl = threading.local()           # the flow stack is per thread (parallel `par` branches)
+
+    @property
+    def flow_stack(self) -> list:
+        """Flows being executed on this thread, innermost last: its `grants` bound tool calls."""
+        st = getattr(self._tl, "stack", None)
+        if st is None:
+            st = self._tl.stack = []
+        return st
+
+    # ---------- entry ----------
+    def run_flow(self, flow: N.FlowDecl, args: dict) -> Any:
+        self.tracer.flow_start(flow.name, args)
+        self.flow_stack.append(flow)
+        scope = Scope()
+        for k, v in args.items():
+            scope.define(k, v)
+        result = None
+        try:
+            with self.fx.budget_scope(f"flow `{flow.name}`", flow.budget):
+                self.exec_block(flow.body, scope)
+        except _Return as r:
+            result = r.value
+        finally:
+            self.flow_stack.pop()
+            self.tracer.flow_end()
+        return result
+
+    # ---------- statements ----------
+    def exec_block(self, stmts: list, parent: Scope) -> None:
+        scope = Scope(parent)
+        for s in stmts:
+            self.exec_stmt(s, scope)
+
+    def exec_stmt(self, s, scope: Scope) -> None:
+        if isinstance(s, N.Let):
+            scope.define(s.name, self.eval(s.value, scope))
+        elif isinstance(s, N.Assign):
+            scope.assign(s.name, self.eval(s.value, scope))
+        elif isinstance(s, N.If):
+            branch = s.then if self.eval(s.cond, scope) else s.orelse
+            self.exec_block(branch, scope)
+        elif isinstance(s, N.Match):
+            self.exec_match(s, scope)
+        elif isinstance(s, N.Loop):
+            for i in range(s.max):
+                self.tracer.note(f"↻ loop {i + 1}/{s.max}")
+                self.exec_block(s.body, scope)
+        elif isinstance(s, N.Par):
+            self.exec_par(s, scope)
+        elif isinstance(s, N.Within):
+            self.exec_within(s, scope)
+        elif isinstance(s, N.Return):
+            raise _Return(self.eval(s.value, scope))
+        elif isinstance(s, N.Fail):
+            raise FlowFail(s.message)
+        elif isinstance(s, N.ExprStmt):
+            self.eval(s.expr, scope)
+        elif isinstance(s, N.Block):
+            self.exec_block(s.body, scope)
+        else:
+            raise RuntimeFlowError(f"unsupported statement {type(s).__name__}")
+
+    def exec_within(self, s: N.Within, scope: Scope) -> None:
+        """`within { ... } { body } on_exceed { fallback }`.
+
+        The handler catches a breach of this block's own budget or of any budget opened inside it (say,
+        by a sub-flow), but never of an enclosing one: degrading cannot rescue a budget that is already
+        spent. Without `on_exceed` the breach propagates and ends the run.
+        """
+        caught = None
+        with self.fx.budget_scope(f"`within` block at line {s.pos.line}", s.budget) as sc:
+            try:
+                self.exec_block(s.body, scope)
+            except BudgetExceeded as e:
+                if s.on_exceed is None or sc is None or e.depth < sc.depth:
+                    raise
+                caught = e
+        if caught is not None:
+            self.tracer.note(f"⚠ {caught.message}; running `on_exceed`")
+            self.exec_block(s.on_exceed, scope)
+
+    def exec_par(self, s: N.Par, scope: Scope) -> None:
+        """Run the bindings concurrently.
+
+        Every branch reads the enclosing scope and only its own result is bound afterwards, so
+        branches cannot interfere. Effects inside branch i get structural step ids under this
+        node's slot, which keeps the journal replayable whatever order the branches finish in.
+        All branches run until they finish or stop (suspend / fail); then the failure of the
+        lowest-numbered branch, if any, is raised, so the outcome never depends on timing.
+        """
+        n = len(s.lets)
+        if n == 0:
+            return
+        token = self.fx.par_begin(n)
+        depth, stack = self.tracer.depth, list(self.flow_stack)
+
+        def work(i: int):
+            self._tl.stack = list(stack)
+            self.tracer.depth = depth
+            with self.fx.branch(token, i):
+                return self.eval(s.lets[i].value, scope)
+
+        results, errors = [None] * n, [None] * n
+        if n == 1:
+            futures = None
+            try:
+                results[0] = work(0)
+            except BaseException as e:  # noqa: BLE001
+                errors[0] = e
+        else:
+            with ThreadPoolExecutor(max_workers=n) as pool:
+                futures = [pool.submit(work, i) for i in range(n)]
+            for i, f in enumerate(futures):
+                try:
+                    results[i] = f.result()
+                except BaseException as e:  # noqa: BLE001
+                    errors[i] = e
+        first = next((e for e in errors if e is not None), None)
+        if first is not None:
+            raise first
+        for let, v in zip(s.lets, results):
+            scope.define(let.name, v)
+
+    def exec_match(self, m: N.Match, scope: Scope) -> None:
+        subject = self.eval(m.subject, scope)
+        if not isinstance(subject, Variant):
+            raise RuntimeFlowError("`match` needs a union value")
+        for arm in m.arms:
+            if arm.pattern in ("_", subject.name):
+                inner = Scope(scope)
+                if arm.binding:
+                    inner.define(arm.binding, subject.payload)
+                self.exec_stmt(arm.body, inner)
+                return
+        raise RuntimeFlowError(f"no match arm for `{subject.name}`")
+
+    # ---------- expressions ----------
+    def eval(self, e, scope: Scope) -> Any:
+        if isinstance(e, N.Str):
+            return e.value
+        if isinstance(e, N.Num):
+            return int(e.value) if float(e.value).is_integer() else e.value
+        if isinstance(e, N.Ident):
+            return self.eval_ident(e, scope)
+        if isinstance(e, N.Call):
+            return self.eval_call(e, scope)
+        if isinstance(e, N.Eq):
+            same = self.eval(e.left, scope) == self.eval(e.right, scope)
+            return (not same) if e.negate else same
+        raise RuntimeFlowError(f"unsupported expression {type(e).__name__}")
+
+    def eval_ident(self, e: N.Ident, scope: Scope) -> Any:
+        root, *path = e.name.split(".")
+        if scope.lookup(root) is not None:
+            v = scope.get(root)
+            for seg in path:
+                if not isinstance(v, dict) or seg not in v:
+                    raise RuntimeFlowError(f"`{e.name}`: no field `{seg}`")
+                v = v[seg]
+            return v
+        if e.name in self.variants:
+            return Variant(e.name)
+        raise RuntimeFlowError(f"undefined name `{e.name}`")
+
+    def eval_call(self, c: N.Call, scope: Scope) -> Any:
+        args = [self.eval(a, scope) for a in c.args]
+        if c.name == "human.approve":
+            self.fx.human_approve(args[0] if args else None)
+            return None
+        decl = self.chk.callables.get(c.name)
+        if decl is None:
+            raise RuntimeFlowError(f"unknown function `{c.name}`")
+        named = {p.name: v for p, v in zip(decl.params, args)}
+        if isinstance(decl, N.AgentDecl):
+            return self.fx.call_agent(decl, named)
+        if isinstance(decl, N.ToolDecl):
+            flow = self.flow_stack[-1]
+            return self.fx.call_tool(decl, named, self.chk.resolve(flow.grants), f"flow `{flow.name}`")
+        return self.run_flow(decl, named)

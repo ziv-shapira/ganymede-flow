@@ -1,0 +1,32 @@
+[project]
+name = "demo"
+
+[run]
+journal = ".flow/journal.db"
+# The model loop's limits (these defaults apply if you leave them out):
+# max_tokens = 4096        # output tokens allowed per model call
+# max_rounds = 8           # model calls one agent may make
+# max_retries = 2          # validation retries per agent
+
+# Aliases for `model fast` / `model large` in .flow files. `default` applies to agents with no
+# `model` clause. Use model ids your account can access.
+[models]
+default = "claude-sonnet-5-5"
+fast = "claude-haiku-5-5"
+large = "claude-opus-5-5"
+
+# Budgets that limit `cost` need a price per model: USD per million tokens, from your provider's pricing
+# page. Flow never guesses prices. (Budgets on calls, tokens and time need nothing here.)
+# [prices."claude-sonnet-5-5"]
+# input = 0.0
+# output = 0.0
+
+# Tools (`tool ... = python "module:function"` or `= ts "path/module:function"`) run in separate worker
+# processes with a clean environment (your API key is not visible to them). Python tools are also sandboxed:
+# they can only touch what their `needs` declares AND the calling agent's `uses` grants.
+# Uncomment when you add tools:
+# [host]
+# paths = ["tools"]              # folders searched for tool modules
+# timeout_seconds = 60           # a tool call running longer than this is killed
+# python = ".venv/bin/python"    # interpreter for Python tools (default: the one running flow)
+# env = []                       # environment variables workers may see, e.g. ["MY_TOOL_TOKEN"]

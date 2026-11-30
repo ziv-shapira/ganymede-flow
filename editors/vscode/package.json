@@ -1,0 +1,56 @@
+{
+  "name": "ganymede-flow",
+  "displayName": "Flow (Ganymede)",
+  "description": "Flow language support for Ganymede: diagnostics, hover, go to definition, outline and completion via `gmd lsp`.",
+  "version": "0.7.0",
+  "publisher": "ganymede-flow",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.82.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "languages": [
+      {
+        "id": "flow",
+        "aliases": [
+          "Flow"
+        ],
+        "extensions": [
+          ".flow"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "flow",
+        "scopeName": "source.flow",
+        "path": "./syntaxes/flow.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "Flow",
+      "properties": {
+        "flow.server.command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "gmd",
+            "lsp"
+          ],
+          "description": "Command that starts the language server, e.g. [\"python\", \"-m\", \"ganymede_flow_cli\", \"lsp\"] if gmd is not installed as a command."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  }
+}

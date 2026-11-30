@@ -1,0 +1,152 @@
+"""`gmd new`: create a project that runs with nothing but an API key (or --mock, with no key at all)."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+
+class ScaffoldError(Exception):
+    pass
+
+
+MANIFEST = '''[project]
+name = @NAME@
+
+[run]
+journal = ".flow/journal.db"
+# The model loop's limits (these defaults apply if you leave them out):
+# max_tokens = 4096        # output tokens allowed per model call
+# max_rounds = 8           # model calls one agent may make
+# max_retries = 2          # validation retries per agent
+
+# Aliases for `model fast` / `model large` in .flow files. `default` applies to agents with no
+# `model` clause. Use model ids your account can access.
+[models]
+default = "claude-sonnet-5-5"
+fast = "claude-haiku-5-5"
+large = "claude-opus-5-5"
+
+# Budgets that limit `cost` need a price per model: USD per million tokens, from your provider's pricing
+# page. Flow never guesses prices. (Budgets on calls, tokens and time need nothing here.)
+# [prices."claude-sonnet-5-5"]
+# input = 0.0
+# output = 0.0
+
+# Tools (`tool ... = python "module:function"` or `= ts "path/module:function"`) run in separate worker
+# processes with a clean environment (your API key is not visible to them), sandboxed so they can only touch
+# what their `needs` declares AND the calling agent's `uses` grants (TypeScript tools need Node 22.6+).
+# Uncomment when you add tools:
+# [host]
+# paths = ["tools"]              # folders searched for tool modules
+# timeout_seconds = 60           # a tool call running longer than this is killed
+# python = ".venv/bin/python"    # interpreter for Python tools (default: the one running flow)
+# env = []                       # environment variables workers may see, e.g. ["MY_TOOL_TOKEN"]
+'''
+
+MAIN_FLOW = '''// A support-triage flow: typed agents, plain control flow, and a human in the loop.
+// No tools and no host code, so it runs with nothing but an API key.
+//
+//   gmd run src/main.flow triage "I was charged twice this month!"
+//   gmd run src/main.flow triage "I was charged twice!" --mock mock.json --yes     (no API key needed)
+
+type Category = billing | bug | feature | other
+type Ticket   = { category: Category, urgency: routine | urgent, summary: Text }
+
+agent classify(message: Text) -> Ticket
+  { "Read this customer message. Pick its category, say whether it is urgent (the customer is blocked or losing money), and summarize it in one sentence.\\n\\nMessage:\\n{message}" }
+
+agent draft_reply(ticket: Ticket, message: Text) -> Text
+  { "Write a short, friendly reply to the customer.\\n\\nTicket: {ticket}\\n\\nTheir message:\\n{message}" }
+
+flow triage(message: Text) -> Text
+  within { calls: 10 }                 // the run stops if it ever tries a 10th model call
+{
+  let ticket = classify(message)
+
+  if ticket.urgency == urgent {
+    await human.approve(ticket)        // a person signs off before an urgent reply is drafted
+  }
+
+  let reply = draft_reply(ticket, message)
+  return reply
+}
+'''
+
+MOCK = {
+    "classify": [{"category": "billing", "urgency": "urgent",
+                  "summary": "Customer says they were charged twice this month."}],
+    "draft_reply": ["Hi there, I'm sorry about the double charge. We've flagged it for an immediate refund "
+                    "and you'll see it within 3 business days."],
+}
+
+README = '''# @NAME@
+
+A Flow project. Agents have typed signatures, control flow is ordinary code, and every run is journaled
+so it can pause for a human and resume later.
+
+## Try it
+
+    gmd doctor                                   # check your setup
+    gmd check                                    # type-check every .flow file here
+
+    # with no API key: replay the scripted answers in mock.json (--yes auto-approves the human step)
+    gmd run src/main.flow triage "I was charged twice!" --mock mock.json --yes
+
+    # for real
+    export ANTHROPIC_API_KEY=...                  # Windows (cmd): set ANTHROPIC_API_KEY=...
+    gmd run src/main.flow triage "I was charged twice!"
+
+To drive it over HTTP instead: `gmd serve --mock mock.json` prints an admin token, then
+`POST /runs {"flow": "triage", "args": ["..."]}` starts a run and `POST /runs/RUN_ID/approve {"approved": true}`
+answers the approval. Webhooks and schedules are configured under [serve] in flow.toml.
+
+`gmd estimate src/main.flow` prints the worst case (calls, tokens, time, and cost once you add prices to
+flow.toml) before you spend anything. The flow carries a `within { calls: 10 }` budget that the runtime
+enforces; try `within { cost: $0.05 }` after adding prices.
+
+The reply is only drafted after a person approves an urgent ticket. Run without `--yes` and the run
+suspends instead of waiting:
+
+    gmd runs                                     # list runs
+    gmd show RUN_ID                              # what happened, step by step
+    gmd resume RUN_ID --approve                  # (or --reject); finished steps are replayed, not re-run
+
+(`gmd` is `python -m ganymede_flow_cli` if you have not installed the package.)
+
+## Layout
+
+    flow.toml        project settings: journal location, model aliases, host tool paths
+    src/main.flow    your flows
+    mock.json        scripted agent answers for --mock
+    .flow/           run journal (SQLite); gitignored
+'''
+
+GITIGNORE = ".flow/\n__pycache__/\n*.pyc\n"
+
+
+def render_files(name: str) -> dict:
+    quoted = json.dumps(name)
+    return {
+        "flow.toml": MANIFEST.replace("@NAME@", quoted),
+        "src/main.flow": MAIN_FLOW,
+        "mock.json": json.dumps(MOCK, indent=2) + "\n",
+        "README.md": README.replace("@NAME@", name),
+        ".gitignore": GITIGNORE,
+    }
+
+
+def create_project(target: Path, name: str | None = None) -> list:
+    target = Path(target)
+    name = name or target.resolve().name
+    if not re.fullmatch(r"[A-Za-z0-9._ -]+", name):
+        raise ScaffoldError(f"project name {name!r} may only contain letters, digits, spaces and . _ -")
+    if target.exists() and (not target.is_dir() or any(target.iterdir())):
+        raise ScaffoldError(f"{target} already exists and is not empty")
+    created = []
+    for rel, text in render_files(name).items():
+        path = target / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        created.append(rel)
+    return created

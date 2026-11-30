@@ -1,0 +1,6 @@
+{
+  "planner":  [ {"steps": ["add retry to uploader"], "risk": "high"} ],
+  "coder":    [ {"patch": "v1: add retry"}, {"patch": "v2: add retry + tests"} ],
+  "reviewer": [ {"variant": "rejected", "value": "missing tests"}, {"variant": "approved"} ],
+  "replan":   [ {"steps": ["add retry", "add tests"], "risk": "low"} ]
+}

@@ -1,0 +1,315 @@
+"""The project manifest, flow.toml.
+
+    [project]
+    name = "my-app"
+
+    [run]
+    journal = ".flow/journal.db"        # relative to the manifest's directory
+    max_tokens = 4096                   # output tokens allowed per model call
+    max_rounds = 8                      # model calls one agent may make
+    max_retries = 2                     # validation retries per agent
+
+    [models]                            # aliases for `model fast` / `model large` in .flow files
+    default = "claude-sonnet-5-5"
+    fast = "claude-haiku-5-5"
+
+    [host]
+    paths = ["tools"]                   # directories searched for `= python "module:function"` tools
+    mode = "subprocess"                 # tools run in worker processes (default); "inprocess" for debugging
+    python = ".venv/bin/python"         # interpreter for Python tools (default: the one running flow)
+    node = "node"                       # Node 22.6+ for `= ts "module:function"` tools
+    timeout_seconds = 60                # a tool call running longer than this is killed
+    env = ["MY_TOOL_TOKEN"]             # environment variables workers may see (they get no others)
+
+    [prices."claude-sonnet-5-5"]        # USD per million tokens, from your provider's pricing page.
+    input = 3.00                        # Needed only if a flow declares a `cost` budget; never guessed.
+    output = 15.00
+
+    [estimate]                          # assumptions for `gmd estimate` (the worst case is an upper bound
+    input_tokens = 4000                 # under these, not a prediction)
+    tool_result_tokens = 1000
+    tools_per_round = 4
+    model_seconds = 30
+    tool_seconds = 5
+
+    [serve]                             # `gmd serve`: HTTP API, webhooks and schedules
+    host = "127.0.0.1"                  # loopback by default; put TLS and auth in front before exposing it
+    port = 8787
+    max_concurrent_runs = 4
+    resume_interrupted = false          # on start, resume runs a crash left in progress
+
+    [[serve.hooks]]                     # POST /hooks/ticket, signed with HMAC-SHA256 (X-Flow-Signature)
+    name = "ticket"
+    flow = "triage"
+    secret_env = "TICKET_HOOK_SECRET"   # the secret itself lives in the environment, never in this file
+
+    [[serve.schedules]]                 # `every` = interval ("30s", "5min", "1h") or `at` = daily "09:00"
+    name = "morning"
+    flow = "digest"
+    at = "09:00"
+    args = ["daily"]
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from decimal import Decimal
+from pathlib import Path
+from typing import Optional
+
+from .budget import Price, _parse_one
+
+try:
+    import tomllib
+except ImportError:                      # Python < 3.11
+    tomllib = None
+
+MANIFEST_NAME = "flow.toml"
+RUN_LIMITS = ("max_tokens", "max_rounds", "max_retries")
+ESTIMATE_KEYS = ("input_tokens", "tool_result_tokens", "tools_per_round", "model_seconds", "tool_seconds")
+SERVE_KEYS = {"host", "port", "max_concurrent_runs", "resume_interrupted", "token_env", "approver_token_env",
+              "max_body_bytes", "hooks", "schedules"}
+KNOWN_KEYS = {"project": {"name"}, "run": {"journal", *RUN_LIMITS}, "serve": SERVE_KEYS, "host": {"paths", "mode", "python", "node", "timeout_seconds", "env"},
+              "estimate": set(ESTIMATE_KEYS)}
+
+
+class ManifestError(Exception):
+    pass
+
+
+@dataclass
+class HookConfig:
+    name: str
+    flow: str
+    secret_env: str
+    file: Optional[str] = None
+
+
+@dataclass
+class ScheduleConfig:
+    name: str
+    flow: str
+    args: list = field(default_factory=list)
+    every_ms: Optional[int] = None          # run every N milliseconds...
+    at: Optional[str] = None                # ...or daily at "HH:MM" (server-local time)
+    file: Optional[str] = None
+
+
+@dataclass
+class ServeConfig:
+    host: str = "127.0.0.1"
+    port: int = 8787
+    max_concurrent_runs: int = 4
+    resume_interrupted: bool = False
+    token_env: str = "FLOW_SERVE_TOKEN"
+    approver_token_env: str = "FLOW_APPROVER_TOKEN"
+    max_body_bytes: int = 1_000_000
+    hooks: list = field(default_factory=list)
+    schedules: list = field(default_factory=list)
+
+
+@dataclass
+class Manifest:
+    path: Path
+    name: Optional[str] = None
+    journal: Optional[str] = None
+    models: dict = field(default_factory=dict)
+    host_paths: list = field(default_factory=list)
+    host_mode: Optional[str] = None
+    host_python: Optional[str] = None
+    host_node: Optional[str] = None
+    host_timeout: Optional[float] = None
+    host_env: list = field(default_factory=list)
+    serve: ServeConfig = field(default_factory=ServeConfig)
+    prices: dict = field(default_factory=dict)        # model id -> Price
+    run_limits: dict = field(default_factory=dict)    # max_tokens / max_rounds / max_retries
+    estimate: dict = field(default_factory=dict)      # assumptions for `gmd estimate`
+    warnings: list = field(default_factory=list)
+
+    @property
+    def root(self) -> Path:
+        return self.path.parent
+
+    def journal_path(self) -> Optional[Path]:
+        return (self.root / self.journal) if self.journal else None
+
+    def host_dirs(self) -> list:
+        return [self.root / p for p in self.host_paths]
+
+
+def find_manifest(start: Path) -> Optional[Path]:
+    start = start.resolve()
+    for d in [start, *start.parents]:
+        candidate = d / MANIFEST_NAME
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def load_manifest(path: Path) -> Manifest:
+    if tomllib is None:
+        raise ManifestError(f"reading {MANIFEST_NAME} needs Python 3.11 or newer")
+    try:
+        data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as e:
+        raise ManifestError(f"{path}: invalid TOML: {e}") from None
+    m = Manifest(Path(path))
+
+    def section(name):
+        v = data.get(name, {})
+        if not isinstance(v, dict):
+            raise ManifestError(f"{path}: [{name}] must be a table")
+        return v
+
+    proj, run, host, models = section("project"), section("run"), section("host"), section("models")
+    for sec, keys in KNOWN_KEYS.items():
+        for k in section(sec):
+            if k not in keys:
+                m.warnings.append(f"unknown key `{k}` in [{sec}]")
+    for k in data:
+        if k not in KNOWN_KEYS and k not in ("models", "prices"):
+            m.warnings.append(f"unknown section [{k}]")
+
+    for label, value in (("project.name", proj.get("name")), ("run.journal", run.get("journal"))):
+        if value is not None and not isinstance(value, str):
+            raise ManifestError(f"{path}: {label} must be a string")
+    m.name, m.journal = proj.get("name"), run.get("journal")
+    if not all(isinstance(k, str) and isinstance(v, str) for k, v in models.items()):
+        raise ManifestError(f"{path}: every entry in [models] must be a string")
+    m.models = dict(models)
+    hp = host.get("paths", [])
+    if not isinstance(hp, list) or not all(isinstance(x, str) for x in hp):
+        raise ManifestError(f"{path}: host.paths must be a list of strings")
+    m.host_paths = list(hp)
+    mode = host.get("mode")
+    if mode is not None and mode not in ("subprocess", "inprocess"):
+        raise ManifestError(f'{path}: host.mode must be "subprocess" or "inprocess"')
+    m.host_mode = mode
+    for key in ("python", "node"):
+        v = host.get(key)
+        if v is not None and not isinstance(v, str):
+            raise ManifestError(f"{path}: host.{key} must be a string")
+        setattr(m, f"host_{key}", v)
+    t = host.get("timeout_seconds")
+    if t is not None:
+        if isinstance(t, bool) or not isinstance(t, (int, float)) or t <= 0:
+            raise ManifestError(f"{path}: host.timeout_seconds must be a positive number")
+        m.host_timeout = float(t)
+    env = host.get("env", [])
+    if not isinstance(env, list) or not all(isinstance(x, str) for x in env):
+        raise ManifestError(f"{path}: host.env must be a list of strings")
+    m.host_env = list(env)
+
+    def positive_int(table, key, label, minimum):
+        v = table.get(key)
+        if v is None:
+            return None
+        if isinstance(v, bool) or not isinstance(v, int) or v < minimum:
+            raise ManifestError(f"{path}: {label} must be a whole number >= {minimum}")
+        return v
+
+    for key in RUN_LIMITS:
+        v = positive_int(run, key, f"run.{key}", 0 if key == "max_retries" else 1)
+        if v is not None:
+            m.run_limits[key] = v
+    est = section("estimate")
+    for key in ESTIMATE_KEYS:
+        v = positive_int(est, key, f"estimate.{key}", 0)
+        if v is not None:
+            m.estimate[key] = v
+
+    _load_serve(m, section("serve"), path)
+
+    for model, entry in section("prices").items():
+        if not isinstance(entry, dict) or set(entry) != {"input", "output"}:
+            raise ManifestError(f'{path}: [prices."{model}"] needs exactly `input` and `output` '
+                                f"(USD per million tokens)")
+        nums = {}
+        for k, v in entry.items():
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+                raise ManifestError(f'{path}: prices."{model}".{k} must be a non-negative number')
+            nums[k] = Decimal(str(v))
+        m.prices[model] = Price(nums["input"], nums["output"])
+    return m
+
+
+_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
+_HHMM = re.compile(r"^(\d{2}):(\d{2})$")
+
+
+def _load_serve(m: Manifest, serve: dict, path) -> None:
+    c = m.serve
+
+    def typed(key, kind, label, minimum=None):
+        v = serve.get(key)
+        if v is None:
+            return None
+        ok = isinstance(v, kind) and not isinstance(v, bool) if kind is int else isinstance(v, kind)
+        if not ok or (minimum is not None and v < minimum):
+            raise ManifestError(f"{path}: serve.{key} must be {label}")
+        return v
+
+    c.host = typed("host", str, "a string") or c.host
+    if serve.get("port") is not None:
+        c.port = typed("port", int, "a whole number from 0 to 65535", 0)
+        if c.port > 65535:
+            raise ManifestError(f"{path}: serve.port must be a whole number from 0 to 65535")
+    c.max_concurrent_runs = typed("max_concurrent_runs", int, "a whole number >= 1", 1) or c.max_concurrent_runs
+    c.max_body_bytes = typed("max_body_bytes", int, "a whole number >= 1", 1) or c.max_body_bytes
+    c.token_env = typed("token_env", str, "the name of an environment variable") or c.token_env
+    c.approver_token_env = typed("approver_token_env", str, "the name of an environment variable") or c.approver_token_env
+    if serve.get("resume_interrupted") is not None:
+        if not isinstance(serve["resume_interrupted"], bool):
+            raise ManifestError(f"{path}: serve.resume_interrupted must be true or false")
+        c.resume_interrupted = serve["resume_interrupted"]
+
+    seen = set()
+    for i, h in enumerate(serve.get("hooks", []) or []):
+        if not isinstance(h, dict):
+            raise ManifestError(f"{path}: serve.hooks must be an array of tables ([[serve.hooks]])")
+        name, flow, secret = h.get("name"), h.get("flow"), h.get("secret_env")
+        if not (isinstance(name, str) and _NAME.match(name)):
+            raise ManifestError(f"{path}: serve.hooks[{i}].name must be letters, digits, - or _")
+        if not isinstance(flow, str) or not isinstance(secret, str) or not secret:
+            raise ManifestError(f"{path}: hook `{name}` needs `flow` and `secret_env` (the environment variable "
+                                f"holding its signing secret; hooks are never unsigned)")
+        if name in seen:
+            raise ManifestError(f"{path}: duplicate hook name `{name}`")
+        seen.add(name)
+        c.hooks.append(HookConfig(name, flow, secret, h.get("file")))
+
+    seen = set()
+    for i, sc in enumerate(serve.get("schedules", []) or []):
+        if not isinstance(sc, dict):
+            raise ManifestError(f"{path}: serve.schedules must be an array of tables ([[serve.schedules]])")
+        name, flow = sc.get("name"), sc.get("flow")
+        if not (isinstance(name, str) and _NAME.match(name)) or not isinstance(flow, str):
+            raise ManifestError(f"{path}: serve.schedules[{i}] needs a `name` (letters, digits, - or _) and a `flow`")
+        if name in seen:
+            raise ManifestError(f"{path}: duplicate schedule name `{name}`")
+        seen.add(name)
+        every, at = sc.get("every"), sc.get("at")
+        if (every is None) == (at is None):
+            raise ManifestError(f'{path}: schedule `{name}` needs exactly one of `every` ("5min") or `at` ("09:00")')
+        every_ms = None
+        if every is not None:
+            try:
+                every_ms = _parse_one("time", every)
+            except ValueError as e:
+                raise ManifestError(f"{path}: schedule `{name}`: {e}") from None
+            if every_ms < 1000:
+                raise ManifestError(f"{path}: schedule `{name}`: `every` must be at least 1s")
+        if at is not None:
+            m_at = _HHMM.match(str(at))
+            if not m_at or int(m_at.group(1)) > 23 or int(m_at.group(2)) > 59:
+                raise ManifestError(f'{path}: schedule `{name}`: `at` must look like "09:00" (24-hour, local time)')
+        args = sc.get("args", [])
+        if not isinstance(args, list):
+            raise ManifestError(f"{path}: schedule `{name}`: `args` must be a list")
+        c.schedules.append(ScheduleConfig(name, flow, args, every_ms, at, sc.get("file")))
+
+
+def discover(start: Path) -> Optional[Manifest]:
+    """Find and load the manifest above `start`, or None."""
+    found = find_manifest(start)
+    return load_manifest(found) if found else None

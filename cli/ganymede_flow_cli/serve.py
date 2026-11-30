@@ -1,0 +1,434 @@
+"""The service behind `gmd serve`: start runs, answer approvals, receive webhooks, fire schedules.
+
+HTTP is a thin layer on top (httpapi.py); everything with a rule lives here so it can be tested directly.
+
+What a caller can and cannot do
+  * start a flow with arguments            -> same type checking, price checks and budgets as the CLI
+  * approve / reject a pending human step  -> ONLY a yes/no recorded against that one step. It cannot change
+    arguments, prompts, tools or capabilities: replay re-checks every step's input hash, so a resumed run
+    can only continue the program that was started. Every decision records who made it.
+  * resume a run that errored or was interrupted
+Nothing here ever prompts on the console: a server has no one at the keyboard.
+"""
+from __future__ import annotations
+
+import difflib
+import hashlib
+import hmac
+import json
+import os
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from ganymede_flow import nodes as N
+from ganymede_flow.checker import Checker
+from ganymede_flow.doctor import flow_files
+from ganymede_flow.estimate import missing_prices
+from ganymede_flow.journal import Journal, loads, new_run_id
+from ganymede_flow.project import Manifest, ServeConfig
+from ganymede_flow.runner import RunOptions, execute_run, resume_run
+from ganymede_flow.trace import Tracer
+from ganymede_flow.typeops import TypeEnv, ValidationError
+from ganymede_flow.values import to_jsonable
+
+ACTIVE_STATUSES = ("queued", "running", "suspended")
+
+
+class ServiceError(Exception):
+    """An error with an HTTP-shaped status, a stable machine-readable code, and a message for humans."""
+
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+@dataclass
+class _Entry:
+    path: Path
+    mtime: float
+    source: str
+    program: Optional[N.Program] = None
+    chk: Optional[Checker] = None
+    errors: list = field(default_factory=list)       # error messages; a file with any is not served
+
+
+def _iso(ts: Optional[float]) -> Optional[str]:
+    return None if ts is None else datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
+
+
+class Service:
+    def __init__(self, root: Path, journal: Journal, manifest: Optional[Manifest], *,
+                 provider_factory: Callable, parse_fn: Optional[Callable] = None, host_settings=None,
+                 config: Optional[ServeConfig] = None, clock: Callable = time.time, log: Optional[Callable] = None):
+        self.root = Path(root).resolve()
+        self.journal, self.manifest = journal, manifest
+        self.cfg = config or (manifest.serve if manifest else ServeConfig())
+        self.provider_factory, self.host_settings, self.clock = provider_factory, host_settings, clock
+        self._parse = parse_fn
+        self.log = log or (lambda msg: print(msg, file=sys.stderr, flush=True))
+        self._catalog: dict = {}
+        self._lock = threading.RLock()
+        self._active: set = set()
+        self._idle = threading.Condition(self._lock)
+        self._pool = ThreadPoolExecutor(max_workers=self.cfg.max_concurrent_runs, thread_name_prefix="flow-run")
+        self._hooks = {h.name: h for h in self.cfg.hooks}
+
+    # ---------------------------------------------------------------- the flows we serve
+    def _parse_source(self, source: str):
+        parse = self._parse
+        if parse is None:
+            from ganymede_flow.parser import parse
+        return parse(source)
+
+    def _scan(self) -> dict:
+        """(Re)load every .flow file under the project root whose content changed; files with errors are kept
+        but not served."""
+        from ganymede_flow.parser import FlowSyntaxError
+        with self._lock:
+            seen = {}
+            for path in flow_files(self.root):
+                mtime = path.stat().st_mtime
+                old = self._catalog.get(path)
+                if old is not None and old.mtime == mtime:
+                    seen[path] = old
+                    continue
+                source = path.read_text(encoding="utf-8")
+                entry = _Entry(path, mtime, source)
+                try:
+                    entry.program = self._parse_source(source)
+                    entry.chk = Checker(entry.program)
+                    entry.errors = [d.message for d in entry.chk.run() if d.is_error]
+                except FlowSyntaxError as e:
+                    entry.errors = [e.diag.message]
+                seen[path] = entry
+            self._catalog = seen
+            return seen
+
+    def _flows(self) -> list:
+        out = []
+        for entry in self._scan().values():
+            if entry.errors:
+                continue
+            for d in entry.program.decls:
+                if isinstance(d, N.FlowDecl):
+                    out.append((entry, d))
+        return out
+
+    def flows(self) -> dict:
+        listed, broken = [], []
+        for entry in self._scan().values():
+            rel = str(entry.path.relative_to(self.root))
+            if entry.errors:
+                broken.append({"file": rel, "errors": entry.errors})
+                continue
+            for d in entry.program.decls:
+                if isinstance(d, N.FlowDecl):
+                    listed.append({"name": d.name, "file": rel,
+                                   "params": [{"name": p.name, "type": " | ".join(v.name for v in p.type)}
+                                              for p in d.params],
+                                   "budget": d.budget or None})
+        return {"flows": listed, "files_with_errors": broken}
+
+    def _find(self, name: str, file: Optional[str] = None):
+        candidates = [(e, f) for e, f in self._flows() if f.name == name]
+        if file:
+            target = (self.root / file).resolve()
+            if self.root not in target.parents:
+                raise ServiceError(400, "bad_file", "`file` must be inside the project folder")
+            candidates = [(e, f) for e, f in candidates if e.path.resolve() == target]
+        if not candidates:
+            names = sorted({f.name for _, f in self._flows()})
+            near = difflib.get_close_matches(name, names, n=1)
+            raise ServiceError(404, "unknown_flow", f"no served flow named `{name}`"
+                               + (f". Did you mean `{near[0]}`?" if near else f". Served flows: {', '.join(names) or '(none)'}"))
+        if len(candidates) > 1:
+            raise ServiceError(409, "ambiguous_flow", f"`{name}` is defined in more than one file "
+                               f"({', '.join(str(e.path.relative_to(self.root)) for e, _ in candidates)}); "
+                               f"say which with `file`")
+        return candidates[0]
+
+    # ---------------------------------------------------------------- arguments
+    @staticmethod
+    def coerce_args(flow: N.FlowDecl, chk: Checker, args) -> dict:
+        tenv = TypeEnv(chk.types)
+        names = [p.name for p in flow.params]
+        if isinstance(args, dict):
+            if set(args) != set(names):
+                raise ServiceError(400, "bad_args", f"flow `{flow.name}` takes arguments {names}; got {sorted(args)}")
+            ordered = [args[n] for n in names]
+        elif isinstance(args, list):
+            if len(args) != len(names):
+                raise ServiceError(400, "bad_args", f"flow `{flow.name}` takes {len(names)} argument(s) {names}, "
+                                                    f"got {len(args)}")
+            ordered = args
+        else:
+            raise ServiceError(400, "bad_args", "`args` must be a list (in order) or an object (by name)")
+        out = {}
+        for p, v in zip(flow.params, ordered):
+            if tenv.is_text(p.type):
+                if not isinstance(v, str):
+                    raise ServiceError(400, "bad_args", f"argument `{p.name}` must be a string")
+                out[p.name] = v
+                continue
+            try:
+                out[p.name] = tenv.validate(p.type, v)
+            except ValidationError as e:
+                raise ServiceError(400, "bad_args", f"argument `{p.name}`: {e}") from None
+        return out
+
+    # ---------------------------------------------------------------- starting runs
+    def start(self, flow_name: str, args, *, file: Optional[str] = None, trigger: str = "api",
+              idempotency_key: Optional[str] = None) -> dict:
+        entry, flow = self._find(flow_name, file)
+        values = self.coerce_args(flow, entry.chk, args)
+        m = self.manifest
+        absent = missing_prices(entry.chk, m.prices if m else {}, m.models if m else None)
+        if absent:
+            raise ServiceError(422, "missing_prices", "a budget limits `cost`, but no price is configured for: "
+                               + ", ".join(absent) + ' (add [prices."<model>"] with input and output to flow.toml)')
+        with self._lock:
+            if idempotency_key:
+                existing = self.journal.get_key(idempotency_key)
+                if existing:
+                    return {**self.summary(existing), "duplicate": True}
+            run_id = new_run_id()
+            base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
+            self.journal.create_run(run_id, flow.name, values, entry.source, str(entry.path), base, trigger=trigger)
+            self.journal.set_status(run_id, "queued")
+            if idempotency_key:
+                self.journal.claim_key(idempotency_key, run_id)
+            self._submit(run_id, lambda: self._run_new(run_id, entry, flow, values, base))
+        return self.summary(run_id)
+
+    def _opts(self, **extra) -> RunOptions:
+        m = self.manifest
+        return RunOptions(interactive=False, models=m.models if m else None, prices=m.prices if m else None,
+                          host=self.host_settings, **(m.run_limits if m else {}), **extra)
+
+    def _run_new(self, run_id, entry, flow, values, base) -> None:
+        execute_run(self.journal, run_id, entry.chk, flow, values, self.provider_factory(), Tracer(enabled=False),
+                    base, self._opts())
+
+    def _loader(self, source: str) -> Checker:
+        chk = Checker(self._parse_source(source))
+        if any(d.is_error for d in chk.run()):
+            raise RuntimeError("the stored source has check errors; this run cannot be resumed")
+        return chk
+
+    def _run_resume(self, run_id, decision, who, rerun) -> None:
+        resume_run(self.journal, run_id, self._loader, self.provider_factory(), Tracer(enabled=False),
+                   self._opts(decision=decision, decision_source=who, rerun=rerun))
+
+    def _submit(self, run_id: str, fn: Callable) -> None:
+        with self._lock:
+            self._active.add(run_id)
+
+        def job():
+            try:
+                fn()
+            except BaseException as e:  # noqa: BLE001  (a worker thread must never die silently)
+                self.log(f"run {run_id} failed unexpectedly: {type(e).__name__}: {e}")
+                try:
+                    self.journal.set_status(run_id, "error", error=f"{type(e).__name__}: {e}")
+                except Exception:  # noqa: BLE001
+                    pass
+            finally:
+                with self._idle:
+                    self._active.discard(run_id)
+                    self._idle.notify_all()
+        self._pool.submit(job)
+
+    # ---------------------------------------------------------------- reading runs
+    def summary(self, run_id: str) -> dict:
+        run = self.journal.get_run(run_id)
+        if run is None:
+            raise ServiceError(404, "unknown_run", f"no run `{run_id}`")
+        out = {"run_id": run_id, "flow": run["flow"], "status": run["status"], "trigger": run.get("trigger"),
+               "file": run["file_path"], "created": _iso(run["created"]), "updated": _iso(run["updated"]),
+               "args": to_jsonable(loads(run["args"])),
+               "result": to_jsonable(loads(run["result"])) if run["result"] else None,
+               "error": run["error"]}
+        if run["status"] == "suspended":
+            pending = self.journal.pending_step(run_id)
+            if pending:
+                out["awaiting"] = {"step": pending["step"], "kind": "approval",
+                                   "asking": to_jsonable((loads(pending["input"]) or {}).get("value"))}
+        return out
+
+    def get_run(self, run_id: str) -> dict:
+        out = self.summary(run_id)
+        out["steps"] = [{"step": r["step"], "kind": r["kind"], "name": r["name"], "status": r["status"],
+                         "tokens_in": r["tokens_in"], "tokens_out": r["tokens_out"], "cost_micro_usd": r["cost"],
+                         "duration_ms": r["duration_ms"], "sub": r["sub"],
+                         "error": r["error"] if r["status"] in ("error", "breach") else None}
+                        for r in self.journal.steps(run_id)]
+        return out
+
+    def list_runs(self, status: Optional[str] = None, limit: int = 50) -> list:
+        return [{"run_id": r["run_id"], "flow": r["flow"], "status": r["status"], "trigger": r["trigger"],
+                 "created": _iso(r["created"]), "updated": _iso(r["updated"])}
+                for r in self.journal.list_runs(status, max(1, min(int(limit), 500)))]
+
+    # ---------------------------------------------------------------- approvals and resumes
+    def approve(self, run_id: str, approved: bool, who: str) -> dict:
+        if self.journal.get_run(run_id) is None:
+            raise ServiceError(404, "unknown_run", f"no run `{run_id}`")
+        with self._lock:
+            if run_id in self._active:
+                raise ServiceError(409, "run_busy", "this run is being worked on right now; try again in a moment")
+            run = self.journal.get_run(run_id)
+            if run["status"] != "suspended" or self.journal.pending_step(run_id) is None:
+                raise ServiceError(409, "not_awaiting_approval",
+                                   f"run `{run_id}` is `{run['status']}`, not waiting for an approval")
+            self.journal.set_status(run_id, "queued")
+            self._submit(run_id, lambda: self._run_resume(run_id, bool(approved), f"http:{who}", False))
+        return self.summary(run_id)
+
+    def resume(self, run_id: str, who: str, rerun: bool = False) -> dict:
+        if self.journal.get_run(run_id) is None:
+            raise ServiceError(404, "unknown_run", f"no run `{run_id}`")
+        with self._lock:
+            if run_id in self._active:
+                raise ServiceError(409, "run_busy", "this run is being worked on right now")
+            status = self.journal.get_run(run_id)["status"]
+            if status not in ("error", "interrupted"):
+                raise ServiceError(409, "not_resumable", f"run `{run_id}` is `{status}`; only `error` and "
+                                   f"`interrupted` runs can be resumed (use approve for `suspended`)")
+            self.journal.set_status(run_id, "queued")
+            self._submit(run_id, lambda: self._run_resume(run_id, None, f"http:{who}", rerun))
+        return self.summary(run_id)
+
+    # ---------------------------------------------------------------- webhooks
+    @staticmethod
+    def sign(secret: str, body: bytes) -> str:
+        return "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+
+    def trigger_hook(self, name: str, body: bytes, headers: dict) -> dict:
+        """`headers` has lower-cased names. The body is authenticated before anything is parsed."""
+        hook = self._hooks.get(name)
+        if hook is None:
+            raise ServiceError(404, "unknown_hook", f"no hook named `{name}`")
+        secret = os.environ.get(hook.secret_env, "")
+        if not secret:
+            raise ServiceError(500, "hook_misconfigured", f"the secret for hook `{name}` is not set on the server")
+        given = headers.get("x-flow-signature") or headers.get("x-hub-signature-256") or ""
+        if not hmac.compare_digest(given.encode("utf-8"), self.sign(secret, body).encode("utf-8")):
+            raise ServiceError(401, "bad_signature", "missing or invalid signature")
+        entry, flow = self._find(hook.flow, hook.file)
+        tenv = TypeEnv(entry.chk.types)
+        try:
+            text = body.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ServiceError(400, "bad_body", "the body must be UTF-8") from None
+        if len(flow.params) == 1 and tenv.is_text(flow.params[0].type):
+            args: Any = [text]                           # the whole body is the single Text argument
+        else:
+            try:
+                args = json.loads(text)
+            except ValueError:
+                raise ServiceError(400, "bad_body", f"flow `{flow.name}` takes {len(flow.params)} arguments, so "
+                                   f"the body must be a JSON object keyed by parameter name") from None
+        key = (headers.get("idempotency-key") or headers.get("x-delivery-id") or headers.get("x-request-id")
+               or headers.get("x-github-delivery"))
+        return self.start(hook.flow, args, file=hook.file, trigger=f"hook:{name}",
+                          idempotency_key=f"hook:{name}:{key}" if key else None)
+
+    # ---------------------------------------------------------------- lifecycle
+    def validate(self) -> list:
+        """Problems that should stop the server from starting."""
+        problems = []
+        for h in self.cfg.hooks:
+            if not os.environ.get(h.secret_env):
+                problems.append(f"hook `{h.name}`: environment variable {h.secret_env} (its signing secret) is not set")
+            try:
+                self._find(h.flow, h.file)
+            except ServiceError as e:
+                problems.append(f"hook `{h.name}`: {e.message}")
+        for sc in self.cfg.schedules:
+            try:
+                entry, flow = self._find(sc.flow, sc.file)
+                self.coerce_args(flow, entry.chk, sc.args)
+            except ServiceError as e:
+                problems.append(f"schedule `{sc.name}`: {e.message}")
+        return problems
+
+    def recover(self) -> list:
+        """Runs a crash left queued or running become `interrupted`; optionally resume them."""
+        ids = self.journal.mark_orphans()
+        if ids and self.cfg.resume_interrupted:
+            for run_id in ids:
+                with self._lock:
+                    self.journal.set_status(run_id, "queued")
+                    self._submit(run_id, lambda rid=run_id: self._run_resume(rid, None, "recovery", False))
+        return ids
+
+    def wait_idle(self, timeout: float = 30.0) -> bool:
+        deadline = time.monotonic() + timeout
+        with self._idle:
+            while self._active:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._idle.wait(remaining)
+        return True
+
+    def shutdown(self, grace: float = 10.0) -> None:
+        """Stop accepting work, give running runs `grace` seconds, then mark what is left `interrupted`."""
+        self._pool.shutdown(wait=False, cancel_futures=True)
+        if not self.wait_idle(grace):
+            self.log(f"{len(self._active)} run(s) still working after {grace:g}s; they stay resumable")
+        self.journal.mark_orphans()
+
+
+# ====================================================================== schedules
+class Scheduler:
+    """Fires `[[serve.schedules]]`. No catch-up: if the server was down at the scheduled time, that firing is
+    simply skipped (a restart must never trigger a burst of paid runs). A schedule whose previous run is still
+    queued, running or waiting for approval is skipped rather than piled on."""
+
+    def __init__(self, service: Service, schedules: list, clock: Callable = time.time):
+        self.service, self.schedules, self.clock = service, list(schedules), clock
+        self.next_due: dict = {sc.name: self._next(sc, clock()) for sc in self.schedules}
+        self.last_run: dict = {}
+        self.skipped: list = []
+        self.errors: list = []
+
+    @staticmethod
+    def _next(sc, now: float) -> float:
+        if sc.every_ms is not None:
+            return now + sc.every_ms / 1000
+        hour, minute = (int(x) for x in sc.at.split(":"))
+        local = datetime.fromtimestamp(now).replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if local.timestamp() <= now:
+            local += timedelta(days=1)
+        return local.timestamp()
+
+    def tick(self, now: Optional[float] = None) -> list:
+        now = self.clock() if now is None else now
+        fired = []
+        for sc in self.schedules:
+            if now < self.next_due[sc.name]:
+                continue
+            self.next_due[sc.name] = self._next(sc, now)         # always move on, even if this firing is skipped
+            prev = self.last_run.get(sc.name)
+            if prev and self.service.journal.get_run(prev)["status"] in ACTIVE_STATUSES:
+                self.skipped.append((sc.name, now, "previous run still active"))
+                continue
+            try:
+                self.last_run[sc.name] = self.service.start(sc.flow, sc.args, file=sc.file,
+                                                            trigger=f"schedule:{sc.name}")["run_id"]
+                fired.append(sc.name)
+            except ServiceError as e:
+                self.errors.append((sc.name, now, e.message))
+                self.service.log(f"schedule `{sc.name}` could not start: {e.message}")
+        return fired
+
+    def run_forever(self, stop: threading.Event) -> None:
+        while not stop.wait(1.0):
+            self.tick()

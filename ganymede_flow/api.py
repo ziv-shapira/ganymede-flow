@@ -1,0 +1,341 @@
+"""Use Flow from Python, without the command line.
+
+    import ganymede_flow
+
+    with ganymede_flow.load("my-app") as app:                   # a project folder (or a single .flow file)
+        r = app.run("triage", "I was charged twice!")       # same checks, budgets, journal and sandbox as `gmd run`
+        if r.suspended:                                     # waiting at human.approve
+            print(r.awaiting["asking"])
+            r = app.resume(r.run_id, approve=True)
+        print(r.status, r.result)                           # result is plain Python data (dicts, lists, strings)
+
+    reply = ganymede_flow.run("my-app", "triage", "I was charged twice!", auto_approve=True)   # one call, value or raise
+
+Nothing here prompts on the console or prints unless you pass `trace=True`; a run that needs a person comes
+back `suspended` and you decide when to resume it. Runs are journaled exactly like CLI runs (in the project's
+journal by default), so `gmd runs`, `gmd show` and `gmd serve` see them too.
+"""
+from __future__ import annotations
+
+import copy
+import difflib
+import json
+import os
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Optional, Union
+
+from . import nodes as N
+from .checker import Checker
+from .diagnostics import Diagnostic, render
+from .doctor import flow_files
+from .errors import FlowError
+from .estimate import EstimateConfig, Estimator, missing_prices
+from .host import settings_for
+from .journal import Journal, loads
+from .parser import FlowSyntaxError, parse
+from .project import Manifest, discover
+from .providers import AnthropicProvider, MockProvider
+from .runner import RunOptions, resume_run, start_run
+from .trace import Tracer
+from .typeops import TypeEnv, ValidationError
+from .values import to_jsonable
+
+DEFAULT_JOURNAL = ".flow/journal.db"
+
+
+class FlowCheckError(FlowError):
+    """A .flow file does not parse or check. `diagnostics` holds every problem; str() shows them like `gmd check`."""
+
+    def __init__(self, path: Path, source: str, diagnostics: list):
+        self.path, self.source, self.diagnostics = path, source, diagnostics
+        errors = [d for d in diagnostics if d.is_error]
+        super().__init__(f"{path} has {len(errors)} error(s):\n\n"
+                         + "\n\n".join(render(d, source, str(path)) for d in errors))
+
+
+class FlowUsageError(FlowError):
+    """The call itself is wrong: an unknown flow, bad arguments, no model configured, a missing price."""
+
+
+class RunFailed(FlowError):
+    """Raised by `ganymede_flow.run(...)` and `RunResult.value()` when a run did not finish with a result."""
+
+    def __init__(self, result: "RunResult"):
+        super().__init__(f"run {result.run_id} ended `{result.status}`: {result.message or 'no details'}")
+        self.result = result
+
+
+@dataclass
+class RunResult:
+    run_id: str
+    status: str                       # done | suspended | failed | error | interrupted
+    result: Any = None                # plain Python data when status == "done"
+    message: str = ""                 # why it stopped, when it did not finish
+    awaiting: Optional[dict] = None   # {"step": "1", "asking": ...} when suspended
+    replayed: int = 0                 # steps answered from the journal instead of being run again
+
+    @property
+    def done(self) -> bool:
+        return self.status == "done"
+
+    @property
+    def suspended(self) -> bool:
+        return self.status == "suspended"
+
+    def value(self) -> Any:
+        """The result, or RunFailed if the run did not finish (a suspended run did not finish either)."""
+        if not self.done:
+            raise RunFailed(self)
+        return self.result
+
+
+@dataclass
+class _File:
+    path: Path
+    source: str
+    program: Optional[N.Program] = None
+    chk: Optional[Checker] = None
+    diagnostics: list = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return self.program is not None and not any(d.is_error for d in self.diagnostics)
+
+
+class Project:
+    """A Flow project (a folder with .flow files and usually a flow.toml) or a single .flow file.
+
+    Model access, in order: `provider` (any object with the provider interface), `mock` (a dict or the path of
+    a JSON script, as for --mock), `api_key`, else the ANTHROPIC_API_KEY environment variable.
+    """
+
+    def __init__(self, path: Union[str, os.PathLike] = ".", *, api_key: Optional[str] = None, provider=None,
+                 mock: Union[None, str, os.PathLike, dict] = None, journal: Union[None, str, os.PathLike] = None,
+                 model: Optional[str] = None, trace: Union[bool, Any] = False):
+        target = Path(path).resolve()
+        if not target.exists():
+            raise FileNotFoundError(f"no such project or file: {target}")
+        self.single_file = target if target.is_file() else None
+        folder = target.parent if self.single_file else target
+        self.manifest: Optional[Manifest] = discover(folder)
+        self.root = self.manifest.root if self.manifest else folder
+        self._api_key, self._provider, self._model = api_key, provider, model
+        self._mock = self._load_mock(mock)
+        self._trace = trace
+        if journal is None:
+            jp = (self.manifest.journal_path() if self.manifest and self.manifest.journal_path()
+                  else self.root / DEFAULT_JOURNAL)
+        else:
+            jp = journal if str(journal) == ":memory:" else Path(journal)
+        self.journal = Journal(jp)
+        self._files: dict = {}
+
+    # ---------------------------------------------------------------- lifecycle
+    def close(self) -> None:
+        self.journal.close()
+
+    def __enter__(self) -> "Project":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    # ---------------------------------------------------------------- loading
+    @staticmethod
+    def _load_mock(mock):
+        if mock is None or isinstance(mock, dict):
+            return mock
+        with open(mock, encoding="utf-8") as f:
+            return json.load(f)
+
+    def _paths(self) -> list:
+        return [self.single_file] if self.single_file else flow_files(self.root)
+
+    def _file(self, path: Path) -> _File:
+        source = path.read_text(encoding="utf-8")
+        cached = self._files.get(path)
+        if cached is not None and cached.source == source:
+            return cached
+        f = _File(path, source)
+        try:
+            f.program = parse(source)
+        except FlowSyntaxError as e:
+            f.diagnostics = [e.diag]
+        if f.program is not None:
+            f.chk = Checker(f.program)
+            f.diagnostics = f.chk.run()
+        self._files[path] = f
+        return f
+
+    def check(self) -> dict:
+        """Every .flow file's diagnostics (errors and warnings), keyed by path. Empty lists mean clean."""
+        return {f.path: f.diagnostics for f in (self._file(p) for p in self._paths())}
+
+    def flows(self) -> list:
+        """Names of the flows in files that check cleanly."""
+        out = []
+        for p in self._paths():
+            f = self._file(p)
+            if f.ok:
+                out += [d.name for d in f.program.decls if isinstance(d, N.FlowDecl)]
+        return out
+
+    def _find(self, name: str, file):
+        paths = self._paths()
+        if file is not None:
+            target = (self.root / file).resolve()
+            paths = [p for p in paths if p.resolve() == target]
+            if not paths:
+                raise FlowUsageError(f"no .flow file {file} in {self.root}")
+        found, broken = [], []
+        for p in paths:
+            f = self._file(p)
+            if f.program is None or not f.ok:
+                if f.program is not None and any(isinstance(d, N.FlowDecl) and d.name == name for d in f.program.decls):
+                    raise FlowCheckError(f.path, f.source, f.diagnostics)
+                if f.program is None:
+                    broken.append(f)
+                continue
+            found += [(f, d) for d in f.program.decls if isinstance(d, N.FlowDecl) and d.name == name]
+        if not found:
+            if len(broken) == 1 and (self.single_file or file):
+                raise FlowCheckError(broken[0].path, broken[0].source, broken[0].diagnostics)
+            names = self.flows()
+            near = difflib.get_close_matches(name, names, n=1)
+            raise FlowUsageError(f"no flow named `{name}`" + (f"; did you mean `{near[0]}`?" if near else
+                                 f"; flows here: {', '.join(names) or '(none)'}")
+                                 + (f" ({len(broken)} file(s) did not parse; see check())" if broken else ""))
+        if len(found) > 1:
+            raise FlowUsageError(f"`{name}` is defined in more than one file "
+                                 f"({', '.join(str(f.path) for f, _ in found)}); pass file=")
+        return found[0]
+
+    # ---------------------------------------------------------------- running
+    def _args(self, flow: N.FlowDecl, chk: Checker, args: tuple, kwargs: dict) -> dict:
+        names = [p.name for p in flow.params]
+        if args and kwargs:
+            raise FlowUsageError("pass the flow's arguments either by position or by name, not both")
+        if kwargs:
+            if set(kwargs) != set(names):
+                raise FlowUsageError(f"flow `{flow.name}` takes {names}; got {sorted(kwargs)}")
+            ordered = [kwargs[n] for n in names]
+        else:
+            if len(args) != len(names):
+                raise FlowUsageError(f"flow `{flow.name}` takes {len(names)} argument(s) {names}, got {len(args)}")
+            ordered = list(args)
+        tenv, out = TypeEnv(chk.types), {}
+        for p, v in zip(flow.params, ordered):
+            if tenv.is_text(p.type):
+                if not isinstance(v, str):
+                    raise FlowUsageError(f"argument `{p.name}` must be a str")
+                out[p.name] = v
+                continue
+            try:
+                out[p.name] = tenv.validate(p.type, v)
+            except ValidationError as e:
+                raise FlowUsageError(f"argument `{p.name}`: {e}") from None
+        return out
+
+    def _provider_now(self):
+        if self._provider is not None:
+            return self._provider
+        if self._mock is not None:
+            return MockProvider(copy.deepcopy(self._mock))       # a fresh script for every run
+        key = self._api_key or os.environ.get("ANTHROPIC_API_KEY")
+        if not key:
+            raise FlowUsageError("no model access: pass api_key=, provider= or mock=, or set ANTHROPIC_API_KEY")
+        return AnthropicProvider(key)
+
+    def _tracer(self) -> Tracer:
+        if self._trace is True:
+            return Tracer(stream=sys.stderr)
+        if self._trace:
+            return Tracer(stream=self._trace)                    # a file-like object to write the trace to
+        return Tracer(enabled=False)
+
+    def _opts(self, **extra) -> RunOptions:
+        m = self.manifest
+        return RunOptions(interactive=False, model=self._model, models=m.models if m else None,
+                          prices=m.prices if m else None, host=settings_for(m, self.root),
+                          **(m.run_limits if m else {}), **extra)
+
+    def _result(self, outcome) -> RunResult:
+        r = RunResult(outcome.run_id, outcome.status, to_jsonable(outcome.result) if outcome.status == "done" else None,
+                      outcome.message, None, outcome.replayed)
+        if outcome.status == "suspended":
+            r.awaiting = {"step": outcome.step, "asking": to_jsonable(outcome.value)}
+        return r
+
+    def run(self, flow: str, *args, file: Optional[str] = None, auto_approve: bool = False, **kwargs) -> RunResult:
+        """Start a run and carry it as far as it goes: to a result, a failure, or a pause for a person."""
+        entry, decl = self._find(flow, file)
+        values = self._args(decl, entry.chk, args, kwargs)
+        m = self.manifest
+        absent = missing_prices(entry.chk, m.prices if m else {}, m.models if m else None, self._model)
+        if absent:
+            raise FlowUsageError("a budget limits `cost`, but no price is configured for: " + ", ".join(absent)
+                                 + ' (add [prices."<model>"] with input and output to flow.toml)')
+        base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
+        outcome = start_run(self.journal, entry.chk, decl, values, entry.source, entry.path, base,
+                            self._provider_now(), self._tracer(), self._opts(auto_yes=auto_approve))
+        return self._result(outcome)
+
+    def resume(self, run_id: str, *, approve: Optional[bool] = None, rerun: bool = False,
+               by: str = "python") -> RunResult:
+        """Continue a run: answer its pending approval (approve=True/False), or retry one that errored."""
+        if self.journal.get_run(run_id) is None:
+            raise FlowUsageError(f"no run `{run_id}` in {self.journal.path}")
+
+        def loader(source: str) -> Checker:
+            chk = Checker(parse(source))
+            errors = [d for d in chk.run() if d.is_error]
+            if errors:
+                raise FlowCheckError(Path(self.journal.get_run(run_id)["file_path"] or "stored source"), source, errors)
+            return chk
+
+        outcome = resume_run(self.journal, run_id, loader, self._provider_now(), self._tracer(),
+                             self._opts(decision=approve, decision_source=f"api:{by}", rerun=rerun))
+        return self._result(outcome)
+
+    def get(self, run_id: str) -> RunResult:
+        """The current state of a run, without running anything."""
+        run = self.journal.get_run(run_id)
+        if run is None:
+            raise FlowUsageError(f"no run `{run_id}` in {self.journal.path}")
+        r = RunResult(run_id, run["status"], to_jsonable(loads(run["result"])) if run["result"] else None,
+                      run["error"] or "")
+        pending = self.journal.pending_step(run_id) if run["status"] == "suspended" else None
+        if pending:
+            r.awaiting = {"step": pending["step"], "asking": to_jsonable((loads(pending["input"]) or {}).get("value"))}
+        return r
+
+    def runs(self, status: Optional[str] = None, limit: int = 50) -> list:
+        return [{k: r[k] for k in ("run_id", "flow", "status", "trigger", "created")}
+                for r in self.journal.list_runs(status, limit)]
+
+    def estimate(self, flow: str, *, file: Optional[str] = None) -> dict:
+        """The flow's static worst case (see `gmd estimate`): calls, tokens, cost in USD (None if a model has no
+        price) and seconds."""
+        entry, decl = self._find(flow, file)
+        m = self.manifest
+        cfg = EstimateConfig(**({**m.run_limits, **m.estimate} if m else {}))
+        e = Estimator(entry.chk, cfg, prices=m.prices if m else None, models=m.models if m else None,
+                      model_override=self._model).flow(decl, cap=False)
+        return {"calls": e.calls, "input_tokens": e.tin, "output_tokens": e.tout,
+                "cost_usd": None if e.cost is None else e.cost / 1_000_000, "seconds": e.ms / 1000}
+
+
+def load(path: Union[str, os.PathLike] = ".", **kwargs) -> Project:
+    """Open a project folder or a single .flow file. See Project for the options."""
+    return Project(path, **kwargs)
+
+
+def run(path: Union[str, os.PathLike], flow: str, *args, auto_approve: bool = False, **kwargs):
+    """Run a flow once and return its result. Raises RunFailed if it does not finish (including when it stops to
+    wait for a person and auto_approve is False). Project options (mock=, api_key=, ...) go in kwargs."""
+    options = {k: kwargs.pop(k) for k in list(kwargs) if k in ("api_key", "provider", "mock", "journal", "model", "trace")}
+    file = kwargs.pop("file", None)
+    with Project(path, **options) as project:
+        return project.run(flow, *args, file=file, auto_approve=auto_approve, **kwargs).value()

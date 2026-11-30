@@ -1,0 +1,261 @@
+"""Parse Flow source into AST nodes using Lark.
+
+Lark gives us a generic Tree; the functions below convert it into the dataclasses
+in nodes.py so the checker never depends on Lark.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+try:
+    from lark import Lark, Token, Tree
+    from lark.exceptions import UnexpectedInput
+except ImportError:                      # keep the rest of the CLI (e.g. `doctor`) usable without Lark
+    Lark = Token = Tree = UnexpectedInput = None
+
+from . import nodes as N
+from .diagnostics import Diagnostic
+from .syntaxhelp import brace_depth, describe_expected
+
+_GRAMMAR = Path(__file__).with_name("flow.lark")
+_parser = None
+
+
+class MissingDependency(Exception):
+    """The parser library is not installed."""
+
+
+class FlowSyntaxError(Exception):
+    def __init__(self, diag: Diagnostic):
+        super().__init__(diag.message)
+        self.diag = diag
+
+
+def _get_parser():
+    global _parser
+    if Lark is None:
+        raise MissingDependency("the `lark` package is not installed. Run:  pip install lark")
+    if _parser is None:
+        _parser = Lark(
+            _GRAMMAR.read_text(encoding="utf-8"),
+            start="start",
+            parser="earley",
+            lexer="basic",
+            propagate_positions=True,
+            maybe_placeholders=False,
+        )
+    return _parser
+
+
+# ---------- helpers ----------
+def _pos(n) -> N.Pos:
+    if isinstance(n, Token):
+        return N.Pos(n.line or 0, n.column or 0)
+    meta = n.meta
+    if not getattr(meta, "empty", True):
+        return N.Pos(meta.line, meta.column)
+    for c in n.children:
+        p = _pos(c)
+        if p.line:
+            return p
+    return N.NOPOS
+
+
+def _unquote(tok) -> str:
+    s = str(tok)
+    try:
+        return json.loads(s)
+    except ValueError:
+        return s[1:-1]
+
+
+def _tref(t: Tree) -> str:
+    if t.data == "tname":
+        return str(t.children[0])
+    return "[" + _tref(t.children[0]) + "]"
+
+
+def _variant(t: Tree) -> N.Variant:
+    payload = _tref(t.children[1]) if len(t.children) > 1 else None
+    return N.Variant(_tref(t.children[0]), payload)
+
+
+def _union(t: Tree) -> list:
+    return [_variant(v) for v in t.children]
+
+
+def _params(t: Tree) -> list:
+    return [N.Param(str(p.children[0]), _union(p.children[1]), _pos(p.children[0]))
+            for p in t.children]
+
+
+def _budget(t: Tree) -> dict:
+    return {str(i.children[0]): str(i.children[1]) for i in t.children}
+
+
+def _cap(t: Tree) -> N.Cap:
+    scope = _unquote(t.children[1]) if len(t.children) > 1 else None
+    return N.Cap(str(t.children[0]), scope)
+
+
+def _capspec(t: Tree) -> N.CapSpec:
+    if t.data == "cap_set_ref":
+        return N.CapSpec([], str(t.children[0]), _pos(t.children[0]))
+    # `caps x = [...]` hands us a bare cap_list; `uses [...]` wraps it in cap_spec
+    lst = t if t.data == "cap_list" else t.children[0]
+    return N.CapSpec([_cap(c) for c in lst.children], None, _pos(t))
+
+
+# ---------- declarations ----------
+def _decl(t: Tree):
+    k, c = str(t.data), t.children
+    if k == "type_decl":
+        body = c[1]
+        if body.data == "record_type":
+            fields = {str(f.children[0]): _union(f.children[1]) for f in body.children}
+            return N.TypeDecl(str(c[0]), None, fields, _pos(c[0]))
+        return N.TypeDecl(str(c[0]), _union(body), None, _pos(c[0]))
+    if k == "caps_decl":
+        return N.CapsDecl(str(c[0]), _capspec(c[1]), _pos(c[0]))
+    if k == "tool_decl":
+        host = c[-1]
+        idem = any(isinstance(x, Token) and x.type == "IDEMPOTENT" for x in c[4:-1])
+        return N.ToolDecl(str(c[0]), _params(c[1]), _union(c[2]), _capspec(c[3]),
+                          str(host.children[0]), _unquote(host.children[1]), _pos(c[0]),
+                          idempotent=idem)
+    if k == "agent_decl":
+        a = N.AgentDecl(str(c[0]), _params(c[1]), _union(c[2]), pos=_pos(c[0]))
+        for x in c[3:]:
+            d = str(x.data)
+            if d == "uses_clause":
+                a.uses = _capspec(x.children[0])
+            elif d == "tools_clause":
+                a.tools = [str(n) for n in x.children]
+            elif d == "model_clause":
+                a.model = str(x.children[0])
+            elif d == "within_clause":
+                a.budget = _budget(x.children[0])
+            elif d == "prompt_body":
+                a.prompt = _unquote(x.children[0])
+                a.prompt_pos = _pos(x.children[0])
+            elif d == "host_ref":
+                a.host = (str(x.children[0]), _unquote(x.children[1]))
+        return a
+    if k == "flow_decl":
+        f = N.FlowDecl(str(c[0]), _params(c[1]), _union(c[2]), [], pos=_pos(c[0]))
+        for x in c[3:-1]:
+            d = str(x.data)
+            if d == "grants_clause":
+                f.grants = _capspec(x.children[0])
+            elif d == "within_clause":
+                f.budget = _budget(x.children[0])
+        f.body = _block(c[-1])
+        return f
+    raise ValueError(f"unexpected declaration node: {k}")
+
+
+# ---------- statements ----------
+def _block(t: Tree) -> list:
+    return [_stmt(s) for s in t.children]
+
+
+def _stmt(t: Tree):
+    k, c, p = str(t.data), t.children, _pos(t)
+    if k == "let_stmt":
+        mut = isinstance(c[0], Token) and c[0].type == "MUT"
+        rest = c[1:] if mut else c
+        return N.Let(str(rest[0]), mut, _expr(rest[1]), p)
+    if k == "assign_stmt":
+        return N.Assign(str(c[0]), _expr(c[1]), p)
+    if k == "if_stmt":
+        return N.If(_expr(c[0]), _block(c[1]), _block(c[2]) if len(c) > 2 else [], p)
+    if k == "match_stmt":
+        return N.Match(_expr(c[0]), [_arm(a) for a in c[1:]], p)
+    if k == "loop_stmt":
+        return N.Loop(int(float(str(c[0]))), _block(c[1]), p)
+    if k == "par_stmt":
+        return N.Par([_stmt(x) for x in c], p)
+    if k == "within_stmt":
+        return N.Within(_budget(c[0]), _block(c[1]), _block(c[2]) if len(c) > 2 else None, p)
+    if k == "return_stmt":
+        return N.Return(_expr(c[0]), p)
+    if k == "fail_stmt":
+        return N.Fail(_unquote(c[0]), p)
+    if k == "block":
+        return N.Block(_block(t), p)
+    if k == "expr_stmt":
+        return N.ExprStmt(_expr(c[0]), p)
+    raise ValueError(f"unexpected statement node: {k}")
+
+
+def _arm(t: Tree) -> N.Arm:
+    pat = t.children[0]
+    binding = str(pat.children[1]) if len(pat.children) > 1 else None
+    return N.Arm(str(pat.children[0]), binding, _stmt(t.children[1]), _pos(t))
+
+
+# ---------- expressions ----------
+def _expr(t: Tree):
+    k, c, p = str(t.data), t.children, _pos(t)
+    if k == "ident":
+        return N.Ident(str(c[0]), _pos(c[0]))
+    if k == "string":
+        return N.Str(_unquote(c[0]), p)
+    if k == "number":
+        return N.Num(float(str(c[0])), p)
+    if k == "call":
+        return N.Call(str(c[0]), [_expr(x) for x in c[1:]], False, _pos(c[0]))
+    if k == "await_call":
+        call = _expr(c[0])
+        call.awaited = True
+        return call
+    if k in ("eq", "neq"):
+        return N.Eq(_expr(c[0]), _expr(c[1]), k == "neq", p)
+    raise ValueError(f"unexpected expression node: {k}")
+
+
+# ---------- entry point ----------
+def parse(source: str) -> N.Program:
+    parser = _get_parser()
+    try:
+        tree = parser.parse(source)
+    except UnexpectedInput as e:
+        raise FlowSyntaxError(_syntax_diag(e, source)) from None
+    return N.Program([_decl(d) for d in tree.children])
+
+
+def _terminal_texts() -> dict:
+    """terminal name -> literal text, e.g. {"__ANON_0": "->"}; empty if Lark's internals differ."""
+    try:
+        return {t.name: t.pattern.value for t in _get_parser().terminals
+                if type(t.pattern).__name__ == "PatternStr"}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _syntax_diag(e: UnexpectedInput, source: str) -> Diagnostic:
+    lines = source.splitlines() or [""]
+    line = getattr(e, "line", -1)
+    col = getattr(e, "column", -1)
+    if line is None or line < 1:                        # unexpected end of file
+        line, col = len(lines), len(lines[-1]) + 1
+    text = lines[line - 1] if line <= len(lines) else ""
+    tok = getattr(e, "token", None) or getattr(e, "char", None)
+    what = f"unexpected `{tok}`" if tok not in (None, "") else "unexpected end of input"
+    if re.match(r"\s*loop\b", text) and not re.match(r"\s*loop\s+max\b", text):
+        return Diagnostic("error", "E020", "`loop` requires an explicit bound",
+                          N.Pos(line, text.index("loop") + 1), 4,
+                          help="write `loop max N { ... }`")
+    expected = getattr(e, "expected", None) or getattr(e, "allowed", None)
+    wanted = describe_expected(expected, _terminal_texts()) if expected else ""
+    depth = brace_depth(source)
+    at_end = tok in (None, "")
+    help_ = None
+    if depth > 0 and (at_end or line >= len(lines)):
+        help_ = f"{depth} `{{` {'was' if depth == 1 else 'were'} never closed"
+    elif depth < 0:
+        help_ = f"{-depth} more `}}` than `{{` in this file"
+    return Diagnostic("error", "E000", f"syntax error: {what}" + (f"; expected {wanted}" if wanted else ""),
+                      N.Pos(line, col), max(len(str(tok)) if tok else 1, 1), help=help_)

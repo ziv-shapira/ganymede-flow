@@ -1,0 +1,305 @@
+"""Flow host worker for Python tools (protocol v1).
+
+Runs as a separate process. The runtime sends one JSON object per line on stdin and reads one per line on
+stdout; the worker's own stdout is the protocol channel, so everything a tool prints is redirected to stderr.
+
+  worker -> runtime   {"v":1,"op":"hello","lang":"python",...}                         (once, at start)
+  runtime -> worker   {"v":1,"id":N,"op":"init","paths":[...],"cwd":"..."}             -> {"id":N,"ok":true}
+                      {"v":1,"id":N,"op":"probe","target":"module:function"}           -> {"id":N,"ok":true}
+                      {"v":1,"id":N,"op":"call","target":"module:function","args":{...},"policy":{...}}
+                                                                                       -> {"id":N,"ok":true,"result":...}
+                                                                                       or {"id":N,"ok":false,"error":{...}}
+                      {"v":1,"op":"shutdown"}
+
+This file imports nothing from ganymede_flow, so it runs under any interpreter (a project venv, say).
+
+SANDBOX. Each call carries a policy (see ganymede_flow/sandbox.py). While the tool function runs, a Python audit
+hook checks file, network and subprocess operations against it and raises PermissionError for anything the
+call was not granted. That is real enforcement of declared capabilities, and it catches tools that overreach
+or mistakes in them. It is not a security boundary against deliberately malicious code (audit hooks can be
+sidestepped by native extensions); run untrusted code in a container or VM.
+"""
+import asyncio
+import fnmatch
+import importlib
+import inspect
+import json
+import os
+import sys
+import threading
+import traceback
+
+PROTOCOL = 1
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
+
+_CODE_SUFFIXES = (".py", ".pyc", ".pyi", ".pyd", ".so", ".dll", ".pth", ".typed")
+_state = {"policy": None, "cwd": os.getcwd(), "always_read": [], "code_roots": []}
+_guard = threading.local()
+_loaded = {}
+
+
+# ---------------------------------------------------------------- path rules (pure)
+def _norm(path):
+    s = os.path.realpath(path).replace("\\", "/")
+    return s.lower() if os.name == "nt" else s
+
+
+def _resolve(path, cwd):
+    p = os.fsdecode(os.fspath(path))
+    if not os.path.isabs(p):
+        p = os.path.join(cwd, p)
+    return _norm(p)
+
+
+def _scope_pattern(scope, cwd_norm):
+    pat = scope.replace("\\", "/")
+    if not os.path.isabs(scope):
+        pat = cwd_norm.rstrip("/") + "/" + pat          # relative scopes live under the project folder
+    return pat.lower() if os.name == "nt" else pat
+
+
+def _within(spec, resolved, cwd_norm):
+    if spec == "all":
+        return True
+    for scope in spec or ():
+        pat = _scope_pattern(scope, cwd_norm)
+        if fnmatch.fnmatchcase(resolved, pat):
+            return True
+        base = pat[:-3] if pat.endswith("/**") else pat[:-2] if pat.endswith("/*") else None
+        if base is not None and resolved == base.rstrip("/"):      # the scope's own folder
+            return True
+    return False
+
+
+def _describe(spec, kind):
+    if spec is None:
+        return f"no {kind} capability"
+    return f"{kind} only within {list(spec)}"
+
+
+def _is_code(resolved):
+    return resolved.endswith(_CODE_SUFFIXES) or "/__pycache__/" in resolved
+
+
+def _under(resolved, roots):
+    return any(resolved == r or resolved.startswith(r.rstrip("/") + "/") for r in roots)
+
+
+_NULL_DEVICES = {"/dev/null", "nul", os.devnull.lower()}
+
+
+def _path_check(policy, kind, path, cwd, always_read, verb, code_roots=()):
+    try:
+        raw = os.fsdecode(os.fspath(path))
+        if raw.lower() in _NULL_DEVICES:                # decided on the name, before resolving: on Windows "nul"
+            return None                                 # is a device that resolves to an unrelated path
+        resolved = _resolve(path, cwd)
+    except (TypeError, ValueError):
+        return None
+    if kind == "fs.read":
+        if _under(resolved, always_read):
+            return None                                 # the interpreter and its libraries (they read their own data)
+        if _is_code(resolved) and _under(resolved, code_roots):
+            return None                                 # the tool's own source, but not the data beside it
+    spec = policy.get(kind)
+    if spec is not None and _within(spec, resolved, _norm(cwd)):
+        return None
+    return f"cannot {verb} {os.fsdecode(os.fspath(path))!r}: this tool call holds {_describe(spec, kind)}"
+
+
+def _is_write(mode, flags):
+    if isinstance(flags, int):
+        return bool(flags & _WRITE_FLAGS)
+    return isinstance(mode, str) and any(c in mode for c in "wax+")
+
+
+def check_event(policy, event, args, cwd, always_read=(), code_roots=()):
+    """None if the operation is allowed under `policy`, else a message saying what was refused and why.
+
+    `always_read` are folders readable in full (the interpreter's libraries); under `code_roots` (the folders
+    tool modules live in) only code files are readable, so a project's data is never exposed by accident.
+    Both must already be normalized with `_norm` (the worker does this when it starts)."""
+    if policy is None:
+        return None
+    args = tuple(args)
+    if event == "open":
+        path = args[0] if args else None
+        if path is None or isinstance(path, int):
+            return None
+        write = _is_write(args[1] if len(args) > 1 else None, args[2] if len(args) > 2 else None)
+        return _path_check(policy, "fs.write" if write else "fs.read", path, cwd, always_read,
+                           "write" if write else "read", code_roots)
+    if event in ("os.listdir", "os.scandir"):
+        path = args[0] if args else None
+        if isinstance(path, int):
+            return None
+        return _path_check(policy, "fs.read", "." if path is None else path, cwd, always_read, "list", code_roots)
+    if event in ("os.remove", "os.rmdir"):
+        return _path_check(policy, "fs.delete", args[0], cwd, always_read, "delete") if args else None
+    if event in ("os.mkdir", "os.chmod", "os.chown", "os.utime", "os.truncate"):
+        if not args or isinstance(args[0], int):
+            return None
+        return _path_check(policy, "fs.write", args[0], cwd, always_read, "modify")
+    if event == "os.rename" and len(args) >= 2:
+        return (_path_check(policy, "fs.delete", args[0], cwd, always_read, "move away from")
+                or _path_check(policy, "fs.write", args[1], cwd, always_read, "move to"))
+    if event in ("os.symlink", "os.link") and len(args) >= 2:
+        return _path_check(policy, "fs.write", args[1], cwd, always_read, "create")
+    if event.startswith("socket."):
+        return _net_check(policy, event, args)
+    if event in ("subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty"):
+        if policy.get("shell") is None:
+            return "cannot start a subprocess: this tool call holds no shell capability"
+    return None
+
+
+def _net_check(policy, event, args):
+    spec = policy.get("net")
+    if event in ("socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyname_ex",
+                 "socket.gethostbyaddr", "socket.connect", "socket.sendto", "socket.bind"):
+        if spec is None:
+            return "cannot use the network: this tool call holds no net capability"
+        if spec == "all" or event in ("socket.connect", "socket.sendto", "socket.bind"):
+            return None                      # a connect() address is usually an IP: the host check is on getaddrinfo
+        host = args[0] if args else None
+        host = host.decode("idna", "ignore") if isinstance(host, bytes) else host
+        if isinstance(host, str) and not any(fnmatch.fnmatchcase(host, p) for p in spec):
+            return f"cannot reach {host!r}: this tool call holds net only for {list(spec)}"
+    return None
+
+
+# ---------------------------------------------------------------- the audit hook
+def _hook(event, args):
+    policy = _state["policy"]
+    if policy is None or getattr(_guard, "busy", False):
+        return
+    _guard.busy = True                       # the checks themselves must not trigger checks
+    try:
+        message = check_event(policy, event, args, _state["cwd"], _state["always_read"], _state["code_roots"])
+    finally:
+        _guard.busy = False
+    if message:
+        raise PermissionError(message)
+
+
+def _read_roots(paths):
+    """(libraries readable in full, folders where only code is readable)."""
+    libs = {sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix, os.path.dirname(os.__file__),
+            os.path.dirname(os.path.abspath(__file__))}
+    if os.name == "nt" and os.environ.get("SYSTEMROOT"):
+        libs.add(os.environ["SYSTEMROOT"])
+    try:
+        import site
+        libs.add(site.getusersitepackages())
+    except Exception:  # noqa: BLE001
+        pass
+    code = {p for p in sys.path if p} | set(paths)
+    return sorted({_norm(r) for r in libs if r}), sorted({_norm(r) for r in code if r})
+
+
+# ---------------------------------------------------------------- operations
+def _load(target):
+    fn = _loaded.get(target)
+    if fn is None:
+        module, _, attr = target.partition(":")
+        if not module or not attr:
+            raise ValueError(f"target {target!r} must look like module:function")
+        fn = getattr(importlib.import_module(module), attr)
+        if not callable(fn):
+            raise TypeError(f"{target} is not callable")
+        _loaded[target] = fn
+    return fn
+
+
+def _op_init(msg):
+    paths = [str(p) for p in msg.get("paths", [])]
+    for p in reversed(paths):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    if msg.get("cwd"):
+        os.chdir(msg["cwd"])
+    _state["cwd"] = os.getcwd()
+    _state["always_read"], _state["code_roots"] = _read_roots(paths)
+    return None
+
+
+def _op_probe(msg):
+    _load(msg["target"])
+    return None
+
+
+def _op_call(msg):
+    fn = _load(msg["target"])                # import first, outside the policy: loading code is not the tool's act
+    policy = msg.get("policy")
+    result, error = None, None
+    _state["policy"] = policy
+    try:
+        result = fn(**(msg.get("args") or {}))
+        if inspect.iscoroutine(result):
+            result = asyncio.run(result)
+    except BaseException as e:  # noqa: BLE001  (a tool may raise anything, including SystemExit)
+        error = e
+    finally:
+        _state["policy"] = None              # before formatting anything: reading source files must not be policed
+    if error is not None:
+        raise error
+    return result
+
+
+_OPS = {"init": _op_init, "probe": _op_probe, "call": _op_call}
+
+
+def _error_payload(e):
+    frames = [f"{os.path.basename(fr.f_code.co_filename)}:{ln} in {fr.f_code.co_name}"
+              for fr, ln in traceback.walk_tb(e.__traceback__)] if e.__traceback__ else []
+    return {"type": type(e).__name__, "message": str(e), "trace": frames[-6:]}
+
+
+def main():
+    proto = sys.stdout
+    try:
+        proto.reconfigure(encoding="utf-8", newline="\n")
+        sys.stdin.reconfigure(encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+    sys.stdout = sys.stderr                  # anything a tool prints goes to stderr, never into the protocol
+    sys.dont_write_bytecode = True
+    sys.addaudithook(_hook)
+
+    def send(obj):
+        obj["v"] = PROTOCOL
+        proto.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        proto.flush()
+
+    send({"op": "hello", "lang": "python", "python": sys.version.split()[0], "executable": sys.executable,
+          "pid": os.getpid()})
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            send({"id": None, "ok": False, "error": {"type": "ProtocolError", "message": "not valid JSON", "trace": []}})
+            continue
+        if msg.get("op") == "shutdown":
+            break
+        mid = msg.get("id")
+        handler = _OPS.get(msg.get("op"))
+        if handler is None:
+            send({"id": mid, "ok": False,
+                  "error": {"type": "ProtocolError", "message": f"unknown op {msg.get('op')!r}", "trace": []}})
+            continue
+        try:
+            result = handler(msg)
+            try:
+                json.dumps(result)
+            except (TypeError, ValueError) as e:
+                raise TypeError(f"result is not JSON-serializable: {e}") from None
+            send({"id": mid, "ok": True, "result": result})
+        except BaseException as e:  # noqa: BLE001
+            send({"id": mid, "ok": False, "error": _error_payload(e)})
+
+
+if __name__ == "__main__":
+    main()

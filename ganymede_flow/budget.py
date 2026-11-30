@@ -1,0 +1,236 @@
+"""Budgets: parsing `within { ... }`, model prices, and the meter that enforces them.
+
+Units
+  cost    "$0.50"            -> stored as integer micro-dollars (1 USD/Mtok == 1 micro-USD per token,
+                                so a price in USD per million tokens multiplies tokens straight into micro-USD)
+  time    "30s" "5min" "2h"  -> milliseconds of *active* execution (model and tool time; never time spent
+                                waiting for a human)
+  calls   "20"               -> model calls
+  tokens  "50000" "60k"      -> input + output tokens
+
+Enforcement rule: no new model call is started if it *could* push an active scope past a limit, using the
+worst case for that call (estimated input + the full output allowance). After each call the real usage is
+recorded and checked again, so a bad input estimate is caught at the next boundary.
+"""
+from __future__ import annotations
+
+import math
+import re
+import threading
+from contextlib import contextmanager
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Optional
+
+from .errors import BudgetConfigError, BudgetExceeded
+
+KEYS = ("cost", "time", "calls", "tokens")
+_UNITS_MS = {"ms": 1, "s": 1000, "min": 60_000, "h": 3_600_000}
+_COST = re.compile(r"^\$(\d+(?:\.\d+)?)$")
+_TIME = re.compile(r"^(\d+(?:\.\d+)?)(ms|s|min|h)$")
+_COUNT = re.compile(r"^\d+$")
+_TOKENS = re.compile(r"^(\d+(?:\.\d+)?)([km]?)$")
+
+
+@dataclass(frozen=True)
+class Limits:
+    calls: Optional[int] = None
+    tokens: Optional[int] = None
+    cost: Optional[int] = None          # micro-USD
+    time_ms: Optional[int] = None
+
+    @property
+    def empty(self) -> bool:
+        return self.calls is None and self.tokens is None and self.cost is None and self.time_ms is None
+
+
+@dataclass(frozen=True)
+class Price:
+    """USD per million tokens."""
+    input: Decimal
+    output: Decimal
+
+
+def cost_micro(price: Price, tokens_in: int, tokens_out: int) -> int:
+    return int(math.ceil(Decimal(tokens_in) * price.input + Decimal(tokens_out) * price.output))
+
+
+# ---------------------------------------------------------------- formatting
+def fmt_cost(micro: Optional[int]) -> str:
+    return "n/a" if micro is None else f"${micro / 1_000_000:.4f}"
+
+
+def fmt_time(ms: int) -> str:
+    s = ms / 1000
+    if s < 1:
+        return f"{int(ms)}ms"
+    if s < 60:
+        return f"{s:.0f}s" if s >= 10 or s == int(s) else f"{s:.1f}s"
+    m, sec = divmod(int(round(s)), 60)
+    if m < 60:
+        return f"{m}m{sec:02d}s" if sec else f"{m}m"
+    h, m = divmod(m, 60)
+    return f"{h}h{m:02d}m" if m else f"{h}h"
+
+
+def fmt_value(dim: str, v: int) -> str:
+    return fmt_cost(v) if dim == "cost" else fmt_time(v) if dim == "time" else f"{v:,}"
+
+
+# ---------------------------------------------------------------- parsing
+def _parse_one(key: str, text: str):
+    text = str(text).strip()
+    if key == "cost":
+        m = _COST.match(text)
+        if not m:
+            raise ValueError(f"`cost` must be a dollar amount like $0.50, got `{text}`")
+        return int(Decimal(m.group(1)) * 1_000_000)
+    if key == "time":
+        m = _TIME.match(text)
+        if not m:
+            raise ValueError(f"`time` needs a unit (ms, s, min, h), like 30s or 5min, got `{text}`")
+        return int(round(float(m.group(1)) * _UNITS_MS[m.group(2)]))
+    if key == "calls":
+        if not _COUNT.match(text):
+            raise ValueError(f"`calls` must be a whole number, got `{text}`")
+        return int(text)
+    if key == "tokens":
+        m = _TOKENS.match(text)
+        if not m:
+            raise ValueError(f"`tokens` must be a number, optionally with k or m (60k), got `{text}`")
+        return int(float(m.group(1)) * {"": 1, "k": 1_000, "m": 1_000_000}[m.group(2)])
+    raise ValueError(f"unknown budget key `{key}`")
+
+
+def parse_budget(budget: Optional[dict]):
+    """-> (Limits, [(key, message), ...]); never raises, so the checker can report every problem."""
+    values, errors = {}, []
+    for key, text in (budget or {}).items():
+        try:
+            values[key] = _parse_one(key, text)
+        except ValueError as e:
+            errors.append((key, str(e)))
+    return Limits(values.get("calls"), values.get("tokens"), values.get("cost"), values.get("time")), errors
+
+
+def strict_limits(budget: Optional[dict]) -> Limits:
+    limits, errors = parse_budget(budget)
+    if errors:
+        raise BudgetConfigError(errors[0][1])
+    return limits
+
+
+# ---------------------------------------------------------------- the meter
+class Scope:
+    def __init__(self, label: str, limits: Limits, depth: int):
+        self.label, self.limits, self.depth = label, limits, depth
+        self.calls = self.tokens = self.cost = self.time_ms = 0
+
+
+class BudgetMeter:
+    """Tracks spend, and enforces every active `within` scope.
+
+    The scope stack is per thread; a `par` branch adopts a snapshot of its parent's stack, so branches
+    spend from the same shared scopes.
+    """
+
+    def __init__(self, prices: Optional[dict] = None, max_tokens: int = 4096):
+        self.prices = prices or {}
+        self.max_tokens = max_tokens
+        self._lock = threading.RLock()
+        self._tl = threading.local()
+        self.calls = self.tokens = self.cost = self.time_ms = 0
+
+    @property
+    def cost_tracked(self) -> bool:
+        return bool(self.prices)
+
+    # ---- scopes
+    def _stack(self) -> list:
+        st = getattr(self._tl, "stack", None)
+        if st is None:
+            st = self._tl.stack = []
+        return st
+
+    def snapshot(self) -> list:
+        return list(self._stack())
+
+    def adopt(self, snap: list) -> None:
+        self._tl.stack = list(snap)
+
+    @contextmanager
+    def scope(self, label: str, limits: Limits):
+        st = self._stack()
+        sc = Scope(label, limits, len(st))
+        st.append(sc)
+        try:
+            yield sc
+        finally:
+            if sc in st:
+                st.remove(sc)
+
+    # ---- accounting
+    def _add(self, calls: int, tokens: int, cost: int, ms: int) -> None:
+        with self._lock:
+            for target in [self, *self._stack()]:
+                target.calls += calls
+                target.tokens += tokens
+                target.cost += cost
+                target.time_ms += ms
+
+    def record(self, model: str, tokens_in: int, tokens_out: int, ms: int = 0) -> Optional[int]:
+        """Record one model call. Returns its cost in micro-USD, or None if this model has no configured price."""
+        price = self.prices.get(model)
+        cost = cost_micro(price, tokens_in, tokens_out) if price else 0
+        self._add(1, tokens_in + tokens_out, cost, ms)
+        return cost if price else None
+
+    def add_time(self, ms: int) -> None:
+        self._add(0, 0, 0, ms)
+
+    def replay(self, calls: int, tokens: int, cost: int, ms: int) -> None:
+        """Count spend recorded by an earlier session (no checks: it already happened)."""
+        self._add(calls, tokens, cost, ms)
+
+    # ---- enforcement
+    def _breach(self, sc: Scope, dim: str, used: int, limit: int, extra: Optional[int] = None) -> BudgetExceeded:
+        if extra is None:
+            msg = f"{sc.label} exceeded its {dim} budget: {fmt_value(dim, used)} used of {fmt_value(dim, limit)}"
+        else:
+            msg = (f"{sc.label}: the next model call could exceed the {dim} budget "
+                   f"({fmt_value(dim, used)} used + up to {fmt_value(dim, extra)} more > {fmt_value(dim, limit)})")
+        return BudgetExceeded(sc.label, sc.depth, dim, msg)
+
+    def preflight(self, model: str, input_tokens_est: int, max_out: int) -> None:
+        """Refuse to start a model call that could push any active scope past a limit."""
+        price = self.prices.get(model)
+        for sc in list(self._stack()):                   # outermost first: an outer breach wins
+            lim = sc.limits
+            if lim.calls is not None and sc.calls + 1 > lim.calls:
+                raise self._breach(sc, "calls", sc.calls, lim.calls, extra=1)
+            if lim.tokens is not None and sc.tokens + input_tokens_est + max_out > lim.tokens:
+                raise self._breach(sc, "tokens", sc.tokens, lim.tokens, extra=input_tokens_est + max_out)
+            if lim.cost is not None:
+                if price is None:
+                    raise BudgetConfigError(f"{sc.label} has a cost budget but no price is configured for model "
+                                            f"`{model}` (add [prices.\"{model}\"] to flow.toml)")
+                worst = cost_micro(price, input_tokens_est, max_out)
+                if sc.cost + worst > lim.cost:
+                    raise self._breach(sc, "cost", sc.cost, lim.cost, extra=worst)
+            if lim.time_ms is not None and sc.time_ms >= lim.time_ms:
+                raise self._breach(sc, "time", sc.time_ms, lim.time_ms)
+
+    def check_after(self) -> None:
+        """After real usage is recorded: is any active scope now over a limit?"""
+        for sc in list(self._stack()):
+            lim = sc.limits
+            for dim, used, limit in (("calls", sc.calls, lim.calls), ("tokens", sc.tokens, lim.tokens),
+                                     ("cost", sc.cost, lim.cost), ("time", sc.time_ms, lim.time_ms)):
+                if limit is not None and used > limit:
+                    raise self._breach(sc, dim, used, limit)
+
+
+def estimate_input_tokens(system: str, messages: list) -> int:
+    """A deliberately pessimistic token count (characters / 3) used only for the pre-call worst case."""
+    import json
+    return int(math.ceil((len(system) + len(json.dumps(messages, ensure_ascii=False))) / 3))

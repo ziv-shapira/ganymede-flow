@@ -1,0 +1,23 @@
+{
+  "scopeName": "source.flow",
+  "name": "Flow",
+  "patterns": [
+    { "name": "comment.line.double-slash.flow", "match": "//.*$" },
+    {
+      "name": "string.quoted.double.flow",
+      "begin": "\"", "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.flow", "match": "\\\\." },
+        { "name": "variable.other.interpolated.flow", "match": "\\{[A-Za-z_][\\w.]*\\}" }
+      ]
+    },
+    { "name": "storage.type.declaration.flow", "match": "\\b(type|caps|tool|agent|flow)\\b" },
+    { "name": "keyword.other.clause.flow", "match": "\\b(needs|uses|tools|model|within|grants|idempotent|python|ts)\\b" },
+    { "name": "keyword.control.flow", "match": "\\b(let|mut|if|else|match|loop|max|par|on_exceed|return|fail|await|effect)\\b" },
+    { "name": "support.function.builtin.flow", "match": "\\bhuman\\.approve\\b" },
+    { "name": "support.type.primitive.flow", "match": "\\b(Text|Int|Float|Bool|Unit)\\b" },
+    { "name": "constant.numeric.quantity.flow", "match": "\\$[0-9]+(\\.[0-9]+)?|\\b[0-9]+(\\.[0-9]+)?(ms|s|min|h|k|m)?\\b" },
+    { "name": "entity.name.type.flow", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" },
+    { "name": "keyword.operator.flow", "match": "->|=>|==|!=|\\|" }
+  ]
+}

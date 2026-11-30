@@ -1,0 +1,94 @@
+// Flow prototype grammar.
+// Parsed with Earley + the basic lexer: forgiving about ambiguity while the
+// language is still changing, and keywords (e.g. `let`) are still kept apart
+// from identifiers (e.g. `letter`). Once the grammar settles, try
+// parser="lalr" for speed and to surface real conflicts.
+
+start: decl*
+
+?decl: type_decl | caps_decl | tool_decl | agent_decl | flow_decl
+
+// ---------- types ----------
+type_decl: "type" NAME "=" type_body
+?type_body: record_type | union_type
+record_type: "{" field ("," field)* "}"
+field: NAME ":" union_type
+union_type: variant ("|" variant)*
+variant: type_ref ("(" type_ref ")")?
+type_ref: NAME -> tname
+        | "[" type_ref "]" -> tlist
+
+// ---------- capabilities ----------
+caps_decl: "caps" NAME "=" cap_list
+cap_list: "[" (cap ("," cap)*)? "]"
+cap: NAME ("(" ESCAPED_STRING ")")?
+cap_spec: cap_list
+        | NAME -> cap_set_ref
+
+// ---------- declarations ----------
+params: (param ("," param)*)?
+param: NAME ":" union_type
+
+tool_decl: "tool" NAME "(" params ")" "->" union_type "needs" cap_spec IDEMPOTENT? host_ref
+host_ref: "=" NAME ESCAPED_STRING
+
+agent_decl: "agent" NAME "(" params ")" "->" union_type (uses_clause | tools_clause | model_clause | within_clause)* agent_body
+uses_clause: "uses" cap_spec
+tools_clause: "tools" "[" NAME ("," NAME)* "]"
+model_clause: "model" NAME
+within_clause: "within" budget
+agent_body: "{" ESCAPED_STRING "}" -> prompt_body
+          | host_ref
+
+flow_decl: "flow" NAME "(" params ")" "->" union_type (grants_clause | within_clause)* block
+grants_clause: "grants" cap_spec
+
+budget: "{" budget_item ("," budget_item)* "}"
+budget_item: NAME ":" (QUANTITY | NUMBER)
+
+// ---------- statements ----------
+block: "{" stmt* "}"
+
+?stmt: let_stmt | assign_stmt | if_stmt | match_stmt | loop_stmt | par_stmt
+     | within_stmt | return_stmt | fail_stmt | block | expr_stmt
+
+let_stmt: "let" MUT? NAME "=" expr
+assign_stmt: NAME "=" expr
+if_stmt: "if" expr block ("else" block)?
+match_stmt: "match" expr "{" arm* "}"
+arm: pattern "=>" stmt
+pattern: NAME ("(" NAME ")")?
+loop_stmt: "loop" "max" NUMBER block          // `max` is mandatory: unbounded loops don't parse
+par_stmt: "par" "{" let_stmt* "}"
+within_stmt: "within" budget block ("on_exceed" block)?
+return_stmt: "return" expr
+fail_stmt: "fail" ESCAPED_STRING
+expr_stmt: expr
+
+// ---------- expressions ----------
+?expr: atom
+     | expr "==" atom -> eq
+     | expr "!=" atom -> neq
+
+?atom: call
+     | await_call
+     | ident
+     | ESCAPED_STRING -> string
+     | NUMBER -> number
+
+call: NAME "(" (expr ("," expr)*)? ")"
+await_call: ("await" | "effect") call
+ident: NAME
+
+// ---------- terminals ----------
+MUT: "mut"
+IDEMPOTENT: "idempotent"
+NAME: /[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*/
+NUMBER: /[0-9]+(\.[0-9]+)?/
+QUANTITY.2: /\$[0-9]+(\.[0-9]+)?|[0-9]+(\.[0-9]+)?[a-z]+/
+COMMENT: /\/\/[^\n]*/
+
+%import common.ESCAPED_STRING
+%import common.WS
+%ignore WS
+%ignore COMMENT

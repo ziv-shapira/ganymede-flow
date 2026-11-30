@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch or pull request cancels the run still in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}, Python ${{ matrix.python }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.15"]          # oldest supported and newest release
+        node: ["lts/*"]                   # for the TypeScript tool sandbox tests
+        include:
+          - os: ubuntu-latest
+            python: "3.13"
+            node: "22"                    # oldest maintained Node line: older permission-model flags
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            cli/pyproject.toml
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Install both packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . -e cli pytest
+
+      - name: Run the tests
+        run: python -m pytest -ra
+
+  package:
+    name: build and smoke-test the packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.15"
+
+      - name: Build both packages
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --outdir dist .
+          python -m build --outdir dist cli
+
+      - name: Check what each wheel contains
+        shell: python
+        run: |
+          import glob, zipfile
+
+          def top_level(wheel):
+              return {n.split("/")[0] for n in zipfile.ZipFile(wheel).namelist() if ".dist-info" not in n}
+
+          engine = glob.glob("dist/ganymede_flow-*.whl")[0]
+          cli = glob.glob("dist/ganymede_flow_cli-*.whl")[0]
+          assert top_level(engine) == {"ganymede_flow"}, f"engine wheel contains {top_level(engine)}"
+          assert top_level(cli) == {"ganymede_flow_cli"}, f"CLI wheel contains {top_level(cli)}"
+          names = zipfile.ZipFile(engine).namelist()
+          for data_file in ("ganymede_flow/flow.lark", "ganymede_flow/host/worker_node.mjs"):
+              assert data_file in names, f"engine wheel is missing {data_file}"
+          print("wheel contents ok")
+
+      - name: Install the wheels in a clean environment and run gmd
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install dist/ganymede_flow-*.whl dist/ganymede_flow_cli-*.whl
+          export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+          cd "$RUNNER_TEMP"
+          gmd --version
+          gmd new smoke-app
+          cd smoke-app
+          gmd check
+          gmd run src/main.flow triage "I was charged twice!" --mock mock.json --yes

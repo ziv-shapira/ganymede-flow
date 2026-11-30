@@ -1,0 +1,7 @@
+// Syntax error by design: loops must say `max N`.
+flow spin(task: Text) -> Text
+{
+  loop {
+    fail "never bounded"
+  }
+}

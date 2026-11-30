@@ -1,0 +1,12 @@
+{
+  "classify": [
+    {
+      "category": "billing",
+      "urgency": "urgent",
+      "summary": "Customer says they were charged twice this month."
+    }
+  ],
+  "draft_reply": [
+    "Hi there, I'm sorry about the double charge. We've flagged it for an immediate refund and you'll see it within 3 business days."
+  ]
+}

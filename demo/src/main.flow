@@ -1,0 +1,27 @@
+// A support-triage flow: typed agents, plain control flow, and a human in the loop.
+// No tools and no host code, so it runs with nothing but an API key.
+//
+//   gmd run src/main.flow triage "I was charged twice this month!"
+//   gmd run src/main.flow triage "I was charged twice!" --mock mock.json --yes     (no API key needed)
+
+type Category = billing | bug | feature | other
+type Ticket   = { category: Category, urgency: routine | urgent, summary: Text }
+
+agent classify(message: Text) -> Ticket
+  { "Read this customer message. Pick its category, say whether it is urgent (the customer is blocked or losing money), and summarize it in one sentence.\n\nMessage:\n{message}" }
+
+agent draft_reply(ticket: Ticket, message: Text) -> Text
+  { "Write a short, friendly reply to the customer.\n\nTicket: {ticket}\n\nTheir message:\n{message}" }
+
+flow triage(message: Text) -> Text
+  within { calls: 10 }                 // the run stops if it ever tries a 10th model call
+{
+  let ticket = classify(message)
+
+  if ticket.urgency == urgent {
+    await human.approve(ticket)        // a person signs off before an urgent reply is drafted
+  }
+
+  let reply = draft_reply(ticket, message)
+  return reply
+}
