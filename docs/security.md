@@ -1,0 +1,81 @@
+# Security model and review
+
+What Ganymede protects, what it does not, and what the last review found. Read this before running
+`gmd serve` anywhere other people can reach, or running tools you did not write.
+
+## What is protected, and from what
+
+| Threat | Protection | Strength |
+|---|---|---|
+| A tool doing more than it declared, through a bug or a model steering it with bad input | Python and Node workers enforce each call's capabilities (declared needs ∩ what the caller holds) | Good against honest code; **not** a boundary against malicious code (see below) |
+| A flow granting more than it should | The checker proves, before anything runs, that authority only shrinks from flow to agent to tool (E031–E034) | Static and complete |
+| Tools reading the user's secrets from the environment | Workers start with a clean environment; only `[host] env` variables pass through | Good |
+| Strangers calling `gmd serve` | Bearer tokens (compared in constant time), separate admin and approver roles, loopback by default | Good, given TLS in front of anything exposed |
+| Forged or replayed webhooks | HMAC-SHA256 over a timestamp and the raw body, checked before the body is parsed; a 5-minute window; the signature doubles as the idempotency key; hooks are never unsigned | Good. Hooks set to `signature = "body"` (GitHub-style) can be replayed; see below |
+| Web pages attacking a `--no-auth` server on localhost | Loopback `Host` header and `application/json` POSTs required | Good |
+| Slow or silent clients holding server threads | 30-second socket timeout; bounded request bodies; bounded concurrent runs | Basic; no rate limiting |
+
+## Limits to know about
+
+These are by design or not yet addressed. None is a bug in the sense of the code doing something other than
+what it says. But each is a place where a stronger guarantee could be wrongly assumed.
+
+1. **The Python sandbox is not a security boundary.** It uses Python audit hooks. It reliably stops honest
+   code from overreaching, but code that is trying to escape can:
+   - switch the worker's own policy off (it lives in the worker's `__main__` module)
+   - call native code through `ctypes` or an extension module
+   - reach a scoped network grant's forbidden hosts by connecting to an IP address directly
+
+   **Run code you do not trust in a container or VM.**
+2. **Node's permission model is the boundary for TypeScript tools**, and it is stronger than Python's for
+   files. It cannot scope the network, though:
+   - any `net` grant allows all hosts
+   - on Node 22, which has no `--allow-net`, the network is not restricted at all
+3. **`shell` is all or nothing.** A tool granted `shell` can start any process, and that process is outside
+   the sandbox.
+4. **Only `fs.*`, `net` and `shell` are enforced at run time.** Other capability names you invent
+   (`db.write`, `email.send`) are checked statically by the checker, but nothing stops a tool from doing the
+   thing at run time. Give such tools only the `fs`, `net` and `shell` grants they need.
+5. **Webhooks set to `signature = "body"` can be replayed.** That mode exists for senders like GitHub, which
+   sign the body alone. The signature covers no timestamp, and the redelivery headers are not signed, so
+   someone who captures one delivery can resend it, with a new `X-Delivery-Id`, to start another run. Use it
+   only behind TLS. The default mode, `timestamped`, is not affected.
+6. **The journal holds everything in plain text**: arguments, results, model conversations and tool inputs.
+   It is created with your default file permissions. Treat `.ganymede/` as sensitive, and keep it out of
+   backups and shared folders that others can read.
+7. **The approver token can read any run whose id it knows**, including its arguments and result. It cannot
+   list runs. Run ids are 32 random bits, so they should not be treated as secrets either.
+8. **A generated admin token is printed to stderr** when `GANYMEDE_SERVE_TOKEN` is not set. Set the variable
+   when stderr is collected into logs.
+9. **There is no TLS, rate limiting or CORS.** Use a reverse proxy for anything exposed.
+
+## Review of 2026-11-30
+
+Scope:
+- `gmd serve`: token handling, roles, webhooks, request handling, `--no-auth`
+- the tool sandbox: `sandbox.py`, the Python and Node workers, and how workers are started
+
+Each suspected hole was tried against the real code before being reported. Each fixed one has a regression
+test in `tests/test_security.py`.
+
+| # | Finding | Severity | Status |
+|---|---|---|---|
+| 1 | A Python tool could `os.chdir()` away from the project folder. Relative paths were still checked against the project folder, so a tool scoped to the project could read any file outside it, e.g. `chdir("..")` then `open("secret.txt")`. | High | **Fixed**: `chdir` is refused during a call. |
+| 2 | That `chdir` also persisted into every later call on the same worker. | Medium | **Fixed**: the worker restores its folder after every call. |
+| 3 | A thread started by a Python tool kept running after the call returned, when no policy is in force, so it could write files the call was never granted. | High | **Fixed**: if a tool leaves threads running, the policy stays in force and the worker exits right after replying; the next call gets a fresh worker. |
+| 4 | With `--no-auth`, any web page open in the user's browser could start and resume runs on the local server, using a plain `text/plain` POST, which needs no CORS preflight. | High | **Fixed**: without tokens, POSTs must be `application/json`. |
+| 5 | With `--no-auth`, DNS rebinding let a web page read the API (runs, results), because the `Host` header was not checked. | High | **Fixed**: without tokens, the `Host` header must be loopback. |
+| 6 | The server set no socket timeout, so a client that connected and sent nothing held a thread forever. Enough of them would exhaust the server. | Medium | **Fixed**: 30-second timeout. Fixing it exposed a crash in logging a request that timed out before its first line, which is fixed too. |
+| 7 | Signed webhooks could be replayed: the signature covered the body only, and the redelivery headers that deduplicate runs are not signed. | Medium | **Fixed**: hooks now sign `"<timestamp>." + body` by default. Timestamps must be within 5 minutes, and the signature is the idempotency key. A GitHub-compatible `signature = "body"` mode remains, documented as replayable (limit 5). |
+| 8 | Capability kinds beyond `fs`, `net`, `shell` not enforced at run time (limit 4). | Medium | Open: documented |
+| 9 | Node cannot scope the network (limit 2). | Medium | Open: documented |
+
+Checked and found sound:
+- tokens compared with `hmac.compare_digest`
+- the approver role cannot start or resume runs
+- signatures checked before the body is parsed
+- `file` arguments confined to the project folder, with symlinks resolved
+- worker environments are clean
+- `500` responses never include tracebacks
+- `--no-auth` is refused on non-loopback addresses
+- request bodies are bounded and drained safely

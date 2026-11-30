@@ -31,7 +31,18 @@ A missing or wrong token is `401 unauthorized`; a valid token for the wrong role
 authenticate with a signature instead (see [Webhooks](#webhooks)).
 
 The server speaks plain HTTP with no CORS headers. It binds to `127.0.0.1` by default; put a reverse proxy
-with TLS in front of anything you expose.
+with TLS in front of anything you expose. A connection that sends nothing for 30 seconds is closed.
+
+**Without tokens** (`gmd serve --no-auth`, allowed only on a loopback address), anyone who can reach the port
+is admin, and that includes web pages open in your browser. Two extra rules keep those pages out, while
+scripts and `curl` on the same machine are unaffected. They apply to every endpoint that normally needs a
+token:
+
+- the `Host` header must be `localhost`, `127.0.0.1` or `[::1]` (otherwise `403 bad_host`), which defeats DNS
+  rebinding;
+- `POST` requests must send `Content-Type: application/json`, even with an empty body (otherwise
+  `415 unsupported_media_type`). A page cannot send that cross-site without a CORS preflight, and the server
+  answers none.
 
 ## Endpoints
 
@@ -44,7 +55,7 @@ with TLS in front of anything you expose.
 | `GET /runs/{run_id}` | admin, approver | `200` |
 | `POST /runs/{run_id}/approve` | admin, approver | `202` |
 | `POST /runs/{run_id}/resume` | admin | `202` |
-| `POST /hooks/{name}` | signature | `202` (a repeated delivery also gets `202`, with `"duplicate": true`) |
+| `POST /hooks/{name}` | [signature](#webhooks) | `202` (a repeated delivery also gets `202`, with `"duplicate": true`) |
 
 `{run_id}` looks like `run_` followed by 8 hex digits. Request bodies are JSON objects with
 `Content-Length` (chunked bodies are refused with `411`), at most `[serve] max_body_bytes` (default 1 MB).
@@ -157,14 +168,41 @@ The body of `POST /runs`, `approve`, `resume`, hooks, and the top of `GET /runs/
 
 `[[serve.hooks]]` in `ganymede.toml` defines `POST /hooks/{name}`, which starts that hook's flow.
 
-- **Signature.** Send `X-Ganymede-Signature: sha256=<hex>`, the HMAC-SHA256 of the raw body keyed with the
-  secret in the hook's `secret_env`. `X-Hub-Signature-256` is accepted too, so GitHub webhooks work as they
-  are. A missing or wrong signature is `401 bad_signature`. Hooks are never unsigned.
-- **Body.** If the flow takes a single `Text` parameter, the whole body is that argument. Otherwise the body
-  must be a JSON object keyed by parameter name.
-- **Retries.** The first of `Idempotency-Key`, `X-Delivery-Id`, `X-Request-Id` or `X-GitHub-Delivery` is used
-  as an idempotency key, so a redelivered webhook does not start a second run: it gets the first run's
-  summary back with `"duplicate": true`.
+Hooks are never unsigned. Each hook signs one of two ways, set by `signature` in its `[[serve.hooks]]` entry.
+
+**`signature = "timestamped"` (the default).** Send two headers:
+
+```
+X-Ganymede-Timestamp: 1796074129
+X-Ganymede-Signature: sha256=<hex of HMAC-SHA256(secret, "<timestamp>." + raw body)>
+```
+
+- The timestamp is Unix seconds, and it must be within 5 minutes of the server's clock either way.
+- The signature covers the timestamp, so a captured delivery cannot be replayed after that window.
+- The signature also serves as the idempotency key, so resending the same delivery within the window returns
+  the run it already started, with `"duplicate": true`, instead of starting another. Changing an unsigned
+  header such as `X-Delivery-Id` does not get around this.
+- A missing, malformed or out-of-window timestamp is `401 bad_timestamp`; a wrong signature is
+  `401 bad_signature`.
+- Two deliveries with the same body signed in the same second count as one.
+
+Signing from a shell:
+
+```sh
+ts=$(date +%s)
+sig=$(printf '%s.%s' "$ts" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | sed 's/^.* //')
+curl -X POST http://127.0.0.1:8787/hooks/ticket -H "X-Ganymede-Timestamp: $ts" \
+     -H "X-Ganymede-Signature: sha256=$sig" --data-binary "$BODY"
+```
+
+**`signature = "body"`** is for senders that sign the body alone and cannot add a timestamp, such as GitHub.
+- Send `X-Ganymede-Signature` or `X-Hub-Signature-256` as `sha256=<hex of HMAC-SHA256(secret, raw body)>`.
+- **A captured delivery can be replayed**, so use this mode only behind TLS. Redeliveries are recognised by
+  the first of `Idempotency-Key`, `X-Delivery-Id`, `X-Request-Id` or `X-GitHub-Delivery`, but those headers
+  are not signed.
+
+**Body.** If the flow takes a single `Text` parameter, the whole body is that argument. Otherwise the body
+must be a JSON object keyed by parameter name.
 
 ## Errors
 
@@ -185,7 +223,9 @@ Every error is JSON with a stable `code`:
 | 400 | `bad_body` | A webhook body is not UTF-8, or not the JSON object the flow needs. |
 | 401 | `unauthorized` | No valid bearer token. |
 | 401 | `bad_signature` | A webhook's signature is missing or wrong. |
+| 401 | `bad_timestamp` | A timestamped webhook's `X-Ganymede-Timestamp` is missing, malformed, or more than 5 minutes off. |
 | 403 | `forbidden` | The token's role cannot call this endpoint. |
+| 403 | `bad_host` | Without tokens, the request did not address the server as loopback. |
 | 404 | `not_found` | No such endpoint. |
 | 404 | `unknown_flow` | No served flow has that name. |
 | 404 | `unknown_run` | No run has that id. |
@@ -197,6 +237,7 @@ Every error is JSON with a stable `code`:
 | 409 | `not_resumable` | `resume` on a run that is not `error` or `interrupted`. |
 | 411 | `length_required` | The body was sent chunked; send `Content-Length`. |
 | 413 | `too_large` | The body is larger than `max_body_bytes`. |
+| 415 | `unsupported_media_type` | Without tokens, a `POST` did not send `Content-Type: application/json`. |
 | 422 | `missing_prices` | A flow has a `cost` budget, but a model it uses has no price configured. |
 | 500 | `hook_misconfigured` | The server does not have the hook's secret. |
 | 500 | `internal_error` | A bug. Details go to the server log, never to the client. |
