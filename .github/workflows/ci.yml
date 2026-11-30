@@ -127,6 +127,9 @@ jobs:
         working-directory: .
         run: python3 .github/scripts/stamp_build.py
 
+      - name: List what the extension will ship
+        run: npx --yes @vscode/vsce@3 ls --tree
+
       - name: Package the extension
         run: npx --yes @vscode/vsce@3 package --out "${{ steps.build.outputs.vsix_name }}"
 
