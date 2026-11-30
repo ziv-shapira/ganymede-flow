@@ -44,8 +44,8 @@ What a version promises:
   ships, so projects can move when they choose.
 - **Diagnostic codes are stable.** A code keeps its meaning; a retired code is never reused. Message text and
   `help` wording may improve at any time, so match on codes, not text.
-- **Journals are out of scope here.** Whether a run started on one `gmd` resumes on another is a property of
-  the journal format, which is versioned separately.
+- **Journals are versioned separately.** Whether a run started on one `gmd` resumes on another depends on the
+  journal format; see [journal.md](journal.md).
 
 ## Files and lexical structure
 
