@@ -14,10 +14,10 @@ Two tables:
 Run statuses:  queued | running | suspended | done | failed (a `fail` statement) | error (resumable) | interrupted
 Step statuses: started | ok | error | pending (waiting for a human) | breach (a budget stopped it; replayed as the same breach)
 
-Format versions (docs/journal.md): the file's format number is SQLite's `PRAGMA user_version`. Opening a
-journal brings an older format up to JOURNAL_FORMAT, after copying the file to `<name>.format<N>.bak`;
-a newer format is refused without touching the file. Each run also records the engine version and the
-language version it was started with.
+Format versions (docs/journal.md): the file's format number is SQLite's `PRAGMA user_version`. Format 1 is
+the first. Opening a journal brings an older format up to JOURNAL_FORMAT, after copying the file to
+`<name>.format<N>.bak`; a newer format, or an SQLite file with no format number, is refused without touching
+the file. Each run also records the engine version and the language version it was started with.
 """
 from __future__ import annotations
 
@@ -56,10 +56,6 @@ CREATE TABLE IF NOT EXISTS journal (
 );
 """
 
-_OLD_COLUMNS = ("run_id, step, sub, kind, name, flow, input_hash, input, output, status, rounds, "
-                "tokens_in, tokens_out, duration_ms, error, ts")
-
-
 class JournalFormatError(GanymedeError):
     """The journal file uses a format this version of ganymede-flow cannot read."""
 
@@ -68,35 +64,11 @@ def _statements(script: str) -> list:
     return [s.strip() for s in script.split(";") if s.strip()]
 
 
-def _columns(db, table: str) -> dict:
-    return {r["name"]: r["type"] for r in db.execute(f"PRAGMA table_info({table})")}
-
-
-def _to_format_1(db) -> None:
-    """Journals from before format numbers existed (user_version 0). They come in several shapes, told apart
-    by their columns: integer steps and no checkpoints, no `cost`, no `trigger`, no recorded versions."""
-    cols = _columns(db, "journal")
-    if cols and not ("convo" in cols and cols.get("step", "").upper() == "TEXT"):
-        db.execute("ALTER TABLE journal RENAME TO journal_old")
-        for s in _statements(SCHEMA):
-            db.execute(s)
-        db.execute(f"INSERT INTO journal ({_OLD_COLUMNS}) SELECT run_id, CAST(step AS TEXT), sub, kind, name, "
-                   f"flow, input_hash, input, output, status, rounds, tokens_in, tokens_out, duration_ms, "
-                   f"error, ts FROM journal_old")
-        db.execute("DROP TABLE journal_old")
-    elif cols and "cost" not in cols:
-        db.execute("ALTER TABLE journal ADD COLUMN cost INTEGER DEFAULT 0")
-    for s in _statements(SCHEMA):                   # tables an older journal never had (e.g. `triggers`)
-        db.execute(s)
-    run_cols = _columns(db, "runs")
-    for col in ("trigger", "engine_version", "language"):
-        if col not in run_cols:
-            db.execute(f"ALTER TABLE runs ADD COLUMN {col} TEXT")
-
-
-# MIGRATIONS[n] brings a format n-1 journal to format n. Keep every entry: a journal may skip versions.
-MIGRATIONS = {1: _to_format_1}
-assert sorted(MIGRATIONS) == list(range(1, JOURNAL_FORMAT + 1)), "every format needs a migration"
+# MIGRATIONS[n] takes a format n-1 journal to format n, given the open connection, inside the upgrade's
+# transaction. Format 1 is the first released format, so there are none yet. When SCHEMA or replay changes:
+# bump JOURNAL_FORMAT, add MIGRATIONS[JOURNAL_FORMAT], and keep every entry (a journal may skip versions).
+MIGRATIONS: dict = {}
+assert sorted(MIGRATIONS) == list(range(2, JOURNAL_FORMAT + 1)), "every format after 1 needs a migration"
 
 
 def file_format(path) -> Optional[int]:
@@ -109,6 +81,13 @@ def file_format(path) -> Optional[int]:
             db.close()
     except sqlite3.DatabaseError:
         return None
+
+
+def _not_a_journal(path) -> JournalFormatError:
+    return JournalFormatError(
+        f"{path} has no journal format number, so it is not a ganymede-flow journal (or comes from a build before "
+        f"the first release). Move it aside or delete it, or point --journal at another file. The file was not "
+        f"changed.")
 
 
 def _too_new(path, found: int) -> JournalFormatError:
@@ -193,6 +172,8 @@ class Journal:
                 if is_new:
                     for s in _statements(SCHEMA):
                         self.db.execute(s)
+                elif found == 0:
+                    raise _not_a_journal(self.path)
                 elif found < JOURNAL_FORMAT:
                     self._backup(found)
                     for n in range(found + 1, JOURNAL_FORMAT + 1):

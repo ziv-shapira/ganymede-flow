@@ -1,5 +1,6 @@
-"""Journal format versions: new journals are stamped, old ones are upgraded with a backup, newer ones are refused
-untouched, and each run records the engine and language versions it started with (docs/journal.md)."""
+"""Journal format versions: new journals are stamped, older formats are upgraded with a backup, newer ones and
+files with no format number are refused untouched, and each run records the engine and language versions it
+started with (docs/journal.md)."""
 import contextlib
 import hashlib
 import io
@@ -12,24 +13,13 @@ from pathlib import Path
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from ganymede_flow import __version__, doctor  # noqa: E402
+from ganymede_flow import __version__, doctor, journal  # noqa: E402
 from ganymede_flow.journal import JOURNAL_FORMAT, Journal, JournalFormatError, file_format  # noqa: E402
 from ganymede_flow.runner import RunOptions, resume_run  # noqa: E402
 from ganymede_flow.trace import Tracer  # noqa: E402
 from ganymede_flow_cli import cli  # noqa: E402
 
-LEGACY = """
-CREATE TABLE runs (run_id TEXT PRIMARY KEY, flow TEXT NOT NULL, args TEXT NOT NULL, source TEXT NOT NULL,
-    source_hash TEXT NOT NULL, file_path TEXT, base_dirs TEXT NOT NULL, status TEXT NOT NULL,
-    result TEXT, error TEXT, created REAL NOT NULL, updated REAL NOT NULL);
-CREATE TABLE journal (run_id TEXT NOT NULL, step INTEGER NOT NULL, sub INTEGER NOT NULL DEFAULT 0,
-    kind TEXT NOT NULL, name TEXT NOT NULL, flow TEXT, input_hash TEXT, input TEXT, output TEXT,
-    status TEXT NOT NULL, rounds INTEGER DEFAULT 0, tokens_in INTEGER DEFAULT 0,
-    tokens_out INTEGER DEFAULT 0, duration_ms INTEGER DEFAULT 0, error TEXT, ts REAL NOT NULL,
-    PRIMARY KEY (run_id, step, sub));
-INSERT INTO runs VALUES ('run_old', 'build', '{}', 'src', 'h', NULL, '[]', 'suspended', NULL, NULL, 1, 1);
-INSERT INTO journal (run_id, step, sub, kind, name, status, ts) VALUES ('run_old', 0, 0, 'agent', 'planner', 'ok', 1);
-"""
+UNNUMBERED = "CREATE TABLE runs (run_id TEXT PRIMARY KEY); INSERT INTO runs VALUES ('run_x');"
 
 
 def write_db(path, script, user_version=0):
@@ -52,6 +42,14 @@ def columns(path, table):
         db.close()
 
 
+def refused(path) -> str:
+    try:
+        Journal(path)
+    except JournalFormatError as e:
+        return str(e)
+    raise AssertionError("expected JournalFormatError")
+
+
 def test_a_new_journal_is_stamped_with_the_current_format():
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "j.db")
@@ -69,50 +67,65 @@ def test_runs_record_the_engine_and_language_versions():
         assert run["engine_version"] == __version__ and run["language"] == "1"
 
 
-def test_an_old_journal_is_upgraded_and_a_backup_is_kept():
+def test_a_file_with_no_format_number_is_refused_and_left_untouched():
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "j.db")
-        write_db(p, LEGACY)
+        write_db(p, UNNUMBERED)                                                # a pre-release journal, or any SQLite file
         before = sha(p)
+        msg = refused(p)
+        assert "no journal format number" in msg and "not changed" in msg
+        assert sha(p) == before and not [f for f in os.listdir(d) if f.endswith(".bak")]
+        os.remove(p)                                                           # the file was closed (Windows)
+
+
+def test_an_older_format_is_upgraded_and_a_backup_is_kept():
+    """Format 1 is the first, so there is no real migration yet: exercise the machinery with a stand-in format 2."""
+    def to_2(db):
+        db.execute("ALTER TABLE runs ADD COLUMN note TEXT")
+
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "j.db")
         with Journal(p) as j:
-            assert j.format == JOURNAL_FORMAT
-            assert j.get_run("run_old")["status"] == "suspended"              # data survives
-            assert j.get_step("run_old", "0")["name"] == "planner"            # integer steps became text
-            assert j.get_run("run_old")["engine_version"] is None              # unknown, not invented
-        backup = os.path.join(d, "j.db.format0.bak")
-        assert sha(backup) == before and file_format(backup) == 0             # the untouched original
-        with Journal(p):                                                       # already upgraded: no second copy
-            pass
-        assert [f for f in os.listdir(d) if f.endswith(".bak")] == ["j.db.format0.bak"]
+            j.create_run("run_a", "f", {}, "src", None, [])
+        before = sha(p)
+        saved = journal.JOURNAL_FORMAT, dict(journal.MIGRATIONS)
+        journal.JOURNAL_FORMAT, journal.MIGRATIONS = 2, {2: to_2}
+        try:
+            with Journal(p) as j:
+                assert j.format == 2 and j.get_run("run_a")["flow"] == "f"    # data survives
+            assert "note" in columns(p, "runs")
+            backup = os.path.join(d, "j.db.format1.bak")
+            assert sha(backup) == before and file_format(backup) == 1         # the untouched original
+            with Journal(p):                                                   # already upgraded: no second copy
+                pass
+            assert [f for f in os.listdir(d) if f.endswith(".bak")] == ["j.db.format1.bak"]
+        finally:
+            journal.JOURNAL_FORMAT, journal.MIGRATIONS = saved[0], saved[1]
 
 
 def test_a_newer_journal_is_refused_and_left_untouched():
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "j.db")
-        write_db(p, "CREATE TABLE runs (run_id TEXT);", user_version=JOURNAL_FORMAT + 1)
+        write_db(p, UNNUMBERED, user_version=JOURNAL_FORMAT + 1)
         before = sha(p)
-        try:
-            Journal(p)
-        except JournalFormatError as e:
-            msg = str(e)
-        else:
-            raise AssertionError("expected JournalFormatError")
+        msg = refused(p)
         assert f"format {JOURNAL_FORMAT + 1}" in msg and "Upgrade" in msg and "not changed" in msg
         assert sha(p) == before
         os.remove(p)                                                           # the file was closed (Windows)
 
 
-def test_the_cli_reports_a_newer_journal_as_a_clean_error():
+def test_the_cli_reports_an_unreadable_journal_as_a_clean_error():
     with tempfile.TemporaryDirectory() as d:
-        p = os.path.join(d, "j.db")
-        write_db(p, "CREATE TABLE runs (run_id TEXT);", user_version=JOURNAL_FORMAT + 1)
-        try:
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                cli.main(["runs", "--journal", p])
-        except SystemExit as e:
-            assert str(e).startswith("error: journal") and "newer ganymede-flow" in str(e)
-        else:
-            raise AssertionError("expected SystemExit")
+        for version, expected in ((JOURNAL_FORMAT + 1, "newer ganymede-flow"), (0, "no journal format number")):
+            p = os.path.join(d, f"j{version}.db")
+            write_db(p, UNNUMBERED, user_version=version)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    cli.main(["runs", "--journal", p])
+            except SystemExit as e:
+                assert str(e).startswith("error: ") and expected in str(e), str(e)
+            else:
+                raise AssertionError("expected SystemExit")
 
 
 def test_resume_refuses_a_language_version_it_cannot_run():
@@ -126,11 +139,12 @@ def test_resume_refuses_a_language_version_it_cannot_run():
 
 def test_doctor_reports_the_journal_format():
     with tempfile.TemporaryDirectory() as d:
-        current, old, newer = (Path(d) / n for n in ("a.db", "b.db", "c.db"))
+        current, unnumbered, newer = (Path(d) / n for n in ("a.db", "b.db", "c.db"))
         Journal(current).close()
-        write_db(old, LEGACY)
-        write_db(newer, "CREATE TABLE runs (run_id TEXT);", user_version=JOURNAL_FORMAT + 1)
-        assert doctor.check_journal(current).status == "ok" and f"format {JOURNAL_FORMAT}" in doctor.check_journal(current).text
-        c = doctor.check_journal(old)
-        assert c.status == "warn" and "upgraded" in c.hint and file_format(old) == 0   # doctor only reads
+        write_db(unnumbered, UNNUMBERED)
+        write_db(newer, UNNUMBERED, user_version=JOURNAL_FORMAT + 1)
+        c = doctor.check_journal(current)
+        assert c.status == "ok" and f"format {JOURNAL_FORMAT}" in c.text
+        c = doctor.check_journal(unnumbered)
+        assert c.status == "fail" and "no journal format number" in c.text and file_format(unnumbered) == 0
         assert doctor.check_journal(newer).status == "fail"

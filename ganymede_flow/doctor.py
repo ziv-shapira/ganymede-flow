@@ -15,7 +15,7 @@ from .estimate import missing_prices
 from .host import HostSettings, SubprocessBridge
 from .journal import JOURNAL_FORMAT, file_format
 from .parser import GanymedeSyntaxError
-from .project import Manifest, ManifestError, discover, tomllib
+from .project import Manifest, ManifestError, discover
 
 OK, WARN, FAIL = "ok", "warn", "fail"
 SYMBOL = {OK: "✓", WARN: "⚠", FAIL: "✗"}
@@ -43,12 +43,6 @@ def check_lark() -> Check:
         return Check(FAIL, "lark is not installed (the parser needs it)", "pip install lark")
     return Check(OK, f"lark {getattr(lark, '__version__', '')}".strip())
 
-
-def check_toml() -> Check:
-    if tomllib is None:
-        return Check(WARN, "tomllib unavailable (Python < 3.11): ganymede.toml will be ignored",
-                     "upgrade to Python 3.11+ to use ganymede.toml")
-    return Check(OK, "can read ganymede.toml")
 
 
 def check_manifest(start: Path):
@@ -92,11 +86,16 @@ def check_journal(path: Path) -> Check:
     try:
         db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
         try:
+            has_tables = db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone() is not None
+            if fmt == 0 and has_tables:                 # what Journal() refuses to open, so say so here first
+                return Check(FAIL, f"{path} has no journal format number: it is not a ganymede-flow journal, or "
+                                   f"comes from a build before the first release",
+                             "move it aside or delete it; a new one is created on the next run")
+            if not has_tables:
+                return Check(OK, f"journal {path}: empty")
             rows = db.execute("SELECT status, COUNT(*) FROM runs GROUP BY status ORDER BY 2 DESC").fetchall()
         finally:
             db.close()
-    except sqlite3.OperationalError:
-        return Check(OK, f"journal {path}: empty")
     except sqlite3.DatabaseError as e:
         return Check(FAIL, f"journal {path} is unreadable: {e}", "move it aside; a new one is created on the next run")
     total = sum(n for _, n in rows)

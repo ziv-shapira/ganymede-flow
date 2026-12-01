@@ -19,7 +19,7 @@ from ganymede_flow.checker import Checker
 from ganymede_flow.diagnostics import render
 from ganymede_flow.budget import fmt_cost
 from ganymede_flow.doctor import (FAIL, Check, check_api_key, check_flow_file, check_host_mode, check_journal, check_lark, check_manifest,
-                     check_models, check_python, check_toml, flow_files, format_checks)
+                     check_models, check_python, flow_files, format_checks)
 from ganymede_flow.host import HostSettings, settings_for
 from .httpapi import Auth, make_server
 from ganymede_flow.estimate import EstimateConfig, Estimator, budget_diagnostics, format_estimate, missing_prices
@@ -163,7 +163,7 @@ def _doctor_file_checks(f: Path, root: Path) -> list:
 
 def cmd_doctor(args) -> int:
     start = Path(args.path)
-    checks = [check_python(), check_lark(), check_toml()]
+    checks = [check_python(), check_lark()]
     manifest_checks, manifest = check_manifest(start)
     checks += manifest_checks
     checks.append(check_api_key(os.environ))
@@ -383,8 +383,7 @@ def cmd_show(args) -> int:
         raise SystemExit(f"no run `{args.run_id}` in {journal.path}" + (f". Did you mean `{near[0]}`?" if near else ""))
     print(f"{run['run_id']}  flow={run['flow']}  status={run['status']}  started={_when(run['created'])}")
     print(f"args:   {short(loads(run['args']), 100)}")
-    print(f"engine: ganymede-flow {run.get('engine_version') or 'unknown (started before versions were recorded)'}"
-          f", language {run.get('language') or LANGUAGE_DEFAULT}")
+    print(f"engine: ganymede-flow {run['engine_version']}, language {run['language']}")
     if run["error"]:
         print(f"note:   {run['error']}")
     if run["result"]:

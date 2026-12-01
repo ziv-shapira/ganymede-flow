@@ -282,25 +282,13 @@ def test_par_branches_spend_from_the_shared_flow_budget_deterministically():
     assert again.status == "failed" and again.message == out.message and prov2.calls == []
 
 
-# ---------- journals from before budgets existed ----------
-def test_a_journal_without_the_cost_column_is_upgraded_in_place():
-    with tempfile.TemporaryDirectory() as d:
-        path = os.path.join(d, "v04.db")
-        j = Journal(path)
-        j.close()
-        db = sqlite3.connect(path)
-        db.execute("ALTER TABLE journal DROP COLUMN cost")               # recreate the v0.4 shape
-        db.execute("PRAGMA user_version = 0")                            # ...which predates format numbers
-        db.commit()
-        db.close()
-        j = Journal(path)
-        cols = [r[1] for r in j.db.execute("PRAGMA table_info(journal)")]
-        assert "cost" in cols
+# ---------- the journal records cost ----------
+def test_a_steps_cost_is_recorded():
+    with Journal(":memory:") as j:
         j.create_run("run_x", "f", {}, "src", None, [])
         j.begin("run_x", "0", "agent", "a", "f", "h", {})
         j.finish("run_x", "0", "ok", cost=42)
         assert j.get_step("run_x", "0")["cost"] == 42
-        j.close()
 
 
 if __name__ == "__main__":

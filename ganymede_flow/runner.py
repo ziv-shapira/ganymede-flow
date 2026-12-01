@@ -75,11 +75,10 @@ def resume_run(journal: Journal, run_id: str, loader: Callable, provider, tracer
         return Outcome(run_id, "failed", EXIT_FAIL,
                        message=f"run failed on a `fail` statement or a human rejection ({run['error']}); "
                                f"start a new run instead")
-    language = run.get("language") or LANGUAGE_DEFAULT      # runs from before versions were recorded are 1
+    language = run["language"]
     if language not in LANGUAGE_VERSIONS:
-        started = run.get("engine_version") or "an unknown version"
         return Outcome(run_id, "error", EXIT_RUNTIME,
-                       message=f"run `{run_id}` was started by ganymede-flow {started} on language version "
+                       message=f"run `{run_id}` was started by ganymede-flow {run['engine_version']} on language version "
                                f"{language}, which this version cannot run (it supports "
                                f"{', '.join(LANGUAGE_VERSIONS)}). Resume it with a ganymede-flow that supports "
                                f"language version {language}.")
@@ -148,5 +147,3 @@ def execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, o
     journal.set_status(run_id, "done", result=result)
     return out("done", EXIT_OK, result=result)
 
-
-_execute = execute_run          # older name

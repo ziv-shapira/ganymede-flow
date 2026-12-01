@@ -54,6 +54,7 @@
 from __future__ import annotations
 
 import re
+import tomllib
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -61,11 +62,6 @@ from typing import Optional
 
 from .budget import Price, _parse_one
 from .errors import GanymedeError
-
-try:
-    import tomllib
-except ImportError:                      # Python < 3.11
-    tomllib = None
 
 MANIFEST_NAME = "ganymede.toml"
 LANGUAGE_VERSIONS = ("1",)              # language versions this engine can check and run (docs/language.md)
@@ -157,8 +153,6 @@ def find_manifest(start: Path) -> Optional[Path]:
 
 
 def load_manifest(path: Path) -> Manifest:
-    if tomllib is None:
-        raise ManifestError(f"reading {MANIFEST_NAME} needs Python 3.11 or newer")
     try:
         data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as e:

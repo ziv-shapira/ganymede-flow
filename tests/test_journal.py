@@ -352,31 +352,14 @@ def test_par_branch_can_suspend_while_its_sibling_finishes():
     assert again.status == "done" and labels(prov) == ["finish"] and again.replayed == 1
 
 
-# ---------- journals written by the previous version ----------
-def test_old_journal_files_are_migrated(tmp_path=None):
-    import tempfile
-    with tempfile.TemporaryDirectory() as d:
-        path = os.path.join(d, "old.db")
-        db = sqlite3.connect(path)
-        db.executescript("""
-            CREATE TABLE runs (run_id TEXT PRIMARY KEY, flow TEXT NOT NULL, args TEXT NOT NULL, source TEXT NOT NULL,
-                source_hash TEXT NOT NULL, file_path TEXT, base_dirs TEXT NOT NULL, status TEXT NOT NULL,
-                result TEXT, error TEXT, created REAL NOT NULL, updated REAL NOT NULL);
-            CREATE TABLE journal (run_id TEXT NOT NULL, step INTEGER NOT NULL, sub INTEGER NOT NULL DEFAULT 0,
-                kind TEXT NOT NULL, name TEXT NOT NULL, flow TEXT, input_hash TEXT, input TEXT, output TEXT,
-                status TEXT NOT NULL, rounds INTEGER DEFAULT 0, tokens_in INTEGER DEFAULT 0,
-                tokens_out INTEGER DEFAULT 0, duration_ms INTEGER DEFAULT 0, error TEXT, ts REAL NOT NULL,
-                PRIMARY KEY (run_id, step, sub));
-            INSERT INTO journal (run_id, step, sub, kind, name, status, ts) VALUES ('run_old', 0, 0, 'agent', 'planner', 'ok', 1.0);
-            INSERT INTO journal (run_id, step, sub, kind, name, status, ts) VALUES ('run_old', 10, 0, 'agent', 'coder', 'ok', 2.0);
-            INSERT INTO journal (run_id, step, sub, kind, name, status, ts) VALUES ('run_old', 2, 0, 'agent', 'reviewer', 'ok', 3.0);
-        """)
-        db.commit()
-        db.close()
-        j = Journal(path)
-        assert [r["step"] for r in j.steps("run_old")] == ["0", "2", "10"]   # numeric order, not text order
-        assert j.get_step("run_old", 2)["name"] == "reviewer"
-        j.close()
+# ---------- step ordering ----------
+def test_steps_are_listed_in_numeric_order_not_text_order():
+    with Journal(":memory:") as j:
+        j.create_run("run_a", "f", {}, "src", None, [])
+        for step, name in (("0", "planner"), ("10", "coder"), ("2", "reviewer"), ("3.1.0", "b"), ("3.0.0", "a")):
+            j.begin("run_a", step, "agent", name, "f", "h", {})
+        assert [r["step"] for r in j.steps("run_a")] == ["0", "2", "3.0.0", "3.1.0", "10"]
+        assert j.get_step("run_a", 2)["name"] == "reviewer"
 
 
 # ---------- scripted provider fast-forward ----------
