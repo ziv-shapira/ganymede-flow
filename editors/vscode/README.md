@@ -4,8 +4,8 @@ Syntax highlighting plus diagnostics, hover, go to definition, outline and compl
 
     cd editors/vscode
     npm install
-    npx @vscode/vsce package --no-dependencies     # bundles into dist/, then makes ganymede-flow-0.7.0.vsix
-    code --install-extension ganymede-flow-0.7.0.vsix
+    npx @vscode/vsce package --no-dependencies     # bundles into dist/, then makes ganymede-flow-0.8.0.vsix
+    code --install-extension ganymede-flow-0.8.0.vsix
 
 The extension ships as a single bundled file (`dist/extension.js`, built with esbuild by `npm run bundle`), so the
 package holds a handful of files instead of all of `node_modules`. After editing `extension.js`, run

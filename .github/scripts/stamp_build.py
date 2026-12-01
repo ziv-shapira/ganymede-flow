@@ -3,12 +3,19 @@
     python .github/scripts/stamp_build.py                     # in CI: reads GITHUB_HEAD_REF / GITHUB_REF_NAME, GITHUB_RUN_NUMBER
     python .github/scripts/stamp_build.py --branch feature/x --run 57 --root path/to/copy --dry-run
 
-With base version 0.8.0, branch `feature/x` and run 57:
-    build_id    feature.x.57                    artifact names, the .vsix file name
-    py_version  0.8.0.dev57+feature.x           both Python packages, and the CLI's pin on the engine
+A CI build is versioned by the CI alone. With branch `feature/x` and run 57:
+    build_id    feature.x.57                    artifact names
+    py_version  57+feature.x                    both Python packages, the CLI's pin on the engine, `gmd --version`
+                                                -> ganymede_flow-57+feature.x-py3-none-any.whl
+    vsix_name   ganymede-vscode-57-feature.x.vsix
 
-PEP 440 only allows a branch name in the local label (after `+`), which PyPI refuses: these builds are CI
-artifacts, never uploads. A release builds from the files as committed, without this script.
+The release version in the files (e.g. 0.8.0) does not appear in CI builds, but it is still checked: the Python
+packages and the VS Code extension must all agree on it, or the build stops. The extension's own version is not
+stamped, because VS Code requires X.Y.Z there; only its file name carries the build number.
+
+These builds are CI artifacts, never uploads: PEP 440 allows a branch name only in the local label (after `+`),
+which PyPI refuses, and run numbers sort above release versions (57 > 0.8.0), so never put CI builds and
+releases on the same package index. A release builds from the files as committed, without this script.
 Writes build_id, py_version and vsix_name to $GITHUB_OUTPUT when it is set.
 """
 from __future__ import annotations
@@ -19,11 +26,14 @@ import re
 import sys
 from pathlib import Path
 
-VERSION_FILES = {                       # path -> pattern whose group 2 is the version
+VERSION_FILES = {                       # path -> pattern whose group 2 is the version; these get stamped
     "pyproject.toml": r'^(version = ")([^"]+)(")',
     "cli/pyproject.toml": r'^(version = ")([^"]+)(")',
     "ganymede_flow/__init__.py": r'^(__version__ = ")([^"]+)(")',
     "cli/ganymede_flow_cli/__init__.py": r'^(__version__ = ")([^"]+)(")',
+}
+CHECKED_ONLY = {                        # must agree with the others, but keep their X.Y.Z
+    "editors/vscode/package.json": r'^(  "version": ")([^"]+)(")',
 }
 ENGINE_PIN = ("cli/pyproject.toml", r'("ganymede-flow==)([^"]+)(")')
 
@@ -38,9 +48,8 @@ def slug(branch: str) -> str:
 def stamp(root: Path, branch: str, run: str, dry_run: bool = False) -> dict:
     if not run.isdigit():
         raise SystemExit(f"run number must be digits, got {run!r}")
-    found = {}
-    texts = {}
-    for rel, pat in VERSION_FILES.items():
+    found, texts = {}, {}
+    for rel, pat in {**VERSION_FILES, **CHECKED_ONLY}.items():
         text = (root / rel).read_bytes().decode("utf-8")
         m = re.search(pat, text, re.M)
         if not m:
@@ -49,12 +58,12 @@ def stamp(root: Path, branch: str, run: str, dry_run: bool = False) -> dict:
     if len(set(found.values())) != 1:
         raise SystemExit("versions disagree, bump them together first: "
                          + ", ".join(f"{k}={v}" for k, v in found.items()))
-    base = next(iter(found.values()))
-    if not re.fullmatch(r"\d+\.\d+\.\d+", base):
-        raise SystemExit(f"base version {base!r} is not plain X.Y.Z (already stamped?)")
+    release = next(iter(found.values()))
+    if not re.fullmatch(r"\d+\.\d+\.\d+", release):
+        raise SystemExit(f"release version {release!r} is not plain X.Y.Z (already stamped?)")
 
     b = slug(branch)
-    py_version = f"{base}.dev{run}+{b}"
+    py_version = f"{int(run)}+{b}"
     for rel, pat in VERSION_FILES.items():
         texts[rel] = re.sub(pat, rf"\g<1>{py_version}\g<3>", texts[rel], count=1, flags=re.M)
     rel, pat = ENGINE_PIN
@@ -62,13 +71,10 @@ def stamp(root: Path, branch: str, run: str, dry_run: bool = False) -> dict:
     if n != 1:
         raise SystemExit(f"expected exactly one ganymede-flow== pin in {rel}, found {n}")
     if not dry_run:
-        for rel, text in texts.items():
-            (root / rel).write_bytes(text.encode("utf-8"))
-
-    import json
-    ext_version = json.loads((root / "editors/vscode/package.json").read_text(encoding="utf-8"))["version"]
-    return {"build_id": f"{b}.{run}", "py_version": py_version,
-            "vsix_name": f"ganymede-vscode-{ext_version}-{b}.{run}.vsix"}
+        for rel in VERSION_FILES:
+            (root / rel).write_bytes(texts[rel].encode("utf-8"))
+    return {"build_id": f"{b}.{int(run)}", "py_version": py_version,
+            "vsix_name": f"ganymede-vscode-{int(run)}-{b}.vsix"}
 
 
 def main(argv=None) -> int:

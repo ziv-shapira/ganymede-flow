@@ -75,5 +75,10 @@ its own. If the two ever need separate repos, `cli/` can move out with its histo
 
 ## Releasing
 
-Bump the version in `pyproject.toml`, `cli/pyproject.toml` (and its pin on `ganymede-flow`) and both `__init__.py` files, then
-build each: `python -m build` at the root and in `cli/`.
+Bump the version in `pyproject.toml`, `cli/pyproject.toml` (and its pin on `ganymede-flow`), both `__init__.py` files
+and `editors/vscode/package.json`, then build each: `python -m build` at the root and in `cli/`. CI refuses to build
+if these disagree.
+
+CI builds are numbered by the run and branch instead (e.g. `ganymede_flow-18+main-py3-none-any.whl`,
+`ganymede-vscode-18-main.vsix`, and `gmd 18+main` from `gmd --version`). They are for testing only: run numbers sort
+above release versions, so never publish them or put them on the same package index as releases.
