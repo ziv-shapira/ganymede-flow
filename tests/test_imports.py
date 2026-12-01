@@ -72,6 +72,14 @@ def test_diamonds_and_cycles_are_read_once():
         assert unit.ok and sorted(unit.sources) == ["b.gmd", "c.gmd", "d.gmd", "main.gmd"]
 
 
+def test_a_byte_order_mark_is_ignored():
+    """Some Windows editors and PowerShell 5.1 start UTF-8 files with a BOM; it must not be a syntax error."""
+    with files({"main.gmd": "﻿" + MAIN, "lib/tags.gmd": "﻿" + LIB}) as d:
+        unit = compile_file(d / "main.gmd")
+        assert unit.ok, [unit.render(x) for x in unit.diagnostics]
+        assert unit.fresh()                                                   # and the cache still recognises it
+
+
 # ---------- errors ----------
 def test_a_missing_or_malformed_import_is_E070_on_the_import_line():
     for written in ("lib/nope.gmd", "/abs/x.gmd", "x.txt"):

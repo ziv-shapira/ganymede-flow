@@ -119,7 +119,7 @@ class Unit:
         for key, text in self.sources.items():
             p = self.path if key == self.main else self.path.parent / key
             try:
-                if p.read_text(encoding="utf-8") != text:
+                if _read(p) != text:
                     return False
             except OSError:
                 return False
@@ -178,14 +178,19 @@ def _compile(main: str, path: Optional[Path], read: Callable, parse: Optional[Ca
     return unit
 
 
+def _read(p: Path) -> Optional[str]:
+    """A .gmd file's text. `utf-8-sig` drops the byte-order mark some Windows editors (and PowerShell 5.1)
+    write at the start of UTF-8 files, which would otherwise be a syntax error on line 1."""
+    return p.read_text(encoding="utf-8-sig") if p.is_file() else None
+
+
 def compile_file(path, parse: Optional[Callable] = None) -> Unit:
     """Read, parse and check a .gmd file and everything it imports, from disk."""
     path = Path(path)
     folder = path.parent
 
     def read(key):
-        p = path if key == path.name else folder / key
-        return p.read_text(encoding="utf-8") if p.is_file() else None
+        return _read(path if key == path.name else folder / key)
 
     return _compile(path.name, path, read, parse)
 
@@ -199,8 +204,7 @@ def compile_text(text: str, path=None, parse: Optional[Callable] = None) -> Unit
     def read(key):
         if key == main:
             return text
-        p = (path.parent / key) if path else Path(key)
-        return p.read_text(encoding="utf-8") if p.is_file() else None
+        return _read((path.parent / key) if path else Path(key))
 
     return _compile(main, path, read, parse)
 

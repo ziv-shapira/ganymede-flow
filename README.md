@@ -1,110 +1,154 @@
 # Ganymede
 
-Typed agent workflows you can put into production. You write workflows in Ganymede's own small language (`.gmd` files), where
-agents have typed signatures, control flow is ordinary code, capabilities are declared and checked, budgets
-are hard limits, and every run is journaled so it can pause for a human and resume later without redoing
+[![PyPI](https://img.shields.io/pypi/v/ganymede-flow-cli.svg)](https://pypi.org/project/ganymede-flow-cli/)
+[![Python versions](https://img.shields.io/pypi/pyversions/ganymede-flow.svg)](https://pypi.org/project/ganymede-flow/)
+[![CI](https://github.com/ziv-shapira/ganymede-flow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ziv-shapira/ganymede-flow/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/ziv-shapira/ganymede-flow/blob/main/LICENSE)
+
+**Typed agent workflows you can put into production.**
+
+You write workflows in Ganymede's own small language (`.gmd` files). Agents have typed signatures, control
+flow is ordinary code, capabilities are declared and checked before anything runs, budgets are hard limits, and
+every run is journaled, so it can pause for a person and resume later (even after a crash) without redoing
 finished work.
 
-This repo holds two Python packages that are versioned and released together:
+```
+type Ticket = { category: billing | bug | feature | other, urgency: routine | urgent, summary: Text }
 
-| folder | PyPI | import | what it is |
-|---|---|---|---|
-| `.` (root) | `ganymede-flow` | `ganymede_flow` | the engine and Python API; depends only on `lark` |
-| `cli/` | `ganymede-flow-cli` | `ganymede_flow_cli` | the `gmd` command, HTTP server and language server |
+agent classify(message: Text) -> Ticket
+  { "Read this customer message, pick its category, say whether it is urgent, and summarize it.\n\n{message}" }
 
-## Install from a checkout
+agent draft_reply(ticket: Ticket, message: Text) -> Text
+  { "Write a short, friendly reply to the customer.\n\nTicket: {ticket}\n\nTheir message:\n{message}" }
 
-    pip install -e . -e cli
+flow triage(message: Text) -> Text
+  within { calls: 10, time: 5min }     // hard limits: the run stops rather than exceed them
+{
+  let ticket = classify(message)
+  if ticket.urgency == urgent {
+    await human.approve(ticket)        // the run waits here until a person signs off
+  }
+  return draft_reply(ticket, message)
+}
+```
 
-## Try it
+## Features
 
-    gmd new my-app && cd my-app
-    gmd doctor
-    gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
-
-`demo/` is a ready-made project; see its README. The language reference, including every diagnostic code and
-how language versions work, is [docs/language.md](docs/language.md). How run journals stay readable across
-upgrades is in [docs/journal.md](docs/journal.md). The stable interfaces are the
-[Python API](docs/python-api.md) and the [HTTP API](docs/http-api.md); everything else is internal.
-Read [docs/security.md](docs/security.md) before exposing `gmd serve` or running tools you did not write.
-
-## Commands
-
-`new`, `doctor`, `check`, `estimate`, `run`, `resume`, `runs`, `show`, `serve`, `lsp`.
-Without the script installed, use `python -m ganymede_flow_cli <command>`.
-
-- `gmd estimate` shows a flow's worst case (calls, tokens, time, cost) before you spend anything.
-- `gmd serve` runs an HTTP API for a project: start runs, approve or reject paused ones (with a separate
-  approver token that can do nothing else), signed webhooks and schedules.
-- `gmd lsp` is a language server; `editors/vscode` has a VS Code extension for it.
-
-## From Python (engine only)
-
-    import ganymede_flow
-    with ganymede_flow.load("my-app") as app:          # a project folder (or a single .gmd file)
-        r = app.run("triage", "I was charged twice!")
-        if r.suspended:
-            r = app.resume(r.run_id, approve=True)
-        print(r.result)
-
-## What the engine does
-
-- **Typed agents.** Each agent declares its inputs and output type; answers are validated and retried.
-- **Static checks** before anything runs: capability violations, unhandled match arms, unknown variants,
-  unbounded loops (`loop max N` is required).
-- **Capabilities, enforced.** Tools run in separate worker processes (Python and TypeScript) with a clean
-  environment, sandboxed to what they declare and the calling agent holds.
-- **Budgets.** `within { cost: $0.50, time: 5min, calls: 20, tokens: 60k }` on a flow, an agent or a block,
-  with an optional `on_exceed` fallback.
-- **Journaled runs.** Every model call, tool call and human decision is recorded (SQLite), so a run can wait
+- **Typed agents.** Each agent declares its inputs and its output type. Answers are validated against that type
+  (and the type is sent to the model as a JSON Schema); invalid answers are retried.
+- **Checked before it runs.** Unknown names, type mismatches, unhandled `match` arms, unbounded loops, missing
+  `return`s and capability violations are reported with stable error codes, like a compiler.
+- **Capabilities, enforced.** Tools are ordinary Python or TypeScript functions. Each runs in its own worker
+  process with a clean environment, limited to the authority its caller was granted (`fs.write("src/**")`).
+- **Budgets.** `within { cost: $0.50, time: 5min, calls: 20, tokens: 60k }` on a flow, an agent or a block, with
+  an optional `on_exceed` fallback. `gmd estimate` shows the worst case before you spend anything.
+- **Durable runs.** Every model call, tool call and human decision is recorded in SQLite, so a run can wait days
   for approval, survive a crash, and resume by replaying finished steps instead of re-running them.
+- **Serve it.** `gmd serve` exposes an HTTP API to start runs, approve or reject paused ones (with an approver
+  token that can do nothing else), plus signed webhooks and schedules.
+- **Editor support.** A language server (`gmd lsp`) with diagnostics, hover, go-to-definition and completion,
+  and a VS Code extension.
 
-## Layout
+## Installation
 
-    ganymede_flow/       engine: parser (ganymede.lark), checker, interpreter, runner, journal, host (sandboxed
-                         tool workers), budgets, estimate, doctor, project manifests, scaffold, Python API
-    cli/                 the ganymede-flow-cli package: gmd command line, serve (HTTP), lsp
-    docs/                language reference, journal compatibility, Python API, HTTP API, security
-    tests/               all tests: python -m pytest   (works from a checkout, no install needed)
-    examples/            example .gmd programs used by the tests
-    demo/                a ready-made project
-    editors/vscode/      VS Code extension (talks to `gmd lsp`)
+Ganymede needs Python 3.12 or newer.
 
-The engine never imports the CLI (`tests/test_layering.py` checks this), so `ganymede-flow` stays usable on
-its own. If the two ever need separate repos, `cli/` can move out with its history.
+```sh
+pip install ganymede-flow-cli
+```
 
-## Releasing
+This installs the `gmd` command and the engine. To use Ganymede only as a library from Python, without the
+command line, install `ganymede-flow` instead.
 
-1. Set the version in `pyproject.toml`, `cli/pyproject.toml` (and its pin on `ganymede-flow`), both `__init__.py`
-   files and `editors/vscode/package.json`. CI refuses to build if these disagree.
-2. In [CHANGELOG.md](CHANGELOG.md), date that version's section: `## 0.8.0 - 2026-12-01`.
-3. Merge to `main`, wait for CI to pass, then tag that commit and push the tag:
-   `git tag v0.8.0 && git push origin v0.8.0`.
+| Package | Import | What it is |
+|---|---|---|
+| [`ganymede-flow`](https://pypi.org/project/ganymede-flow/) | `ganymede_flow` | the engine and Python API; depends only on `lark` |
+| [`ganymede-flow-cli`](https://pypi.org/project/ganymede-flow-cli/) | `ganymede_flow_cli` | the `gmd` command, HTTP server and language server |
 
-The tag starts `.github/workflows/release.yml`. It checks the tag against every version and the CHANGELOG, runs the
-tests, builds and smoke-tests the wheels, publishes both packages to PyPI, and creates a GitHub release with the
-wheels, source archives and `.vsix` attached and the CHANGELOG section as its notes. A PyPI upload cannot be
-replaced: if something is wrong after publishing, fix it and release the next patch version.
+Tools written in TypeScript also need Node.js 22.6 or newer. If `gmd` is not found after installing, the
+folder pip puts scripts in is not on your `PATH`; `python -m ganymede_flow_cli` works the same way.
 
-One-time setup, before the first release:
+## Quick start
 
-- On GitHub, create two environments (Settings → Environments): `pypi` and `pypi-cli`. Add yourself as a
-  required reviewer on both if every release should wait for your approval before publishing.
-- On PyPI, add a trusted publisher for each project (for a project that does not exist yet, a "pending
-  publisher" under your account's Publishing settings), both with this repository and workflow `release.yml`:
-  `ganymede-flow` with environment `pypi`, and `ganymede-flow-cli` with environment `pypi-cli`. (PyPI allows
-  only one pending publisher per repository, workflow and environment, hence two environments.) No API token is
-  needed or stored.
+```sh
+gmd new my-app
+cd my-app
+gmd doctor                                  # what is set up, what is missing, and how to fix it
+gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
+```
 
-The VS Code extension is attached to the GitHub release but not published to the Marketplace, which needs a
-publisher account and a token; install it with `code --install-extension ganymede-vscode-0.8.0.vsix`.
+That last command replays a recorded model script, so it needs no API key. To call the model for real, set
+`ANTHROPIC_API_KEY` and drop `--mock mock.json --yes`:
 
-CI builds are numbered by the GitHub Actions run:
+```sh
+gmd estimate src/main.gmd                   # the worst case in calls, tokens, time and cost
+gmd run src/main.gmd triage "I was charged twice!"
+```
 
-- **On `main`**, a standard development version of the coming release: `ganymede_flow-0.8.0.dev18-py3-none-any.whl`,
-  `ganymede-vscode-0.8.0-18.vsix`, `gmd 0.8.0.dev18`. These sort below the 0.8.0 release.
-- **On any other branch**, the run and the branch only: `ganymede_flow-18+feature.x-py3-none-any.whl`,
-  `ganymede-vscode-18-feature.x.vsix`, `gmd 18+feature.x`. These are for testing only: PyPI refuses them, and run
-  numbers sort above release versions, so never put them on a package index.
+If the run stops at `human.approve`, answer at the console, or later with `gmd resume RUN_ID --approve`.
 
-Neither kind is uploaded anywhere; they are kept as GitHub Actions artifacts. Only a `v*` tag publishes.
+### Commands
+
+| Command | What it does |
+|---|---|
+| `gmd new` | Create a project with an example flow. |
+| `gmd doctor` | Check Python, the API key, models, the journal, and every `.gmd` file and its tools. |
+| `gmd check` | Type- and capability-check `.gmd` files, like a compiler. |
+| `gmd estimate` | Show a flow's worst case before running it. |
+| `gmd run` / `gmd resume` | Start a run; continue one that paused or stopped. |
+| `gmd runs` / `gmd show` | List runs; show one step by step. |
+| `gmd serve` | Serve a project over HTTP. |
+| `gmd lsp` | Run the language server (used by editors). |
+
+## Using Ganymede from Python
+
+```python
+import ganymede_flow
+
+with ganymede_flow.load("my-app") as app:            # a project folder, or a single .gmd file
+    r = app.run("triage", "I was charged twice!")
+    if r.suspended:                                  # waiting at human.approve
+        r = app.resume(r.run_id, approve=True)
+    print(r.result)
+```
+
+Runs started from Python use the same checks, budgets, journal and sandbox as `gmd run`.
+
+## Documentation
+
+- [Language reference](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/language.md): syntax, types,
+  capabilities, budgets, imports, and every diagnostic code
+- [Python API](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/python-api.md)
+- [HTTP API](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/http-api.md) for `gmd serve`
+- [Security model](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/security.md): read it before
+  exposing `gmd serve` or running tools you did not write
+- [Run journal format](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/journal.md) and how it stays
+  compatible across upgrades
+- [Changelog](https://github.com/ziv-shapira/ganymede-flow/blob/main/CHANGELOG.md)
+
+The stable interfaces are the language (versioned in `ganymede.toml`), the Python API, the HTTP API and the
+journal format; everything else is internal.
+
+## Editor support
+
+The VS Code extension is attached to each
+[GitHub release](https://github.com/ziv-shapira/ganymede-flow/releases) as a `.vsix` file:
+
+```sh
+code --install-extension ganymede-vscode-0.8.1.vsix
+```
+
+It uses `gmd lsp`, so `gmd` must be installed. Any editor with a language-server client can use `gmd lsp`
+directly.
+
+## Contributing
+
+Contributions are welcome: bug reports, fixes, documentation and examples. See
+[CONTRIBUTING.md](https://github.com/ziv-shapira/ganymede-flow/blob/main/CONTRIBUTING.md) for how to set up a
+development environment, run the tests and open a pull request. Report bugs and ask questions in
+[GitHub Issues](https://github.com/ziv-shapira/ganymede-flow/issues).
+
+## License
+
+Ganymede is released under the
+[MIT License](https://github.com/ziv-shapira/ganymede-flow/blob/main/LICENSE).
