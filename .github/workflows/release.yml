@@ -107,13 +107,14 @@ jobs:
           path: editors/vscode/*.vsix
           if-no-files-found: error
 
-  pypi:
-    name: publish to PyPI
+  # Trusted publishing: no API token is stored anywhere. PyPI trusts this workflow, in this repository, running
+  # in a given environment (set up once per project on PyPI; see README.md). Each package has its own
+  # environment because PyPI allows one pending publisher per repository + workflow + environment. Add required
+  # reviewers to the environments on GitHub to make every release wait for a click.
+  pypi-engine:
+    name: publish ganymede-flow to PyPI
     needs: build
     runs-on: ubuntu-latest
-    # Trusted publishing: no API token is stored anywhere. PyPI trusts this workflow, in this repository, running
-    # in this environment (set up once per project on PyPI; see README.md). Add required reviewers to the
-    # environment on GitHub to make every release wait for a click.
     environment:
       name: pypi
       url: https://pypi.org/project/ganymede-flow/
@@ -123,12 +124,33 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: python-packages
-          path: dist/
+          path: all/
+      - name: Pick the engine's files
+        run: mkdir dist && mv all/ganymede_flow-[0-9]* dist/ && ls dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  # After the engine: the CLI pins ganymede-flow==X.Y.Z, so that version must already be on PyPI.
+  pypi-cli:
+    name: publish ganymede-flow-cli to PyPI
+    needs: pypi-engine
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi-cli
+      url: https://pypi.org/project/ganymede-flow-cli/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: python-packages
+          path: all/
+      - name: Pick the CLI's files
+        run: mkdir dist && mv all/ganymede_flow_cli-* dist/ && ls dist
       - uses: pypa/gh-action-pypi-publish@release/v1
 
   github-release:
     name: create the GitHub release
-    needs: [check, pypi]
+    needs: [check, pypi-cli]
     runs-on: ubuntu-latest
     permissions:
       contents: write
