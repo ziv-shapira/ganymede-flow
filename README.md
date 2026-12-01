@@ -88,11 +88,13 @@ replaced: if something is wrong after publishing, fix it and release the next pa
 
 One-time setup, before the first release:
 
-- On GitHub, create an environment named `pypi` (Settings → Environments). Add yourself as a required reviewer
-  if every release should wait for your approval before publishing.
-- On PyPI, add a trusted publisher for **each** project, `ganymede-flow` and `ganymede-flow-cli` (for a project
-  that does not exist yet, use "pending publisher" under your account's Publishing settings): this repository,
-  workflow `release.yml`, environment `pypi`. No API token is needed or stored.
+- On GitHub, create two environments (Settings → Environments): `pypi` and `pypi-cli`. Add yourself as a
+  required reviewer on both if every release should wait for your approval before publishing.
+- On PyPI, add a trusted publisher for each project (for a project that does not exist yet, a "pending
+  publisher" under your account's Publishing settings), both with this repository and workflow `release.yml`:
+  `ganymede-flow` with environment `pypi`, and `ganymede-flow-cli` with environment `pypi-cli`. (PyPI allows
+  only one pending publisher per repository, workflow and environment, hence two environments.) No API token is
+  needed or stored.
 
 The VS Code extension is attached to the GitHub release but not published to the Marketplace, which needs a
 publisher account and a token; install it with `code --install-extension ganymede-vscode-0.8.0.vsix`.
