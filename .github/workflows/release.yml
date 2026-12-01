@@ -158,11 +158,19 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           path: out/
-      - name: Create the release with the packages and the extension attached
+      # Safe to re-run, and works when the release was already made by hand on GitHub: an existing release gets
+      # its title and notes updated and the files (re)attached.
+      - name: Create or update the release with the packages and the extension attached
         env:
           GH_TOKEN: ${{ github.token }}
+          TITLE: Ganymede ${{ needs.check.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --title "Ganymede ${{ needs.check.outputs.version }}" \
-            --notes-file out/release-notes/notes.md \
-            out/python-packages/* out/vscode-extension/*.vsix
+          files=(out/python-packages/* out/vscode-extension/*.vsix)
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$TITLE" \
+              --notes-file out/release-notes/notes.md --draft=false
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$TITLE" \
+              --notes-file out/release-notes/notes.md "${files[@]}"
+          fi
