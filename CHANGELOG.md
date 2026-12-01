@@ -9,7 +9,14 @@ Each section says when one of the stable interfaces changes:
 - the **journal format** ([docs/journal.md](docs/journal.md)): an upgraded journal cannot be opened by an older `gmd`,
 - the **Python API** ([docs/python-api.md](docs/python-api.md)) and the **HTTP API** ([docs/http-api.md](docs/http-api.md)).
 
-To release, replace `unreleased` with the date (`## 0.8.0 - 2026-12-01`), then follow "Releasing" in README.md.
+To release, replace `unreleased` with the date (`## 0.8.1 - 2026-12-15`), then follow "Releasing" in README.md.
+Right after a release, bump every version to the next one and add a new `unreleased` section here, so builds of
+`main` (`X.Y.Z.devN`) sort after the release that just went out.
+
+## 0.8.1 - 2026-12-01
+
+- **Releases**: the release workflow updates a GitHub release that already exists for the tag (for example
+  one drafted by hand) instead of failing, and is safe to re-run.
 
 ## 0.8.0 - 2026-12-01
 

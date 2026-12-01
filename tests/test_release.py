@@ -47,6 +47,7 @@ def test_all_versions_in_the_repo_agree():
 
 
 def test_the_changelog_has_a_section_for_the_current_version():
+    """Between releases the section says `unreleased`; check_release.py insists on a date only when tagging."""
     assert f"## {current_version()} - " in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 
 
@@ -54,7 +55,7 @@ def test_a_matching_tag_with_a_dated_changelog_passes(repo):
     v = current_version()
     date_changelog(repo, v)
     version, notes = check_release.check(f"v{v}", repo)
-    assert version == v and "The first release" in notes and "## " not in notes
+    assert version == v and notes and "## " not in notes                     # just this version's section
 
 
 def test_an_undated_changelog_section_is_refused(repo):
@@ -98,9 +99,3 @@ def test_a_ci_build_number_never_passes_the_release_check(repo):
     date_changelog(repo, v)
     stamp_build.stamp(repo, "main", "18")
     assert "does not match the code" in refused(f"v{v}", repo)
-
-
-def test_the_changelog_section_for_the_current_version_is_dated():
-    v = current_version()
-    version, notes = check_release.check(f"v{v}")                           # the real repo, as the tag will see it
-    assert version == v and notes
