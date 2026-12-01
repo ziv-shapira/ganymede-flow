@@ -9,15 +9,28 @@ from typing import Optional
 class Pos:
     line: int = 0
     col: int = 0
+    file: str = ""                     # which file of a program with imports (see modules.py); "" before that is known
 
 
 NOPOS = Pos()
 
 
 # ---------- types ----------
+def list_parts(name: str) -> list:
+    """The item types of a list type name: "[Step]" -> ["Step"], "[ok | [Text]]" -> ["ok", "[Text]"]."""
+    inner, parts, depth, start = name[1:-1], [], 0, 0
+    for i, ch in enumerate(inner):
+        depth += (ch == "[") - (ch == "]")
+        if ch == "|" and depth == 0:
+            parts.append(inner[start:i].strip())
+            start = i + 1
+    parts.append(inner[start:].strip())
+    return [p for p in parts if p]
+
+
 @dataclass
 class Variant:
-    """One alternative of a union type. `name` may be a list type like "[Step]"."""
+    """One alternative of a union type. `name` may be a list type like "[Step]" or "[low | high]"."""
     name: str
     payload: Optional[str] = None
 
@@ -98,6 +111,12 @@ class FlowDecl:
 
 
 @dataclass
+class ImportDecl:
+    path: str                          # as written: relative to the importing file, ending in .gmd
+    pos: Pos = NOPOS
+
+
+@dataclass
 class Program:
     decls: list = field(default_factory=list)
 
@@ -118,6 +137,33 @@ class Str:
 @dataclass
 class Num:
     value: float
+    pos: Pos = NOPOS
+    is_float: bool = False             # written with a decimal point (`1.5`, `2.0`): Float; otherwise Int
+
+
+@dataclass
+class BoolLit:
+    value: bool
+    pos: Pos = NOPOS
+
+
+@dataclass
+class ListLit:
+    items: list
+    pos: Pos = NOPOS
+
+
+@dataclass
+class Index:
+    target: object                     # a list
+    index: object                      # an Int, counting from 0
+    pos: Pos = NOPOS
+
+
+@dataclass
+class Field:
+    target: object                     # a record, e.g. `xs[0].name` (plain `x.name` is a dotted Ident)
+    name: str
     pos: Pos = NOPOS
 
 
@@ -144,6 +190,7 @@ class Let:
     mut: bool
     value: object
     pos: Pos = NOPOS
+    type: Optional[list] = None        # `let x: T = ...`: list[Variant], or None to take the value's type
 
 
 @dataclass
@@ -179,6 +226,15 @@ class Match:
 @dataclass
 class Loop:
     max: int
+    body: list
+    pos: Pos = NOPOS
+
+
+@dataclass
+class For:
+    name: str                          # bound to each item in turn, inside the body only
+    items: object                      # an expression of list type
+    max: int                           # a longer list fails the run before the first iteration
     body: list
     pos: Pos = NOPOS
 

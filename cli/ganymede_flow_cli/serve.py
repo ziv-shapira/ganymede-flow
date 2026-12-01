@@ -21,7 +21,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -31,6 +31,7 @@ from ganymede_flow.checker import Checker
 from ganymede_flow.doctor import flow_files
 from ganymede_flow.estimate import missing_prices
 from ganymede_flow.journal import Journal, loads, new_run_id
+from ganymede_flow.modules import Unit, compile_file, compile_stored
 from ganymede_flow.project import Manifest, ServeConfig
 from ganymede_flow.runner import RunOptions, execute_run, resume_run
 from ganymede_flow.trace import Tracer
@@ -52,11 +53,20 @@ class ServiceError(Exception):
 @dataclass
 class _Entry:
     path: Path
-    mtime: float
-    source: str
-    program: Optional[N.Program] = None
-    chk: Optional[Checker] = None
-    errors: list = field(default_factory=list)       # error messages; a file with any is not served
+    unit: Unit                                        # the file with its imports, checked
+
+    @property
+    def program(self) -> Optional[N.Program]:
+        return self.unit.program
+
+    @property
+    def chk(self) -> Optional[Checker]:
+        return self.unit.chk
+
+    @property
+    def errors(self) -> list:                         # error messages; a file with any is not served
+        return [d.message if d.pos.file in ("", self.unit.main) else f"{d.pos.file}: {d.message}"
+                for d in self.unit.errors]
 
 
 def _iso(ts: Optional[float]) -> Optional[str]:
@@ -81,33 +91,17 @@ class Service:
         self._hooks = {h.name: h for h in self.cfg.hooks}
 
     # ---------------------------------------------------------------- the flows we serve
-    def _parse_source(self, source: str):
-        parse = self._parse
-        if parse is None:
-            from ganymede_flow.parser import parse
-        return parse(source)
-
     def _scan(self) -> dict:
-        """(Re)load every .gmd file under the project root whose content changed; files with errors are kept
-        but not served."""
-        from ganymede_flow.parser import GanymedeSyntaxError
+        """(Re)load every .gmd file under the project root whose content, or an import's, changed; files with
+        errors are kept but not served."""
         with self._lock:
             seen = {}
             for path in flow_files(self.root):
-                mtime = path.stat().st_mtime
                 old = self._catalog.get(path)
-                if old is not None and old.mtime == mtime:
+                if old is not None and old.unit.fresh():
                     seen[path] = old
                     continue
-                source = path.read_text(encoding="utf-8")
-                entry = _Entry(path, mtime, source)
-                try:
-                    entry.program = self._parse_source(source)
-                    entry.chk = Checker(entry.program)
-                    entry.errors = [d.message for d in entry.chk.run() if d.is_error]
-                except GanymedeSyntaxError as e:
-                    entry.errors = [e.diag.message]
-                seen[path] = entry
+                seen[path] = _Entry(path, compile_file(path, parse=self._parse))
             self._catalog = seen
             return seen
 
@@ -117,7 +111,7 @@ class Service:
             if entry.errors:
                 continue
             for d in entry.program.decls:
-                if isinstance(d, N.FlowDecl):
+                if isinstance(d, N.FlowDecl) and entry.unit.owns(d):
                     out.append((entry, d))
         return out
 
@@ -129,7 +123,7 @@ class Service:
                 broken.append({"file": rel, "errors": entry.errors})
                 continue
             for d in entry.program.decls:
-                if isinstance(d, N.FlowDecl):
+                if isinstance(d, N.FlowDecl) and entry.unit.owns(d):
                     listed.append({"name": d.name, "file": rel,
                                    "params": [{"name": p.name, "type": " | ".join(v.name for v in p.type)}
                                               for p in d.params],
@@ -200,7 +194,7 @@ class Service:
                     return {**self.summary(existing), "duplicate": True}
             run_id = new_run_id()
             base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
-            self.journal.create_run(run_id, flow.name, values, entry.source, str(entry.path), base, trigger=trigger,
+            self.journal.create_run(run_id, flow.name, values, entry.unit.stored, str(entry.path), base, trigger=trigger,
                                     language=m.language if m else "1")
             self.journal.set_status(run_id, "queued")
             if idempotency_key:
@@ -218,10 +212,11 @@ class Service:
                     base, self._opts())
 
     def _loader(self, source: str) -> Checker:
-        chk = Checker(self._parse_source(source))
-        if any(d.is_error for d in chk.run()):
-            raise RuntimeError("the stored source has check errors; this run cannot be resumed")
-        return chk
+        unit = compile_stored(source, parse=self._parse)
+        if unit.errors:
+            raise RuntimeError("the stored source has errors; this run cannot be resumed: "
+                               + "; ".join(d.message for d in unit.errors))
+        return unit.chk
 
     def _run_resume(self, run_id, decision, who, rerun) -> None:
         resume_run(self.journal, run_id, self._loader, self.provider_factory(), Tracer(enabled=False),

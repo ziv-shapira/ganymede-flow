@@ -26,12 +26,13 @@ from . import __version__
 from ganymede_flow import nodes as N
 from ganymede_flow.checker import Checker
 from ganymede_flow.diagnostics import Diagnostic
-from ganymede_flow.parser import GanymedeSyntaxError, MissingDependency
+from ganymede_flow.modules import compile_text
+from ganymede_flow.parser import GanymedeSyntaxError, MissingDependency  # noqa: F401  (re-exported for tests)
 
-KEYWORDS = ["type", "caps", "tool", "agent", "flow", "needs", "uses", "tools", "model", "within", "grants",
-            "idempotent", "let", "mut", "if", "else", "match", "loop", "max", "par", "on_exceed", "return",
-            "fail", "await", "effect", "python", "ts"]
-BUILTINS = ["human.approve"]
+KEYWORDS = ["import", "type", "caps", "tool", "agent", "flow", "needs", "uses", "tools", "model", "within", "grants",
+            "idempotent", "let", "mut", "if", "else", "match", "loop", "for", "in", "max", "par", "on_exceed",
+            "return", "fail", "await", "effect", "true", "false", "python", "ts"]
+BUILTINS = ["human.approve", "list.len", "list.append", "list.contains"]
 BUDGET_KEYS = ["cost", "time", "calls", "tokens"]
 
 # LSP enums
@@ -189,22 +190,38 @@ class Server:
     # ---------------------------------------------------------------- analysis
     def analyse(self, doc: Document) -> list:
         diags: list = []
-        doc.program, doc.chk = None, None
+        doc.program, doc.chk, doc.unit = None, None, None
         try:
-            doc.program = self.parse(doc.text)
-        except GanymedeSyntaxError as e:
-            diags.append(e.diag)
+            unit = doc.unit = compile_text(doc.text, uri_to_path(doc.uri), parse=self.parse)
         except MissingDependency as e:
             diags.append(Diagnostic("error", "E999", str(e), N.NOPOS))
-        if doc.program is not None:
-            doc.chk = Checker(doc.program)
-            diags += doc.chk.run()
-            if not any(d.is_error for d in diags):
+        else:
+            doc.program, doc.chk = unit.program, unit.chk
+            diags += self._own_diagnostics(unit)
+            if doc.program is not None and not any(d.is_error for d in diags):
                 try:
                     diags += self.extra(doc)
                 except Exception:  # noqa: BLE001  (an optional extra must never break the core diagnostics)
                     pass
         return [self.to_lsp(doc, d) for d in diags]
+
+    @staticmethod
+    def _own_diagnostics(unit) -> list:
+        """This file's diagnostics, plus one per imported file that has errors, shown on the `import` line that
+        brings it in (the editor shows that file's own problems when it is open)."""
+        own = [d for d in unit.diagnostics if d.pos.file in ("", unit.main)]
+        imports = unit.imports                     # (key, ImportDecl) for the entry file's own imports
+        broken: dict = {}
+        for d in unit.diagnostics:
+            if d.is_error and d.pos.file not in ("", unit.main):
+                broken.setdefault(d.pos.file, []).append(d)
+        for file, errs in broken.items():
+            via = next((imp for key, imp in imports if key == file), imports[0][1] if imports else None)
+            first = errs[0]
+            own.append(Diagnostic("error", first.code,
+                                  f"{file} has {len(errs)} error(s); first, at line {first.pos.line}: {first.message}",
+                                  via.pos if via else N.NOPOS, len(via.path) + 2 if via else 1))
+        return own
 
     @staticmethod
     def to_lsp(doc: Document, d: Diagnostic) -> dict:
@@ -264,6 +281,10 @@ class Server:
         decl, _ = self._lookup(doc, word)
         if decl is None or not decl.pos.line:
             return None
+        unit = getattr(doc, "unit", None)
+        if unit is not None and not unit.owns(decl) and unit.path is not None:       # declared in an imported file
+            other = Document(Path(unit.display(decl.pos.file)).as_uri(), unit.sources.get(decl.pos.file, ""))
+            return {"uri": other.uri, "range": other.range(decl.pos.line, decl.pos.col, len(decl.name))}
         return {"uri": doc.uri, "range": doc.range(decl.pos.line, decl.pos.col, len(decl.name))}
 
     def symbols(self, doc: Document) -> list:
@@ -271,9 +292,10 @@ class Server:
                  N.ToolDecl: (SYM_FUNCTION, "tool"), N.TypeDecl: (SYM_STRUCT, "type"),
                  N.CapsDecl: (SYM_CONSTANT, "caps")}
         out = []
+        unit = getattr(doc, "unit", None)
         for d in self._decls(doc):
             kind, label = kinds.get(type(d), (None, None))
-            if kind is None or not d.pos.line:
+            if kind is None or not d.pos.line or (unit is not None and not unit.owns(d)):
                 continue
             r = doc.range(d.pos.line, d.pos.col, len(d.name))
             out.append({"name": d.name, "detail": label, "kind": kind, "range": r, "selectionRange": r})

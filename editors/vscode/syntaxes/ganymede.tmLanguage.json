@@ -11,10 +11,11 @@
         { "name": "variable.other.interpolated.ganymede", "match": "\\{[A-Za-z_][\\w.]*\\}" }
       ]
     },
-    { "name": "storage.type.declaration.ganymede", "match": "\\b(type|caps|tool|agent|flow)\\b" },
+    { "name": "storage.type.declaration.ganymede", "match": "\\b(import|type|caps|tool|agent|flow)\\b" },
     { "name": "keyword.other.clause.ganymede", "match": "\\b(needs|uses|tools|model|within|grants|idempotent|python|ts)\\b" },
-    { "name": "keyword.control.ganymede", "match": "\\b(let|mut|if|else|match|loop|max|par|on_exceed|return|fail|await|effect)\\b" },
-    { "name": "support.function.builtin.ganymede", "match": "\\bhuman\\.approve\\b" },
+    { "name": "keyword.control.ganymede", "match": "\\b(let|mut|if|else|match|loop|for|in|max|par|on_exceed|return|fail|await|effect)\\b" },
+    { "name": "constant.language.boolean.ganymede", "match": "\\b(true|false)\\b" },
+    { "name": "support.function.builtin.ganymede", "match": "\\b(human\\.approve|list\\.(len|append|contains))\\b" },
     { "name": "support.type.primitive.ganymede", "match": "\\b(Text|Int|Float|Bool|Unit)\\b" },
     { "name": "constant.numeric.quantity.ganymede", "match": "\\$[0-9]+(\\.[0-9]+)?|\\b[0-9]+(\\.[0-9]+)?(ms|s|min|h|k|m)?\\b" },
     { "name": "entity.name.type.ganymede", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" },

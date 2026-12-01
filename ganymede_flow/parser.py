@@ -74,7 +74,7 @@ def _unquote(tok) -> str:
 def _tref(t: Tree) -> str:
     if t.data == "tname":
         return str(t.children[0])
-    return "[" + _tref(t.children[0]) + "]"
+    return "[" + " | ".join(_tref(c) for c in t.children) + "]"
 
 
 def _variant(t: Tree) -> N.Variant:
@@ -117,6 +117,8 @@ def _decl(t: Tree):
             fields = {str(f.children[0]): _union(f.children[1]) for f in body.children}
             return N.TypeDecl(str(c[0]), None, fields, _pos(c[0]))
         return N.TypeDecl(str(c[0]), _union(body), None, _pos(c[0]))
+    if k == "import_decl":
+        return N.ImportDecl(_unquote(c[0]), _pos(c[0]))
     if k == "caps_decl":
         return N.CapsDecl(str(c[0]), _capspec(c[1]), _pos(c[0]))
     if k == "tool_decl":
@@ -140,8 +142,9 @@ def _decl(t: Tree):
             elif d == "prompt_body":
                 a.prompt = _unquote(x.children[0])
                 a.prompt_pos = _pos(x.children[0])
-            elif d == "host_ref":
-                a.host = (str(x.children[0]), _unquote(x.children[1]))
+            elif d == "agent_body":                      # `= lang "module:function"`, reserved (E067)
+                ref = x.children[0]
+                a.host = (str(ref.children[0]), _unquote(ref.children[1]))
         return a
     if k == "flow_decl":
         f = N.FlowDecl(str(c[0]), _params(c[1]), _union(c[2]), [], pos=_pos(c[0]))
@@ -166,7 +169,10 @@ def _stmt(t: Tree):
     if k == "let_stmt":
         mut = isinstance(c[0], Token) and c[0].type == "MUT"
         rest = c[1:] if mut else c
-        return N.Let(str(rest[0]), mut, _expr(rest[1]), p)
+        typ = None
+        if isinstance(rest[1], Tree) and rest[1].data == "let_type":
+            typ, rest = _union(rest[1].children[0]), [rest[0], rest[2]]
+        return N.Let(str(rest[0]), mut, _expr(rest[1]), p, type=typ)
     if k == "assign_stmt":
         return N.Assign(str(c[0]), _expr(c[1]), p)
     if k == "if_stmt":
@@ -175,6 +181,8 @@ def _stmt(t: Tree):
         return N.Match(_expr(c[0]), [_arm(a) for a in c[1:]], p)
     if k == "loop_stmt":
         return N.Loop(int(float(str(c[0]))), _block(c[1]), p)
+    if k == "for_stmt":
+        return N.For(str(c[0]), _expr(c[1]), int(float(str(c[2]))), _block(c[3]), p)
     if k == "par_stmt":
         return N.Par([_stmt(x) for x in c], p)
     if k == "within_stmt":
@@ -204,7 +212,15 @@ def _expr(t: Tree):
     if k == "string":
         return N.Str(_unquote(c[0]), p)
     if k == "number":
-        return N.Num(float(str(c[0])), p)
+        return N.Num(float(str(c[0])), p, is_float="." in str(c[0]))
+    if k in ("true", "false"):
+        return N.BoolLit(k == "true", p)
+    if k == "list_lit":
+        return N.ListLit([_expr(x) for x in c], p)
+    if k == "index":
+        return N.Index(_expr(c[0]), _expr(c[1]), p)
+    if k == "field":
+        return N.Field(_expr(c[0]), str(c[1]), _pos(c[1]))
     if k == "call":
         return N.Call(str(c[0]), [_expr(x) for x in c[1:]], False, _pos(c[0]))
     if k == "await_call":
@@ -248,6 +264,10 @@ def _syntax_diag(e: UnexpectedInput, source: str) -> Diagnostic:
         return Diagnostic("error", "E020", "`loop` requires an explicit bound",
                           N.Pos(line, text.index("loop") + 1), 4,
                           help="write `loop max N { ... }`")
+    if re.match(r"\s*for\b", text) and not re.search(r"\bmax\s+[0-9]", text):
+        return Diagnostic("error", "E020", "`for` requires an explicit bound",
+                          N.Pos(line, text.index("for") + 1), 3,
+                          help="write `for item in items max N { ... }`; a longer list fails the run")
     expected = getattr(e, "expected", None) or getattr(e, "allowed", None)
     wanted = describe_expected(expected, _terminal_texts()) if expected else ""
     depth = brace_depth(source)

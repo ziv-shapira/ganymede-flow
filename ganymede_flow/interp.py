@@ -95,7 +95,10 @@ class Interpreter:
         elif isinstance(s, N.Assign):
             scope.assign(s.name, self.eval(s.value, scope))
         elif isinstance(s, N.If):
-            branch = s.then if self.eval(s.cond, scope) else s.orelse
+            cond = self.eval(s.cond, scope)
+            if not isinstance(cond, bool):             # the checker (E069) makes this unreachable
+                raise RuntimeFlowError(f"`if` condition is not a Bool: {cond!r}")
+            branch = s.then if cond else s.orelse
             self.exec_block(branch, scope)
         elif isinstance(s, N.Match):
             self.exec_match(s, scope)
@@ -103,6 +106,18 @@ class Interpreter:
             for i in range(s.max):
                 self.tracer.note(f"↻ loop {i + 1}/{s.max}")
                 self.exec_block(s.body, scope)
+        elif isinstance(s, N.For):
+            items = self.eval(s.items, scope)
+            if not isinstance(items, list):
+                raise RuntimeFlowError(f"`for` at line {s.pos.line} needs a list, got {type(items).__name__}")
+            if len(items) > s.max:                    # checked up front, so no item is half-processed
+                raise RuntimeFlowError(f"`for {s.name} in ... max {s.max}` at line {s.pos.line}: the list has "
+                                       f"{len(items)} items, more than {s.max}")
+            for i, item in enumerate(items):
+                self.tracer.note(f"↻ {s.name} {i + 1}/{len(items)}")
+                inner = Scope(scope)
+                inner.define(s.name, item)
+                self.exec_block(s.body, inner)
         elif isinstance(s, N.Par):
             self.exec_par(s, scope)
         elif isinstance(s, N.Within):
@@ -197,7 +212,26 @@ class Interpreter:
         if isinstance(e, N.Str):
             return e.value
         if isinstance(e, N.Num):
-            return int(e.value) if float(e.value).is_integer() else e.value
+            return float(e.value) if e.is_float else int(e.value)
+        if isinstance(e, N.BoolLit):
+            return e.value
+        if isinstance(e, N.ListLit):
+            return [self.eval(x, scope) for x in e.items]
+        if isinstance(e, N.Index):
+            xs, i = self.eval(e.target, scope), self.eval(e.index, scope)
+            if not isinstance(xs, list):
+                raise RuntimeFlowError(f"line {e.pos.line}: only a list can be indexed, got {type(xs).__name__}")
+            if isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < len(xs):
+                raise RuntimeFlowError(f"line {e.pos.line}: index {i!r} is out of range for a list of "
+                                       f"{len(xs)} item(s) (indexes start at 0)")
+            return xs[i]
+        if isinstance(e, N.Field):
+            v = self.eval(e.target, scope)
+            for seg in e.name.split("."):
+                if not isinstance(v, dict) or seg not in v:
+                    raise RuntimeFlowError(f"line {e.pos.line}: no field `{seg}`")
+                v = v[seg]
+            return v
         if isinstance(e, N.Ident):
             return self.eval_ident(e, scope)
         if isinstance(e, N.Call):
@@ -206,6 +240,20 @@ class Interpreter:
             same = self.eval(e.left, scope) == self.eval(e.right, scope)
             return (not same) if e.negate else same
         raise RuntimeFlowError(f"unsupported expression {type(e).__name__}")
+
+    @staticmethod
+    def list_call(c: N.Call, args: list) -> Any:
+        """The list built-ins. Pure: nothing is journaled, and lists are never changed in place."""
+        xs = args[0] if args else None
+        if not isinstance(xs, list):
+            raise RuntimeFlowError(f"`{c.name}` at line {c.pos.line} needs a list, got {type(xs).__name__}")
+        if c.name == "list.len":
+            return len(xs)
+        if c.name == "list.append":
+            return xs + [args[1]]
+        if c.name == "list.contains":
+            return args[1] in xs
+        raise RuntimeFlowError(f"unknown built-in `{c.name}`")
 
     def eval_ident(self, e: N.Ident, scope: Scope) -> Any:
         root, *path = e.name.split(".")
@@ -225,6 +273,8 @@ class Interpreter:
         if c.name == "human.approve":
             self.fx.human_approve(args[0] if args else None)
             return None
+        if c.name.startswith("list."):
+            return self.list_call(c, args)
         decl = self.chk.callables.get(c.name)
         if decl is None:
             raise RuntimeFlowError(f"unknown function `{c.name}`")

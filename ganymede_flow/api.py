@@ -22,7 +22,7 @@ import difflib
 import json
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional, Union
 
@@ -34,7 +34,12 @@ from .errors import GanymedeError
 from .estimate import EstimateConfig, Estimator, missing_prices
 from .host import settings_for
 from .journal import Journal, loads
-from .parser import GanymedeSyntaxError, parse
+from .modules import Unit, compile_file, compile_stored
+from .parser import parse
+
+
+def _parse(source: str):
+    return parse(source)            # looked up on each call, so tests can substitute `api.parse`
 from .project import Manifest, discover
 from .providers import AnthropicProvider, MockProvider
 from .runner import RunOptions, resume_run, start_run
@@ -48,11 +53,15 @@ DEFAULT_JOURNAL = ".ganymede/journal.db"
 class GanymedeCheckError(GanymedeError):
     """A .gmd file does not parse or check. `diagnostics` holds every problem; str() shows them like `gmd check`."""
 
-    def __init__(self, path: Path, source: str, diagnostics: list):
+    def __init__(self, path: Path, source: str, diagnostics: list, unit: Optional[Unit] = None):
         self.path, self.source, self.diagnostics = path, source, diagnostics
         errors = [d for d in diagnostics if d.is_error]
-        super().__init__(f"{path} has {len(errors)} error(s):\n\n"
-                         + "\n\n".join(render(d, source, str(path)) for d in errors))
+        show = unit.render if unit is not None else (lambda d: render(d, source, str(path)))
+        super().__init__(f"{path} has {len(errors)} error(s):\n\n" + "\n\n".join(show(d) for d in errors))
+
+    @classmethod
+    def of(cls, unit: Unit) -> "GanymedeCheckError":
+        return cls(unit.path, unit.source, unit.diagnostics, unit)
 
 
 class GanymedeUsageError(GanymedeError):
@@ -89,19 +98,6 @@ class RunResult:
         if not self.done:
             raise RunFailed(self)
         return self.result
-
-
-@dataclass
-class _File:
-    path: Path
-    source: str
-    program: Optional[N.Program] = None
-    chk: Optional[Checker] = None
-    diagnostics: list = field(default_factory=list)
-
-    @property
-    def ok(self) -> bool:
-        return self.program is not None and not any(d.is_error for d in self.diagnostics)
 
 
 class Project:
@@ -153,33 +149,26 @@ class Project:
     def _paths(self) -> list:
         return [self.single_file] if self.single_file else flow_files(self.root)
 
-    def _file(self, path: Path) -> _File:
-        source = path.read_text(encoding="utf-8")
+    def _file(self, path: Path) -> Unit:
+        """The file with its imports, checked; recompiled only when it or something it imports changed."""
         cached = self._files.get(path)
-        if cached is not None and cached.source == source:
+        if cached is not None and cached.fresh():
             return cached
-        f = _File(path, source)
-        try:
-            f.program = parse(source)
-        except GanymedeSyntaxError as e:
-            f.diagnostics = [e.diag]
-        if f.program is not None:
-            f.chk = Checker(f.program)
-            f.diagnostics = f.chk.run()
-        self._files[path] = f
-        return f
+        unit = self._files[path] = compile_file(path, parse=_parse)
+        return unit
 
     def check(self) -> dict:
-        """Every .gmd file's diagnostics (errors and warnings), keyed by path. Empty lists mean clean."""
-        return {f.path: f.diagnostics for f in (self._file(p) for p in self._paths())}
+        """Every .gmd file's diagnostics (errors and warnings), keyed by path. Empty lists mean clean. A file's
+        diagnostics include problems in the files it imports (each diagnostic's `pos.file` says which)."""
+        return {u.path: u.diagnostics for u in (self._file(p) for p in self._paths())}
 
     def flows(self) -> list:
-        """Names of the flows in files that check cleanly."""
+        """Names of the flows in files that check cleanly (each flow once, in the file that declares it)."""
         out = []
         for p in self._paths():
             f = self._file(p)
             if f.ok:
-                out += [d.name for d in f.program.decls if isinstance(d, N.FlowDecl)]
+                out += [d.name for d in f.program.decls if isinstance(d, N.FlowDecl) and f.owns(d)]
         return out
 
     def _find(self, name: str, file):
@@ -192,16 +181,18 @@ class Project:
         found, broken = [], []
         for p in paths:
             f = self._file(p)
+            mine = [] if f.program is None else [d for d in f.program.decls
+                                                 if isinstance(d, N.FlowDecl) and d.name == name and f.owns(d)]
             if f.program is None or not f.ok:
-                if f.program is not None and any(isinstance(d, N.FlowDecl) and d.name == name for d in f.program.decls):
-                    raise GanymedeCheckError(f.path, f.source, f.diagnostics)
+                if mine:
+                    raise GanymedeCheckError.of(f)
                 if f.program is None:
                     broken.append(f)
                 continue
-            found += [(f, d) for d in f.program.decls if isinstance(d, N.FlowDecl) and d.name == name]
+            found += [(f, d) for d in mine]
         if not found:
             if len(broken) == 1 and (self.single_file or file):
-                raise GanymedeCheckError(broken[0].path, broken[0].source, broken[0].diagnostics)
+                raise GanymedeCheckError.of(broken[0])
             names = self.flows()
             near = difflib.get_close_matches(name, names, n=1)
             raise GanymedeUsageError(f"no flow named `{name}`" + (f"; did you mean `{near[0]}`?" if near else
@@ -279,7 +270,7 @@ class Project:
             raise GanymedeUsageError("a budget limits `cost`, but no price is configured for: " + ", ".join(absent)
                                  + ' (add [prices."<model>"] with input and output to ganymede.toml)')
         base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
-        outcome = start_run(self.journal, entry.chk, decl, values, entry.source, entry.path, base,
+        outcome = start_run(self.journal, entry.chk, decl, values, entry.stored, entry.path, base,
                             self._provider_now(), self._tracer(), self._opts(auto_yes=auto_approve))
         return self._result(outcome)
 
@@ -290,11 +281,10 @@ class Project:
             raise GanymedeUsageError(f"no run `{run_id}` in {self.journal.path}")
 
         def loader(source: str) -> Checker:
-            chk = Checker(parse(source))
-            errors = [d for d in chk.run() if d.is_error]
-            if errors:
-                raise GanymedeCheckError(Path(self.journal.get_run(run_id)["file_path"] or "stored source"), source, errors)
-            return chk
+            unit = compile_stored(source, self.journal.get_run(run_id)["file_path"] or None, parse=_parse)
+            if unit.errors:
+                raise GanymedeCheckError(Path(unit.path or "stored source"), unit.source, unit.errors, unit)
+            return unit.chk
 
         outcome = resume_run(self.journal, run_id, loader, self._provider_now(), self._tracer(),
                              self._opts(decision=approve, decision_source=f"api:{by}", rerun=rerun))

@@ -53,6 +53,11 @@ class TypeEnv:
     def is_unit(self, tx: list) -> bool:
         return self.base_name(tx) == "Unit"
 
+    @staticmethod
+    def _items(name: str) -> list:
+        """A list type's item type, as a union: "[low | high]" -> [Variant(low), Variant(high)]."""
+        return [N.Variant(p) for p in N.list_parts(name)]
+
     def _inner(self, v: N.Variant):
         return v.payload or (v.name if self._is_typename(v.name) else None)
 
@@ -82,7 +87,7 @@ class TypeEnv:
         if name in simple:
             return dict(simple[name])
         if self._is_list(name):
-            return {"type": "array", "items": self.schema_name(name[1:-1], depth + 1)}
+            return {"type": "array", "items": self.schema(self._items(name), depth + 1)}
         d = self.types.get(name)
         if d is None:
             raise ValidationError(f"unknown type `{name}`")
@@ -143,7 +148,8 @@ class TypeEnv:
         if self._is_list(name):
             if not isinstance(raw, list):
                 raise ValidationError(f"{path}: expected a list, got {short(raw)}")
-            return [self.validate_name(name[1:-1], x, f"{path}[{i}]", depth + 1) for i, x in enumerate(raw)]
+            items = self._items(name)
+            return [self.validate(items, x, f"{path}[{i}]", depth + 1) for i, x in enumerate(raw)]
         d = self.types.get(name)
         if d is None:
             raise ValidationError(f"{path}: unknown type `{name}`")

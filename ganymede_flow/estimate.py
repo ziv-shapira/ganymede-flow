@@ -174,6 +174,8 @@ class Estimator:
             return self.expr(s.subject, stack) + arms
         if isinstance(s, N.Loop):
             return sub(s.body).times(s.max)
+        if isinstance(s, N.For):                      # at most `max` items, or the run fails before any
+            return self.expr(s.items, stack) + sub(s.body).times(s.max)
         if isinstance(s, N.Par):
             total = ZERO
             for let in s.lets:
@@ -189,6 +191,13 @@ class Estimator:
     def expr(self, e, stack) -> Est:
         if isinstance(e, N.Eq):
             return self.expr(e.left, stack) + self.expr(e.right, stack)
+        if isinstance(e, (N.ListLit, N.Index, N.Field)):
+            parts = (e.items if isinstance(e, N.ListLit) else
+                     [e.target, e.index] if isinstance(e, N.Index) else [e.target])
+            total = ZERO
+            for x in parts:
+                total = total + self.expr(x, stack)
+            return total
         if not isinstance(e, N.Call):
             return ZERO
         total = ZERO
@@ -223,6 +232,8 @@ class Estimator:
             return "match …"
         if isinstance(s, N.Loop):
             return f"loop max {s.max}   (lines below: one iteration)"
+        if isinstance(s, N.For):
+            return f"for {s.name} in … max {s.max}   (lines below: one item)"
         if isinstance(s, N.Par):
             return "par   (branches run together)"
         if isinstance(s, N.Within):
@@ -244,7 +255,7 @@ def _all_budgets(chk: Checker):
                 yield from walk(s.orelse)
             elif isinstance(s, N.Match):
                 yield from walk([a.body for a in s.arms])
-            elif isinstance(s, (N.Loop, N.Block)):
+            elif isinstance(s, (N.Loop, N.For, N.Block)):
                 yield from walk(s.body)
     for d in chk.program.decls:
         if isinstance(d, N.AgentDecl) and d.budget:

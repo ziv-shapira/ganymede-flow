@@ -75,10 +75,34 @@ its own. If the two ever need separate repos, `cli/` can move out with its histo
 
 ## Releasing
 
-Bump the version in `pyproject.toml`, `cli/pyproject.toml` (and its pin on `ganymede-flow`), both `__init__.py` files
-and `editors/vscode/package.json`, then build each: `python -m build` at the root and in `cli/`. CI refuses to build
-if these disagree.
+1. Set the version in `pyproject.toml`, `cli/pyproject.toml` (and its pin on `ganymede-flow`), both `__init__.py`
+   files and `editors/vscode/package.json`. CI refuses to build if these disagree.
+2. In [CHANGELOG.md](CHANGELOG.md), date that version's section: `## 0.8.0 - 2026-12-01`.
+3. Merge to `main`, wait for CI to pass, then tag that commit and push the tag:
+   `git tag v0.8.0 && git push origin v0.8.0`.
 
-CI builds are numbered by the run and branch instead (e.g. `ganymede_flow-18+main-py3-none-any.whl`,
-`ganymede-vscode-18-main.vsix`, and `gmd 18+main` from `gmd --version`). They are for testing only: run numbers sort
-above release versions, so never publish them or put them on the same package index as releases.
+The tag starts `.github/workflows/release.yml`. It checks the tag against every version and the CHANGELOG, runs the
+tests, builds and smoke-tests the wheels, publishes both packages to PyPI, and creates a GitHub release with the
+wheels, source archives and `.vsix` attached and the CHANGELOG section as its notes. A PyPI upload cannot be
+replaced: if something is wrong after publishing, fix it and release the next patch version.
+
+One-time setup, before the first release:
+
+- On GitHub, create an environment named `pypi` (Settings → Environments). Add yourself as a required reviewer
+  if every release should wait for your approval before publishing.
+- On PyPI, add a trusted publisher for **each** project, `ganymede-flow` and `ganymede-flow-cli` (for a project
+  that does not exist yet, use "pending publisher" under your account's Publishing settings): this repository,
+  workflow `release.yml`, environment `pypi`. No API token is needed or stored.
+
+The VS Code extension is attached to the GitHub release but not published to the Marketplace, which needs a
+publisher account and a token; install it with `code --install-extension ganymede-vscode-0.8.0.vsix`.
+
+CI builds are numbered by the GitHub Actions run:
+
+- **On `main`**, a standard development version of the coming release: `ganymede_flow-0.8.0.dev18-py3-none-any.whl`,
+  `ganymede-vscode-0.8.0-18.vsix`, `gmd 0.8.0.dev18`. These sort below the 0.8.0 release.
+- **On any other branch**, the run and the branch only: `ganymede_flow-18+feature.x-py3-none-any.whl`,
+  `ganymede-vscode-18-feature.x.vsix`, `gmd 18+feature.x`. These are for testing only: PyPI refuses them, and run
+  numbers sort above release versions, so never put them on a package index.
+
+Neither kind is uploaded anywhere; they are kept as GitHub Actions artifacts. Only a `v*` tag publishes.

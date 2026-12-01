@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import difflib
-import hashlib
 import json
 import os
 import secrets
@@ -15,8 +14,6 @@ from pathlib import Path
 from . import __version__
 from ganymede_flow import __version__ as ENGINE_VERSION
 from ganymede_flow import nodes as N
-from ganymede_flow.checker import Checker
-from ganymede_flow.diagnostics import render
 from ganymede_flow.budget import fmt_cost
 from ganymede_flow.doctor import (FAIL, Check, check_api_key, check_flow_file, check_host_mode, check_journal, check_lark, check_manifest,
                      check_models, check_python, flow_files, format_checks)
@@ -24,7 +21,8 @@ from ganymede_flow.host import HostSettings, settings_for
 from .httpapi import Auth, make_server
 from ganymede_flow.estimate import EstimateConfig, Estimator, budget_diagnostics, format_estimate, missing_prices
 from ganymede_flow.journal import Journal, JournalFormatError, loads
-from ganymede_flow.parser import GanymedeSyntaxError, MissingDependency, parse
+from ganymede_flow.modules import compile_file, compile_stored
+from ganymede_flow.parser import MissingDependency, parse
 from ganymede_flow.project import LANGUAGE_DEFAULT, Manifest, ManifestError, ServeConfig, discover
 from ganymede_flow.providers import AnthropicProvider, MockProvider
 from ganymede_flow.runner import RunOptions, resume_run, start_run
@@ -98,19 +96,22 @@ def _missing_file_hint(path: Path) -> str:
     return f" Did you mean `{folder / near[0]}`?" if near else ""
 
 
-def _load(path: Path):
-    """Parse and check. Returns (program, checker, diagnostics, source), or None on a syntax error."""
+def _parse(source: str):
+    return parse(source)            # looked up on each call, so tests can substitute `cli.parse`
+
+
+def _load(path: Path, out=None):
+    """Parse and check a file and its imports. Returns the Unit, or None (after printing why) when some file does
+    not parse or an import is missing."""
     if not path.is_file():
         what = "is a folder, not a .gmd file" if path.is_dir() else "does not exist"
         raise SystemExit(f"error: {path} {what}.{_missing_file_hint(path)}")
-    source = path.read_text(encoding="utf-8")
-    try:
-        program = parse(source)
-    except GanymedeSyntaxError as e:
-        print(render(e.diag, source, str(path)))
+    unit = compile_file(path, parse=_parse)
+    if unit.program is None:
+        for d in unit.diagnostics:
+            print(unit.render(d) + "\n", file=out or sys.stdout)
         return None
-    chk = Checker(program)
-    return program, chk, chk.run(), source
+    return unit
 
 
 def _estimator(chk, manifest, override=None) -> Estimator:
@@ -193,19 +194,21 @@ def cmd_doctor(args) -> int:
 
 # ---------------------------------------------------------------- check
 def _check_file(path: Path) -> int:
-    loaded = _load(path)
-    if loaded is None:
+    unit = _load(path)
+    if unit is None:
         return 1
-    program, chk, diags, source = loaded
+    program, chk, diags = unit.program, unit.chk, unit.diagnostics
     if not any(d.is_error for d in diags):                   # estimates only make sense for a valid program
         diags = diags + budget_diagnostics(chk, _estimator(chk, _manifest(path.resolve().parent)))
     for d in diags:
-        print(render(d, source, str(path)))
+        print(unit.render(d))
         print()
-    count = lambda t: sum(isinstance(x, t) for x in program.decls)  # noqa: E731
+    count = lambda t: sum(isinstance(x, t) and unit.owns(x) for x in program.decls)  # noqa: E731
     errors = sum(d.is_error for d in diags)
+    imported = len(unit.sources) - 1
     print("  " + ", ".join([_plural(count(N.TypeDecl), "type"), _plural(count(N.ToolDecl), "tool"),
-                            _plural(count(N.AgentDecl), "agent"), _plural(count(N.FlowDecl), "flow")]))
+                            _plural(count(N.AgentDecl), "agent"), _plural(count(N.FlowDecl), "flow")])
+          + (f" (and {_plural(imported, 'imported file')})" if imported else ""))
     if not any(d.code in CAP_CODES for d in diags):
         print("  ✓ capabilities: ok")
     print(f"  {_plural(errors, 'error')}, {_plural(len(diags) - errors, 'warning')}")
@@ -286,15 +289,15 @@ def _report(outcome, tracer: Tracer, journaled: bool) -> int:
 def cmd_run(args) -> int:
     path = Path(args.file)
     manifest = _manifest(path.resolve().parent)
-    loaded = _load(path)
-    if loaded is None:
+    unit = _load(path, out=sys.stderr)
+    if unit is None:
         return 1
-    program, chk, diags, source = loaded
+    program, chk, diags = unit.program, unit.chk, unit.diagnostics
     if not any(d.is_error for d in diags):
         diags = diags + [d for d in budget_diagnostics(chk, _estimator(chk, manifest, args.model))
                          if d.code == "B001"]
     for d in diags:
-        print(render(d, source, str(path)), file=sys.stderr)
+        print(unit.render(d), file=sys.stderr)
         print(file=sys.stderr)
     if any(d.is_error for d in diags):
         print("not running: fix the errors above first (see `check`)", file=sys.stderr)
@@ -323,7 +326,7 @@ def cmd_run(args) -> int:
     base_dirs = (manifest.host_dirs() if manifest else []) + [path.resolve().parent, path.resolve().parent.parent,
                                                               Path.cwd()]
     opts = _run_options(args, manifest, path.resolve().parent)
-    outcome = start_run(journal, chk, flow, values, source, path, base_dirs, provider, tracer, opts)
+    outcome = start_run(journal, chk, flow, values, unit.stored, path, base_dirs, provider, tracer, opts)
     return _report(outcome, tracer, journaled=not args.no_journal)
 
 
@@ -337,20 +340,21 @@ def cmd_resume(args) -> int:
         near = difflib.get_close_matches(args.run_id, known, n=1)
         raise SystemExit(f"no run `{args.run_id}` in {journal.path}" + (f". Did you mean `{near[0]}`?" if near else ""))
 
-    if run["file_path"] and Path(run["file_path"]).exists():
-        now = hashlib.sha256(Path(run["file_path"]).read_text(encoding="utf-8").encode("utf-8")).hexdigest()
-        if now != run["source_hash"]:
-            print(f"note: {run['file_path']} changed since this run started; "
+    if run["file_path"] and Path(run["file_path"]).is_file():
+        try:
+            changed = compile_file(Path(run["file_path"]), parse=_parse).stored != run["source"]
+        except OSError:
+            changed = True
+        if changed:
+            print(f"note: {run['file_path']} (or a file it imports) changed since this run started; "
                   f"resuming with the version the run began with", file=sys.stderr)
 
     def loader(source: str):
-        try:
-            chk = Checker(parse(source))
-        except GanymedeSyntaxError as e:
-            raise SystemExit(f"stored source no longer parses: {e.diag.message}")
-        if any(d.is_error for d in chk.run()):
-            raise SystemExit("stored source has check errors; this run cannot be resumed")
-        return chk
+        unit = compile_stored(source, run["file_path"], parse=_parse)
+        if unit.errors:
+            raise SystemExit("the stored source has errors; this run cannot be resumed:\n\n"
+                             + "\n\n".join(unit.render(d) for d in unit.errors))
+        return unit.chk
 
     decision = True if args.approve else False if args.reject else None
     opts = _run_options(args, manifest, Path.cwd(), rerun=args.rerun, decision=decision)
@@ -412,18 +416,18 @@ def cmd_show(args) -> int:
 def cmd_estimate(args) -> int:
     path = Path(args.file)
     manifest = _manifest(path.resolve().parent)
-    loaded = _load(path)
-    if loaded is None:
+    unit = _load(path)
+    if unit is None:
         return 1
-    program, chk, diags, source = loaded
-    errors = [d for d in diags if d.is_error]
+    program, chk = unit.program, unit.chk
+    errors = unit.errors
     for d in errors:
-        print(render(d, source, str(path)))
+        print(unit.render(d))
         print()
     if errors:
         print("fix the errors above first (see `check`)", file=sys.stderr)
         return 1
-    flows = [d for d in program.decls if isinstance(d, N.FlowDecl)]
+    flows = [d for d in program.decls if isinstance(d, N.FlowDecl) and (args.flow or unit.owns(d))]
     if args.flow:
         names = [f.name for f in flows]
         flows = [f for f in flows if f.name == args.flow]
@@ -475,7 +479,7 @@ def cmd_serve(args) -> int:
 
     journal = _open_journal(args, manifest)
     service = Service(root, journal, manifest, provider_factory=factory, host_settings=_host_settings(manifest, root),
-                      config=cfg, parse_fn=lambda src: parse(src))
+                      config=cfg, parse_fn=_parse)
     problems = service.validate()
     if problems:
         print("not starting:\n  " + "\n  ".join(problems), file=sys.stderr)

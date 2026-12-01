@@ -6,7 +6,10 @@
 
 start: decl*
 
-?decl: type_decl | caps_decl | tool_decl | agent_decl | flow_decl
+?decl: import_decl | type_decl | caps_decl | tool_decl | agent_decl | flow_decl
+
+// `import "lib/tickets.gmd"`: everything that file declares (and imports) becomes part of this program
+import_decl: "import" ESCAPED_STRING
 
 // ---------- types ----------
 type_decl: "type" NAME "=" type_body
@@ -16,7 +19,7 @@ field: NAME ":" union_type
 union_type: variant ("|" variant)*
 variant: type_ref ("(" type_ref ")")?
 type_ref: NAME -> tname
-        | "[" type_ref "]" -> tlist
+        | "[" type_ref ("|" type_ref)* "]" -> tlist     // `[low | high]`: a list whose items are either
 
 // ---------- capabilities ----------
 caps_decl: "caps" NAME "=" cap_list
@@ -49,32 +52,43 @@ budget_item: NAME ":" (QUANTITY | NUMBER)
 // ---------- statements ----------
 block: "{" stmt* "}"
 
-?stmt: let_stmt | assign_stmt | if_stmt | match_stmt | loop_stmt | par_stmt
+?stmt: let_stmt | assign_stmt | if_stmt | match_stmt | loop_stmt | for_stmt | par_stmt
      | within_stmt | return_stmt | fail_stmt | block | expr_stmt
 
-let_stmt: "let" MUT? NAME "=" expr
+let_stmt: "let" MUT? NAME let_type? "=" expr
+let_type: ":" union_type
 assign_stmt: NAME "=" expr
 if_stmt: "if" expr block ("else" block)?
 match_stmt: "match" expr "{" arm* "}"
 arm: pattern "=>" stmt
 pattern: NAME ("(" NAME ")")?
 loop_stmt: "loop" "max" NUMBER block          // `max` is mandatory: unbounded loops don't parse
+for_stmt: "for" NAME "in" expr "max" NUMBER block   // so is a `for`'s: a longer list fails the run
 par_stmt: "par" "{" let_stmt* "}"
 within_stmt: "within" budget block ("on_exceed" block)?
 return_stmt: "return" expr
 fail_stmt: "fail" ESCAPED_STRING
-expr_stmt: expr
+// Only a call can stand alone as a statement (nothing else has an effect). This also keeps `xs[0]` unambiguous:
+// a line starting with `[` can never be a statement of its own.
+expr_stmt: call | await_call
 
 // ---------- expressions ----------
 ?expr: atom
      | expr "==" atom -> eq
      | expr "!=" atom -> neq
 
-?atom: call
+?atom: primary
+     | atom "[" expr "]" -> index              // `xs[0]`: the first item; out of range fails the run
+     | atom "." NAME -> field                  // `xs[0].name`, `f(x).risk`
+
+?primary: call
      | await_call
      | ident
      | ESCAPED_STRING -> string
      | NUMBER -> number
+     | "true" -> true
+     | "false" -> false
+     | "[" (expr ("," expr)*)? "]" -> list_lit
 
 call: NAME "(" (expr ("," expr)*)? ")"
 await_call: ("await" | "effect") call

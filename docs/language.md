@@ -7,7 +7,7 @@ is a bug in one of them, so please report it.
 
 - [Versioning](#versioning)
 - [Files and lexical structure](#files-and-lexical-structure)
-- [Declarations](#declarations): `type`, `caps`, `tool`, `agent`, `flow`
+- [Declarations](#declarations): `import`, `type`, `caps`, `tool`, `agent`, `flow`
 - [Statements](#statements)
 - [Expressions](#expressions)
 - [Types](#types)
@@ -15,7 +15,6 @@ is a bug in one of them, so please report it.
 - [Budgets](#budgets)
 - [Run-time behaviour](#run-time-behaviour)
 - [Diagnostic codes](#diagnostic-codes)
-- [Known gaps](#known-gaps)
 
 ## Versioning
 
@@ -51,7 +50,8 @@ What a version promises:
 
 - Source files end in `.gmd` and are UTF-8. A project is every `.gmd` file under the folder that holds
   `ganymede.toml` (skipping `.ganymede/`, `.git/`, `node_modules/` and `__pycache__/`). Each file is checked
-  on its own: declarations are not shared between files.
+  together with what it imports (see [`import`](#import)); otherwise declarations are not shared between
+  files.
 - Whitespace is insignificant. `// comments` run to the end of the line. There are no block comments.
 - **Names** are letters, digits and `_`, not starting with a digit, and may be dotted: `plan`, `fs.read`,
   `human.approve`, `ticket.urgency`. A dot inside a name is either part of a declared name (`tool fs.read`) or
@@ -59,13 +59,32 @@ What a version promises:
 - **Strings** are double-quoted with JSON escapes (`\n`, `\"`, `\\`, `é`).
 - **Numbers** are `12` or `1.5`. **Quantities**, used only in budgets, are `$0.50` or a number with a unit
   (`30s`, `5min`, `60k`).
-- **Keywords**: `type caps tool agent flow needs idempotent uses tools model within grants let mut if else
-  match loop max par on_exceed return fail await effect`. Keywords cannot be used as names.
+- **Keywords**: `import type caps tool agent flow needs idempotent uses tools model within grants let mut if else
+  match loop for in max par on_exceed return fail await effect true false`. Keywords cannot be used as names.
 
 ## Declarations
 
 A file is a sequence of declarations, in any order. Tools, agents and flows share one namespace; types and
 capability sets each have their own.
+
+### `import`
+
+```
+import "lib/tickets.gmd"
+import "../shared/tools.gmd"
+```
+
+- Brings in **everything** the named file declares, and everything that file imports in turn, as if it were
+  written here. There is no selective import and no prefix: an imported `classify` is called as `classify`.
+- The path is relative to the importing file, uses `/`, and ends in `.gmd`. A missing file, an absolute path
+  or another extension is E070.
+- A file imported more than once (directly or through other files) is read once, so diamonds and cycles are
+  fine. A name declared in two of the files is a duplicate (E003), and the note says which file has the first.
+- Errors in an imported file are reported against that file, and stop the importing file from running.
+- A run keeps every file it was started with in the journal, so resuming it later runs exactly that code even
+  if an imported file has changed since.
+- `gmd run file.gmd FLOW` can run a flow from an imported file. In a project, though, each flow is listed and
+  served once, by the file that declares it.
 
 ### `type`
 
@@ -75,6 +94,7 @@ type Verdict  = approved | rejected(Text)                 // a variant may carry
 type Ticket   = { category: Category, urgency: routine | urgent, summary: Text }   // a record
 type Path     = Text                                      // an alias
 type Steps    = [Text]                                    // a list
+type Levels   = [low | high]                              // a list whose items are either
 ```
 
 - A **union** is `A | B | ...`. Each alternative is a variant name, optionally with a payload `name(Type)`, or
@@ -130,8 +150,8 @@ agent coder(plan: Plan) -> Diff
   - `tools [a, b]`: the tools the model may call.
   - `model NAME`: a model alias (`fast`, `large`, `default`, or any alias in `[models]`) or a model id.
   - `within { ... }`: a budget.
-- The grammar also accepts `= python "module:function"` in place of the prompt, for an agent written in host
-  code. It is reserved: such an agent checks, but calling it fails at run time (see [Known gaps](#known-gaps)).
+- `= python "module:function"` in place of the prompt is reserved for agents written in host code, which
+  language 1 does not have (E067). Put host code in a `tool` and call that instead.
 - The model's answer must match the return type. Invalid answers are retried (`[run] max_retries`) and then
   fail the run.
 
@@ -157,16 +177,18 @@ flow triage(message: Text) -> Text
 | Statement | Meaning |
 |---|---|
 | `let x = e` / `let mut x = e` | Bind a name. Only `mut` bindings can be reassigned. |
+| `let x: T = e` | Bind with a declared type, which `e` must fit (E012). Needed when the value is narrower than what will be assigned later, e.g. `let mut done: [Text] = []`. |
 | `x = e` | Reassign a `mut` binding; the new value must fit its type (E012, E015). |
-| `if e { ... } else { ... }` | `else` is optional. |
-| `match e { variant => stmt, variant(x) => stmt, _ => stmt }` | Must cover every variant, or have `_` (E013). `variant(x)` binds the payload. An arm body is one statement, often a block `{ ... }`. |
-| `loop max N { ... }` | Runs the body at most `N` times. `max N` is required (E020). Leave early with `return` or `fail`. |
+| `if e { ... } else { ... }` | `e` must be a `Bool` (E069). `else` is optional. To branch on variants, use `match`. |
+| `match e { variant => stmt  variant(x) => stmt  _ => stmt }` | Must cover every variant, or have `_` (E013). `variant(x)` binds the payload. An arm body is one statement, often a block `{ ... }`. |
+| `loop max N { ... }` | Runs the body `N` times. `max N` is required (E020). Leave early with `return` or `fail`. |
+| `for x in xs max N { ... }` | Runs the body once per item of the list `xs`, with `x` bound to it. `max N` is required (E020); a list longer than `N` fails the run before the first item. |
 | `par { let a = e1  let b = e2 }` | Runs the bindings concurrently. |
 | `within { budget } { ... } on_exceed { ... }` | A budget for a block, with an optional fallback. |
 | `return e` | Ends the flow with a value that must fit its return type (E012). |
 | `fail "message"` | Ends the run as failed. |
 | `{ ... }` | A nested block, with its own scope. |
-| `e` | An expression for its effect, e.g. `await human.approve(ticket)`. |
+| `f(...)` | A call for its effect, e.g. `await human.approve(ticket)`. Only a call can stand alone as a statement. |
 
 Bindings are block-scoped: a `let` inside `if`, `loop` or `match` is gone after it. Assignment changes the
 binding where it was declared.
@@ -176,8 +198,13 @@ binding where it was declared.
 | Expression | Type |
 |---|---|
 | `"text"` | `Text` |
-| `12`, `1.5` | `Int` (see [Known gaps](#known-gaps)) |
+| `12` | `Int` |
+| `1.5`, `2.0` (with a decimal point) | `Float` |
+| `true`, `false` | `Bool` |
+| `[a, b]`, `[]` | a list of whatever its items are, e.g. `[routine \| urgent]`; `[]` fits any list type |
 | `x`, `x.field.field` | the binding's type, then each field's |
+| `xs[i]` | the item type of the list `xs`. `i` must be an `Int` (E012); it counts from 0, and an index out of range fails the run. |
+| `e.field` | a field of any record-typed expression, e.g. `xs[0].name` or `classify(m).urgency` |
 | `urgent` (a bare variant name) | that variant |
 | `f(a, b)` | the return type of the tool, agent or flow `f` |
 | `await f(...)`, `effect f(...)` | the same as `f(...)` |
@@ -188,6 +215,15 @@ binding where it was declared.
 - `human.approve(value)` is the one built-in. It shows `value` to a person and continues if they approve; a
   rejection fails the run. Without a person available (`gmd serve`, or `gmd run` without a terminal), the run
   **suspends** and is resumed later with the decision.
+- **List built-ins.** Lists are values: nothing changes a list in place, and these return new values.
+
+  | Call | Type | Meaning |
+  |---|---|---|
+  | `list.len(xs)` | `Int` | The number of items. |
+  | `list.append(xs, x)` | a list of both | A new list: `xs` with `x` at the end. |
+  | `list.contains(xs, x)` | `Bool` | Whether any item equals `x`. |
+
+  Built-in names cannot be declared again (E003). An item is `xs[i]` (above).
 - `await` and `effect` are optional markers that make a pause or side effect easy to spot. They do not change
   what the call does.
 - Comparing values that can never be equal is a warning (W004), e.g. `ticket.urgency == urgnet`.
@@ -197,10 +233,15 @@ binding where it was declared.
 Ganymede checks types as **sets of possible variants**. A value of type `routine | urgent` is one of those two;
 `Text` is the set `{Text}`.
 
-- **Primitives**: `Text`, `Int`, `Float`, `Bool`, `Unit`.
+- **Primitives**: `Text`, `Int`, `Float`, `Bool`, `Unit`. `Int` and `Float` are separate: write `2.0` where a
+  `Float` is expected.
 - **Fitting**: a value fits a type when every variant it may have is in the type. `routine` fits
   `routine | urgent`; `routine | urgent` does not fit `urgent`. This is the rule behind E012 for arguments,
   assignments and `return`.
+- **Lists** (`[T]`) fit by their items: `[routine]` fits `[routine | urgent]`, and the empty list `[]` fits
+  every list type. The item type may be a union written in place, `[low | high]`, but its alternatives are
+  type or variant names: a variant with a payload must be declared in a `type` first. `[Level]` and
+  `[low | high]` are the same type when `Level = low | high`.
 - **Narrowing** is done with `match`: inside `rejected(why) => ...`, `why` has the payload type. To pass on a
   value that may be one of several variants, `match` it first.
 - **Aliases and nested unions** are expanded: with `type Verdict = approved | rejected(Text)` and
@@ -258,9 +299,14 @@ capabilities its caller holds, with scopes checked against the actual `path` arg
 
 ## Run-time behaviour
 
-- **A flow's result** is the value of the `return` it reaches. `fail`, a rejected `human.approve`, an invalid
+- **A flow's result** is the value of the `return` it reaches. Every path through a flow must end in `return`
+  or `fail` (E068), unless it returns `Unit`. A path ends when it reaches `return` or `fail`, an `if` whose
+  both branches end, a `match` whose every arm ends, or a `within` whose body (and `on_exceed`, if any) ends.
+  A `loop` or `for` never counts, since it may run out (or the list may be empty). `fail`, a rejected `human.approve`, an invalid
   agent answer after retries, a tool error or a budget breach fail the run.
 - **`loop max N`** runs its body up to `N` times. Falling out of the loop continues with the next statement.
+- **`for x in xs max N`** checks the list's length first: more than `N` items fails the run before any item is
+  processed. `gmd estimate` and budget checks count `N` iterations, so `max` is what bounds cost.
 - **`par`** runs every binding to completion, or until it suspends or fails, before continuing. If several
   fail, the lowest-numbered branch's error is the one reported, so the outcome never depends on timing.
   Branches read the enclosing scope and cannot see each other's results.
@@ -286,7 +332,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E015 | Assignment to a binding not declared `mut`. |
 | E017 | A `match` arm names a variant the value can never be. |
 | E018 | Unknown record field. |
-| E020 | `loop` without `max N`. |
+| E020 | `loop` or `for` without `max N`. |
 | E031 | A tool needs a capability its agent's `uses` does not cover. |
 | E032 | An agent needs a capability the flow does not grant. |
 | E033 | A sub-flow needs a capability the calling flow does not grant. |
@@ -298,22 +344,11 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E063 | A scoped grant covers a tool with no `path` parameter. |
 | E064 | Malformed budget value. |
 | E066 | A flow calls itself, directly or through other flows. |
+| E067 | An agent written in host code (`= python "m:f"`); reserved, not part of language 1. |
+| E068 | A flow that returns a value can reach its end without `return` or `fail`. |
+| E069 | An `if` condition is not a `Bool`. |
+| E070 | An `import` names a file that does not exist, or is not a relative path to a `.gmd` file. |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true. |
 | B001 | A flow's worst case can exceed its budget. |
 | B002 | A `cost` budget is declared but a model has no price. |
-
-## Known gaps
-
-These are things version 1 accepts but does not check yet. Closing one may add a warning, or, if it would
-reject programs that are valid today, wait for a new version.
-
-- **Falling off the end of a flow.** A flow that ends without `return` produces no value, whatever its
-  declared return type. Add a `return` or `fail` on every path, as in the examples.
-- **Number literals are typed `Int`**, including `1.5`. There is no way to write a `Float` literal.
-- **There are no `true` / `false` literals.** `Bool` values come from `==` and `!=`, agents and tools.
-- **`if` does not require a `Bool`.** Any value is accepted as a condition.
-- **No list literals or list operations.** Lists can be passed along but not built or indexed.
-- **Host agents are not implemented.** `agent x(...) -> T = python "m:f"` parses and checks, but calling it
-  fails at run time.
-- **Files are checked one at a time.** There are no imports, so each file declares what it uses.

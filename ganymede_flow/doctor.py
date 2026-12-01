@@ -9,12 +9,10 @@ from pathlib import Path
 from typing import Optional
 
 from . import nodes as N
-from .checker import Checker
 from .effects import MODEL_ALIASES
 from .estimate import missing_prices
 from .host import HostSettings, SubprocessBridge
 from .journal import JOURNAL_FORMAT, file_format
-from .parser import GanymedeSyntaxError
 from .project import Manifest, ManifestError, discover
 
 OK, WARN, FAIL = "ok", "warn", "fail"
@@ -145,17 +143,18 @@ def check_host_tools(program: N.Program, base_dirs, label: str, settings: Option
 
 def check_flow_file(path: Path, parse_fn, root: Path, base_dirs, manifest: Optional[Manifest] = None,
                     settings: Optional[HostSettings] = None) -> list:
-    """Parse and check one .gmd file, then verify its host tools can be imported."""
+    """Parse and check one .gmd file (with its imports), then verify its host tools can be imported."""
+    from .modules import compile_file
     try:
         label = str(path.resolve().relative_to(root.resolve()))
     except ValueError:
         label = str(path)
-    try:
-        program = parse_fn(path.read_text(encoding="utf-8"))
-    except GanymedeSyntaxError as e:
-        return [Check(FAIL, f"{label}: {e.diag.message} (line {e.diag.pos.line})", f"see `gmd check {label}`")]
-    chk = Checker(program)
-    diags = chk.run()
+    unit = compile_file(path, parse=parse_fn)
+    if unit.program is None:
+        d = unit.errors[0]
+        where = f"line {d.pos.line}" if d.pos.file in ("", unit.main) else f"{d.pos.file}, line {d.pos.line}"
+        return [Check(FAIL, f"{label}: {d.message} ({where})", f"see `gmd check {label}`")]
+    program, chk, diags = unit.program, unit.chk, unit.diagnostics
     errors = sum(d.is_error for d in diags)
     warnings = len(diags) - errors
     if errors:
@@ -169,7 +168,8 @@ def check_flow_file(path: Path, parse_fn, root: Path, base_dirs, manifest: Optio
         out.append(Check(WARN, f"{label}: a cost budget needs a price for {', '.join(absent)}",
                          f'add [prices."{absent[0]}"] with input and output (USD per million tokens) to ganymede.toml; '
                          f"until then `run` refuses to start"))
-    return out + check_host_tools(program, base_dirs, label, settings)
+    own = N.Program([d for d in program.decls if unit.owns(d)])      # imported tools are checked in their own file
+    return out + check_host_tools(own, base_dirs, label, settings)
 
 
 def flow_files(root: Path) -> list:

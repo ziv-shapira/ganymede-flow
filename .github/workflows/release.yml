@@ -1,0 +1,146 @@
+name: Release
+# Pushing a tag like v0.8.0 releases that commit: both Python packages go to PyPI, and a GitHub release is
+# created with the wheels, the source archives and the VS Code extension attached. See "Releasing" in README.md.
+run-name: release ${{ github.ref_name }}
+
+on:
+  push:
+    tags: ["v*"]
+
+# Never run two releases at once, and never cancel one halfway through publishing.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check the tag against the code
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: Versions and CHANGELOG match the tag
+        id: check
+        run: python .github/scripts/check_release.py "$GITHUB_REF_NAME" --notes notes.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: notes.md
+
+  test:
+    name: test (Python ${{ matrix.python }})
+    needs: check
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.12", "3.15"]           # oldest and newest supported; CI covers the rest on every push
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . -e cli pytest
+      - run: python -m pytest -ra
+
+  build:
+    name: build the packages and the extension
+    needs: [check, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+
+      # Built from the files as committed: a release is never stamped with a CI build number.
+      - name: Build both Python packages
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build --outdir dist .
+          python -m build --outdir dist cli
+          python -m twine check --strict dist/*
+
+      - name: Install the wheels in a clean environment and run gmd
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install dist/*.whl
+          export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+          cd "$RUNNER_TEMP"
+          gmd --version | tee version.txt
+          grep -qF "gmd $VERSION (ganymede-flow $VERSION)" version.txt
+          gmd new smoke-app
+          cd smoke-app
+          gmd check
+          gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
+
+      - name: Package the VS Code extension
+        working-directory: editors/vscode
+        run: |
+          npm install --no-audit --no-fund
+          npx --yes @vscode/vsce@3 package --no-dependencies --out "ganymede-vscode-${{ needs.check.outputs.version }}.vsix"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: python-packages
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vscode-extension
+          path: editors/vscode/*.vsix
+          if-no-files-found: error
+
+  pypi:
+    name: publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    # Trusted publishing: no API token is stored anywhere. PyPI trusts this workflow, in this repository, running
+    # in this environment (set up once per project on PyPI; see README.md). Add required reviewers to the
+    # environment on GitHub to make every release wait for a click.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/ganymede-flow/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: python-packages
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    name: create the GitHub release
+    needs: [check, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: out/
+      - name: Create the release with the packages and the extension attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "Ganymede ${{ needs.check.outputs.version }}" \
+            --notes-file out/release-notes/notes.md \
+            out/python-packages/* out/vscode-extension/*.vsix
