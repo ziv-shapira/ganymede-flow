@@ -13,7 +13,7 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
-## 0.9.0 - unreleased
+## 0.9.0 - 2026-12-02
 
 **Language version 2.** Projects choose it with `language = "2"` in `ganymede.toml`, and `gmd new` now writes
 it. Language 1 projects are unchanged and keep working. Moving a project to 2 needs only renaming anything
@@ -33,6 +33,9 @@ compatible; their additions are optional.
 - New checker codes: E071 (`try` with nothing to catch), E072 (`and`/`or`/`not` on a non-Bool) and E073
   (ordering two values that are not both Int or both Float).
 - `gmd show` prints the reason given with a rejection, and marks steps whose failure a `try` caught.
+- **Windows**: `gmd run` with stdin redirected from `NUL` (Task Scheduler, services, CI) no longer crashes with
+  `EOFError` at `human.approve`. Windows reports `NUL` as a console, so `gmd` asked and got no answer; now the
+  run suspends, to be answered with `gmd resume`. With `--no-journal` it fails with a clear message instead.
 
 ## 0.8.2 - 2026-12-01
 
