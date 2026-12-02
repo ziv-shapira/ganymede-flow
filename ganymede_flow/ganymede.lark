@@ -73,9 +73,21 @@ fail_stmt: "fail" ESCAPED_STRING
 expr_stmt: call | await_call
 
 // ---------- expressions ----------
-?expr: atom
-     | expr "==" atom -> eq
-     | expr "!=" atom -> neq
+// Loosest to tightest: `or`, `and`, `not`, then comparisons, then field and index access.
+?expr: or_expr
+?or_expr: and_expr
+        | or_expr "or" and_expr -> or_
+?and_expr: not_expr
+         | and_expr "and" not_expr -> and_
+?not_expr: cmp
+         | "not" not_expr -> not_
+?cmp: atom
+    | cmp "==" atom -> eq
+    | cmp "!=" atom -> neq
+    | cmp "<" atom -> lt
+    | cmp "<=" atom -> le
+    | cmp ">" atom -> gt
+    | cmp ">=" atom -> ge
 
 ?atom: primary
      | atom "[" expr "]" -> index              // `xs[0]`: the first item; out of range fails the run
@@ -89,6 +101,8 @@ expr_stmt: call | await_call
      | "true" -> true
      | "false" -> false
      | "[" (expr ("," expr)*)? "]" -> list_lit
+     | "try" (call | await_call) -> try_call   // the call's failure becomes `ok(T) | failed(Error)`
+     | "(" expr ")"                             // grouping: `(a or b) and c`
 
 call: NAME "(" (expr ("," expr)*)? ")"
 await_call: ("await" | "effect") call

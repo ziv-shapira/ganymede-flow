@@ -13,6 +13,29 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 0.9.0 - 2026-12-02
+
+New language features, added to language version 1. `and`, `or`, `not` and `try` are now keywords and `Error`
+is a built-in type, so a `.gmd` file that uses any of them as a name must rename it. The journal format (1),
+the HTTP API (1) and the Python API stay compatible; their additions are optional.
+
+- **Failures you can handle**: `try f(x)` turns an agent answer that stays invalid, a failing tool,
+  a rejected `human.approve` or a `fail` in a called flow into `ok(value) | failed(Error)`, which `match` makes
+  you handle. Budget breaches, provider errors and capability violations are never caught. A caught failure
+  is journaled, so a resumed run takes the same path.
+- **Reviews with feedback**: `human.review(value)` returns `approved | rejected(Text)`, so a flow
+  can act on a person's reason (for example, revise a draft) instead of stopping. Give the reason with
+  `gmd resume RUN --reject "reason"`, `{"approved": false, "reason": "..."}` on `POST /runs/RUN/approve`, or
+  `resume(..., approve=False, reason="...")`.
+- **Conditions**: `and`, `or`, `not`, `<`, `<=`, `>`, `>=` and `( )`, so a flow can write
+  `if review.score >= 0.8 and not draft.empty`.
+- New checker codes: E071 (`try` with nothing to catch), E072 (`and`/`or`/`not` on a non-Bool) and E073
+  (ordering two values that are not both Int or both Float).
+- `gmd show` prints the reason given with a rejection, and marks steps whose failure a `try` caught.
+- **Windows**: `gmd run` with stdin redirected from `NUL` (Task Scheduler, services, CI) no longer crashes with
+  `EOFError` at `human.approve`. Windows reports `NUL` as a console, so `gmd` asked and got no answer; now the
+  run suspends, to be answered with `gmd resume`. With `--no-journal` it fails with a clear message instead.
+
 ## 0.8.2 - 2026-12-01
 
 - **Windows**: a `.gmd` file saved with a UTF-8 byte-order mark (as older Notepad and PowerShell 5.1 do) no

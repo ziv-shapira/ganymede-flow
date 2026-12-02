@@ -126,6 +126,7 @@ class Unit:
         return True
 
 
+
 def _compile(main: str, path: Optional[Path], read: Callable, parse: Optional[Callable]) -> Unit:
     from .parser import GanymedeSyntaxError, parse as default_parse
     parse = parse or default_parse
@@ -182,6 +183,7 @@ def _read(p: Path) -> Optional[str]:
     """A .gmd file's text. `utf-8-sig` drops the byte-order mark some Windows editors (and PowerShell 5.1)
     write at the start of UTF-8 files, which would otherwise be a syntax error on line 1."""
     return p.read_text(encoding="utf-8-sig") if p.is_file() else None
+
 
 
 def compile_file(path, parse: Optional[Callable] = None) -> Unit:

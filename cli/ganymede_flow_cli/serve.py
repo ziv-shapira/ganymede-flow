@@ -218,9 +218,10 @@ class Service:
                                + "; ".join(d.message for d in unit.errors))
         return unit.chk
 
-    def _run_resume(self, run_id, decision, who, rerun) -> None:
-        resume_run(self.journal, run_id, self._loader, self.provider_factory(), Tracer(enabled=False),
-                   self._opts(decision=decision, decision_source=who, rerun=rerun))
+    def _run_resume(self, run_id, decision, who, rerun, reason=None) -> None:
+        resume_run(self.journal, run_id, self._loader, self.provider_factory(),
+                   Tracer(enabled=False),
+                   self._opts(decision=decision, decision_source=who, rerun=rerun, reason=reason))
 
     def _submit(self, run_id: str, fn: Callable) -> None:
         with self._lock:
@@ -254,7 +255,8 @@ class Service:
         if run["status"] == "suspended":
             pending = self.journal.pending_step(run_id)
             if pending:
-                out["awaiting"] = {"step": pending["step"], "kind": "approval",
+                out["awaiting"] = {"step": pending["step"],
+                                   "kind": "review" if pending["name"] == "human.review" else "approval",
                                    "asking": to_jsonable((loads(pending["input"]) or {}).get("value"))}
         return out
 
@@ -263,7 +265,7 @@ class Service:
         out["steps"] = [{"step": r["step"], "kind": r["kind"], "name": r["name"], "status": r["status"],
                          "tokens_in": r["tokens_in"], "tokens_out": r["tokens_out"], "cost_micro_usd": r["cost"],
                          "duration_ms": r["duration_ms"], "sub": r["sub"],
-                         "error": r["error"] if r["status"] in ("error", "breach") else None}
+                         "error": r["error"] if r["status"] in ("error", "breach", "caught") else None}
                         for r in self.journal.steps(run_id)]
         return out
 
@@ -273,7 +275,7 @@ class Service:
                 for r in self.journal.list_runs(status, max(1, min(int(limit), 500)))]
 
     # ---------------------------------------------------------------- approvals and resumes
-    def approve(self, run_id: str, approved: bool, who: str) -> dict:
+    def approve(self, run_id: str, approved: bool, who: str, reason: Optional[str] = None) -> dict:
         if self.journal.get_run(run_id) is None:
             raise ServiceError(404, "unknown_run", f"no run `{run_id}`")
         with self._lock:
@@ -284,7 +286,8 @@ class Service:
                 raise ServiceError(409, "not_awaiting_approval",
                                    f"run `{run_id}` is `{run['status']}`, not waiting for an approval")
             self.journal.set_status(run_id, "queued")
-            self._submit(run_id, lambda: self._run_resume(run_id, bool(approved), f"http:{who}", False))
+            self._submit(run_id, lambda: self._run_resume(run_id, bool(approved), f"http:{who}", False,
+                                                          None if approved else reason))
         return self.summary(run_id)
 
     def resume(self, run_id: str, who: str, rerun: bool = False) -> dict:

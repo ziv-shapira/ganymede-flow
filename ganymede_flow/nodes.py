@@ -183,6 +183,35 @@ class Eq:
     pos: Pos = NOPOS
 
 
+# ---- boolean operators, ordering comparisons, try ----
+@dataclass
+class BoolOp:
+    op: str                            # "and" | "or"; the right side runs only when it decides the result
+    left: object
+    right: object
+    pos: Pos = NOPOS
+
+
+@dataclass
+class Not:
+    operand: object
+    pos: Pos = NOPOS
+
+
+@dataclass
+class Compare:
+    op: str                            # "<" | "<=" | ">" | ">="
+    left: object
+    right: object
+    pos: Pos = NOPOS
+
+
+@dataclass
+class Try:
+    call: object                       # the Call whose failure becomes a value: ok(T) | failed(Error)
+    pos: Pos = NOPOS
+
+
 # ---------- statements ----------
 @dataclass
 class Let:

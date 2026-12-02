@@ -10,9 +10,13 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional
 
 from . import nodes as N
-from .errors import BudgetExceeded, FlowFail, RuntimeFlowError
+import operator
+
+from .errors import BudgetExceeded, FlowFail, RuntimeFlowError, failure_of
 from .trace import Tracer
 from .values import Variant
+
+_COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
 
 
 class _Return(Exception):
@@ -165,10 +169,11 @@ class Interpreter:
         if n == 0:
             return
         token = self.fx.par_begin(n)
-        depth, stack = self.tracer.depth, list(self.flow_stack)
+        depth, stack, catching = self.tracer.depth, list(self.flow_stack), self.catching
 
         def work(i: int):
             self._tl.stack = list(stack)
+            self._tl.catching = catching               # a `par` inside `try`: its branches' failures are caught
             self.tracer.depth = depth
             with self.fx.branch(token, i):
                 return self.eval(s.lets[i].value, scope)
@@ -239,7 +244,50 @@ class Interpreter:
         if isinstance(e, N.Eq):
             same = self.eval(e.left, scope) == self.eval(e.right, scope)
             return (not same) if e.negate else same
+        if isinstance(e, N.BoolOp):                    # the right side runs only when it decides the result
+            left = self._bool(self.eval(e.left, scope), e)
+            if left == (e.op == "or"):
+                return left
+            return self._bool(self.eval(e.right, scope), e)
+        if isinstance(e, N.Not):
+            return not self._bool(self.eval(e.operand, scope), e)
+        if isinstance(e, N.Compare):
+            a, b = self.eval(e.left, scope), self.eval(e.right, scope)
+            if isinstance(a, bool) or isinstance(b, bool) or not isinstance(a, (int, float)) \
+                    or not isinstance(b, (int, float)):
+                raise RuntimeFlowError(f"line {e.pos.line}: `{e.op}` needs numbers, got {a!r} and {b!r}")
+            return _COMPARE[e.op](a, b)
+        if isinstance(e, N.Try):
+            return self.eval_try(e, scope)
         raise RuntimeFlowError(f"unsupported expression {type(e).__name__}")
+
+    @staticmethod
+    def _bool(v, e) -> bool:
+        if not isinstance(v, bool):                    # the checker (E072) makes this unreachable
+            raise RuntimeFlowError(f"line {e.pos.line}: expected a Bool, got {v!r}")
+        return v
+
+    # ---------- try ----------
+    @property
+    def catching(self) -> int:
+        """How many `try` expressions are being evaluated on this thread. While it is above 0, a step that fails
+        in a way `try` catches is journaled as that outcome ("caught"), so a resume replays the failure."""
+        return getattr(self._tl, "catching", 0)
+
+    def eval_try(self, e: N.Try, scope: Scope) -> Variant:
+        self._tl.catching = self.catching + 1
+        try:
+            value = self.eval(e.call, scope)
+        except Exception as err:  # noqa: BLE001  (failure_of decides; everything else is re-raised)
+            caught = failure_of(err)
+            if caught is None:
+                raise
+            kind, message = caught
+            self.tracer.note(f"↳ try caught {kind}: {message[:120]}")
+            return Variant("failed", {"kind": Variant(kind), "message": message})
+        finally:
+            self._tl.catching -= 1
+        return Variant("ok", value)
 
     @staticmethod
     def list_call(c: N.Call, args: list) -> Any:
@@ -273,6 +321,9 @@ class Interpreter:
         if c.name == "human.approve":
             self.fx.human_approve(args[0] if args else None)
             return None
+        if c.name == "human.review":
+            approved, reason = self.fx.human_review(args[0] if args else None)
+            return Variant("approved") if approved else Variant("rejected", reason or "")
         if c.name.startswith("list."):
             return self.list_call(c, args)
         decl = self.chk.callables.get(c.name)

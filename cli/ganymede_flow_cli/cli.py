@@ -97,7 +97,8 @@ def _missing_file_hint(path: Path) -> str:
 
 
 def _parse(source: str):
-    return parse(source)            # looked up on each call, so tests can substitute `cli.parse`
+    # looked up on each call, so tests can substitute `cli.parse`
+    return parse(source)
 
 
 def _load(path: Path, out=None):
@@ -271,7 +272,7 @@ def _report(outcome, tracer: Tracer, journaled: bool) -> int:
         print(f"\n⏸ suspended: {o.message}", file=sys.stderr)
         print(f"  asking about: {short(o.value, 100)}", file=sys.stderr)
         if journaled:
-            print(f"  resume with:  {p} resume {o.run_id} --approve    (or --reject)", file=sys.stderr)
+            print(f"  resume with:  {p} resume {o.run_id} --approve    (or --reject \"reason\")", file=sys.stderr)
         else:
             print("  journaling is off, so this run cannot be resumed; rerun with --yes or without --no-journal",
                   file=sys.stderr)
@@ -356,8 +357,9 @@ def cmd_resume(args) -> int:
                              + "\n\n".join(unit.render(d) for d in unit.errors))
         return unit.chk
 
-    decision = True if args.approve else False if args.reject else None
-    opts = _run_options(args, manifest, Path.cwd(), rerun=args.rerun, decision=decision)
+    decision = True if args.approve else False if args.reject is not None else None
+    reason = args.reject or None                    # `--reject "why"`; `human.review` hands it to the flow
+    opts = _run_options(args, manifest, Path.cwd(), rerun=args.rerun, decision=decision, reason=reason)
     tracer = Tracer(enabled=not args.quiet)
     outcome = resume_run(journal, args.run_id, loader, _provider(args), tracer, opts)
     return _report(outcome, tracer, journaled=True)
@@ -401,14 +403,19 @@ def cmd_show(args) -> int:
                   f"{r['duration_ms'] or 0:>7}")
         else:
             print(f"         └ tool {r['name']:<12} {r['status']:<8} {short(loads(r['input']), 40)}")
-        if r["status"] in ("error", "breach") and r["error"]:
+        if r["status"] in ("error", "breach", "caught") and r["error"]:
             text = r["error"]
-            if r["status"] == "breach":
+            if r["status"] in ("breach", "caught"):
                 try:
-                    text = json.loads(text)["message"]
+                    rec = json.loads(text)
+                    text = (f"caught by try ({rec['kind']}): " if r["status"] == "caught" else "") + rec["message"]
                 except (ValueError, KeyError, TypeError):
                     pass
             print(f"        ! {text[:110]}")
+        if r["sub"] == 0 and r["kind"] == "human" and r["status"] == "ok":
+            decision = loads(r["output"]) or {}
+            if decision.get("reason"):
+                print(f"        reason: {short(decision['reason'], 100)}")
     return 0
 
 
@@ -574,8 +581,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("resume", help="continue a suspended, failed or interrupted run")
     s.add_argument("run_id")
     g = s.add_mutually_exclusive_group()
-    g.add_argument("--approve", action="store_true", help="answer a pending human.approve with yes")
-    g.add_argument("--reject", action="store_true", help="answer a pending human.approve with no")
+    g.add_argument("--approve", action="store_true", help="answer a pending human.approve / human.review with yes")
+    g.add_argument("--reject", nargs="?", const="", default=None, metavar="REASON",
+                   help="answer it with no, optionally saying why (human.review hands the reason to the flow)")
     s.add_argument("--rerun", action="store_true",
                    help="re-execute a tool call that may already have run (its side effects may repeat)")
     s.add_argument("--mock", metavar="FILE", help="scripted responses (replayed steps are skipped automatically)")

@@ -12,7 +12,7 @@ class ScaffoldError(Exception):
 
 MANIFEST = '''[project]
 name = @NAME@
-language = "1"             # the Ganymede language version these .gmd files are written in
+language = "@LANGUAGE@"             # the Ganymede language version these .gmd files are written in
 
 [run]
 journal = ".ganymede/journal.db"
@@ -127,9 +127,10 @@ GITIGNORE = ".ganymede/\n__pycache__/\n*.pyc\n"
 
 
 def render_files(name: str) -> dict:
+    from .project import LANGUAGE_DEFAULT
     quoted = json.dumps(name)
     return {
-        "ganymede.toml": MANIFEST.replace("@NAME@", quoted),
+        "ganymede.toml": MANIFEST.replace("@NAME@", quoted).replace("@LANGUAGE@", LANGUAGE_DEFAULT),
         "src/main.gmd": MAIN_FLOW,
         "mock.json": json.dumps(MOCK, indent=2) + "\n",
         "README.md": README.replace("@NAME@", name),

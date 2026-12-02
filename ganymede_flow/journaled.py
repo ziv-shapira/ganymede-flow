@@ -18,30 +18,32 @@ Recovery rules for an effect that did not finish:
   * human approval  still pending: wait for a decision
   * budget breach   recorded as the step's outcome ("breach") and re-raised on replay, with the spend it
                     had already caused, so a run never depends on timing to decide where a limit trips
+  * caught failure  a step that failed inside `try` is recorded as "caught" with the failure the
+                    flow saw, and that failure is raised again on replay, so the flow takes the same path
 """
 from __future__ import annotations
 
 import json
-import sys
 import threading
 import time
 from contextlib import ExitStack, contextmanager
 from typing import Any, Optional
 
-from .effects import Effects, LiveEffects
-from .errors import AmbiguousEffect, BudgetExceeded, FlowFail, ReplayMismatch, Suspended
+from .effects import Effects, LiveEffects, NoOneThere, declined_message
+from .errors import AmbiguousEffect, BudgetExceeded, FlowFail, RecordedFailure, ReplayMismatch, Suspended, failure_of
 from .journal import Journal, digest, loads
 from .trace import Tracer
-from .values import render
 
 
 class JournaledEffects(Effects):
     def __init__(self, inner: LiveEffects, journal: Journal, run_id: str, tracer: Tracer, *,
-                 rerun: bool = False, decision: Optional[bool] = None, decision_source: str = "resume flag"):
+                 rerun: bool = False, decision: Optional[bool] = None, decision_source: str = "resume flag",
+                 reason: Optional[str] = None):
         self.inner, self.j, self.run_id, self.tracer = inner, journal, run_id, tracer
         self.rerun = rerun                  # allow re-executing tool calls that may have run already
         self.decision = decision            # True/False from `resume --approve/--reject`, else None
         self.decision_source = decision_source   # who decided, recorded with the decision (audit)
+        self.reason = reason                # why, for a rejection (recorded; `human.review` returns it)
         self.interp = None                  # set by the runner; used to label steps with their flow
         self.replayed = 0
         self._tl = threading.local()        # per-thread step counter and current step (par branches)
@@ -92,12 +94,13 @@ class JournaledEffects(Effects):
         row = self.j.get_step(self.run_id, step)
         done = row is not None and row["status"] == "ok"
         breach = row is not None and row["status"] == "breach"
-        if (done or breach) and (row["kind"], row["name"], row["input_hash"]) != (kind, name, h):
+        caught = row is not None and row["status"] == "caught"
+        if (done or breach or caught) and (row["kind"], row["name"], row["input_hash"]) != (kind, name, h):
             raise ReplayMismatch(
                 f"step {step}: the journal recorded {row['kind']} `{row['name']}` with different input than "
                 f"this run now produces for {kind} `{name}`. The flow or a host tool behaved "
                 f"non-deterministically; this run cannot be resumed safely.")
-        return {"step": step, "hash": h, "row": row, "done": done, "breach": breach,
+        return {"step": step, "hash": h, "row": row, "done": done, "breach": breach, "caught": caught,
                 "input": input_value, "kind": kind, "name": name}
 
     def _account(self, row: dict) -> None:
@@ -110,6 +113,18 @@ class JournaledEffects(Effects):
     def _raise_breach(self, p: dict):
         self._account(p["row"])
         raise BudgetExceeded.from_record(json.loads(p["row"]["error"]))
+
+    def _raise_caught(self, p: dict):
+        """A failure a `try` caught last time: the same failure again, so the flow takes the same path."""
+        with self._lock:
+            self.replayed += 1
+        self._account(p["row"])
+        rec = json.loads(p["row"]["error"])
+        self.tracer.replayed(p["kind"], p["name"], f"failed ({rec['kind']})")
+        raise RecordedFailure(rec["kind"], rec["message"])
+
+    def _catching(self) -> bool:
+        return getattr(self.interp, "catching", 0) > 0
 
     def _replay(self, p: dict, shown: Any = None) -> Any:
         with self._lock:
@@ -154,7 +169,11 @@ class JournaledEffects(Effects):
             self.j.mark_breach(self.run_id, step, e.to_record(), *spent())
             raise
         except BaseException as e:          # includes KeyboardInterrupt: the step is then "error" and resumable
-            self.j.mark_error(self.run_id, step, f"{type(e).__name__}: {e}")
+            caught = failure_of(e) if self._catching() and isinstance(e, Exception) else None
+            if caught is not None:          # a `try` will turn this into a value: that is the step's outcome
+                self.j.mark_caught(self.run_id, step, {"kind": caught[0], "message": caught[1]}, *spent())
+            else:
+                self.j.mark_error(self.run_id, step, f"{type(e).__name__}: {e}")
             raise
         self.j.finish(self.run_id, step, value, *spent())
         return value
@@ -164,6 +183,8 @@ class JournaledEffects(Effects):
         p = self._prepare("agent", agent.name, args)
         if p["breach"]:
             self._raise_breach(p)
+        if p["caught"]:
+            self._raise_caught(p)
         if p["done"]:
             return self._replay(p)
         return self._run(p, lambda: self.inner.call_agent(agent, args))
@@ -172,38 +193,55 @@ class JournaledEffects(Effects):
         p = self._prepare("tool", tool.name, args)
         if p["breach"]:
             self._raise_breach(p)
+        if p["caught"]:
+            self._raise_caught(p)
         if p["done"]:
             return self._replay(p)
         return self._run(p, lambda: self.inner.call_tool(tool, args, held, holder))
 
     def human_approve(self, value: Any) -> None:
-        p = self._prepare("human", "human.approve", {"value": value})
+        approved, reason = self._decide("human.approve", value)
+        if not approved:
+            raise FlowFail(declined_message(reason), kind="declined")
+
+    def human_review(self, value: Any) -> tuple:
+        return self._decide("human.review", value)
+
+    def _decide(self, name: str, value: Any) -> tuple:
+        """A person's decision on `value`: (approved, reason), journaled, replayed, or waited for."""
+        p = self._prepare("human", name, {"value": value})
         if p["done"]:
             out = loads(p["row"]["output"])
             self._replay(p, shown="approved" if out["approved"] else "rejected")
-            if not out["approved"]:
-                raise FlowFail("human declined")
-            return
+            return bool(out["approved"]), out.get("reason")
 
         inner, row = self.inner, p["row"]
+        reason = None
         if inner.auto_yes:
             approved, source = True, "auto (--yes)"
         elif row is not None and row["status"] == "pending" and self.decision is not None:
             approved, source = self.decision, self.decision_source
-        elif inner.interactive:
-            with self._prompt_lock:         # one question at a time, even from parallel branches
-                print("\nApproval requested:\n" + render(value)[:800], file=sys.stderr)
-                approved = inner.input_fn("Approve? [y/N] ").strip().lower() in ("y", "yes")
-            source = "prompt"
+            reason = None if approved else self.reason
         else:
-            self.j.pend(self.run_id, p["step"], "human", "human.approve", self._flow(), p["hash"], p["input"])
-            raise Suspended(self.run_id, p["step"], value)
+            answer = None
+            if inner.interactive:
+                with self._prompt_lock:     # one question at a time, even from parallel branches
+                    try:
+                        answer = inner.ask_person(value, ask_reason=name == "human.review")
+                    except NoOneThere:      # stdin claimed a console but gave no answer (e.g. NUL on Windows)
+                        inner.interactive = False
+            if answer is None:              # nobody to ask: wait for a decision from resume / the API
+                self.j.pend(self.run_id, p["step"], "human", name, self._flow(), p["hash"], p["input"])
+                raise Suspended(self.run_id, p["step"], value)
+            (approved, reason), source = answer, "prompt"
 
-        self.j.record(self.run_id, p["step"], "human", "human.approve", self._flow(), p["hash"], p["input"],
-                      {"approved": approved, "source": source})
-        self.tracer.note(f"human.approve → {'approved' if approved else 'rejected'} · {source}")
-        if not approved:
-            raise FlowFail("human declined")
+        out = {"approved": approved, "source": source}
+        if reason:
+            out["reason"] = reason
+        self.j.record(self.run_id, p["step"], "human", name, self._flow(), p["hash"], p["input"], out)
+        self.tracer.note(f"{name} → {'approved' if approved else 'rejected'} · {source}"
+                         + (f" · {reason}" if reason else ""))
+        return approved, reason
 
     # ------------------------------------------------------------------ recorder (used by LiveEffects)
     def _cur(self) -> str:

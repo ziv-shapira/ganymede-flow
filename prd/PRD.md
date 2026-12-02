@@ -1,0 +1,287 @@
+# Ganymede — Product Requirements Document
+
+| | |
+|---|---|
+| **Status** | Living document — source of truth for *what* Ganymede is and *why* |
+| **Current release** | 0.9.0 (2026-12-02) |
+| **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
+| **Last updated** | 2026-12-02 |
+
+## How to use this document
+
+This PRD is the single source of truth for Ganymede's product scope: the problem, the users, the
+requirements, the guarantees and what is deliberately out of scope. Detailed *specifications* live in the
+reference docs and are authoritative for their own detail:
+
+| Topic | Authoritative spec |
+|---|---|
+| Language syntax, types, capabilities, budgets, diagnostic codes | [docs/language.md](../docs/language.md) |
+| Run journal format and compatibility | [docs/journal.md](../docs/journal.md) |
+| Python API | [docs/python-api.md](../docs/python-api.md) |
+| HTTP API (`gmd serve`) | [docs/http-api.md](../docs/http-api.md) |
+| Security model and known limits | [docs/security.md](../docs/security.md) |
+| Development and release process | [CONTRIBUTING.md](../CONTRIBUTING.md) |
+| What shipped when | [CHANGELOG.md](../CHANGELOG.md) |
+
+**Rules for keeping it true**
+
+1. A change that adds, removes or changes a requirement here updates this file in the same pull request.
+2. If this PRD and a reference doc disagree about *scope or intent*, this PRD wins; about *detail*, the reference
+   doc wins. Either way the disagreement is a bug: fix one of them.
+3. Requirement IDs (`R-LANG-3`, …) are stable. Retire an ID by marking it **Removed** with the release; never
+   reuse it.
+4. Status values: **Shipped** (in a release), **Built** (on `main`, in the next release's `unreleased` CHANGELOG
+   section), **Planned** (agreed, not built), **Proposed** (under discussion).
+
+---
+
+## 1. Problem
+
+Teams building LLM-based automations hit the same wall when moving from a prototype to production:
+
+- **Untyped outputs.** Model answers are free text; downstream code breaks on malformed or unexpected answers.
+- **Uncontrolled authority.** An agent with tools can do anything its process can do; there is no way to prove,
+  before running, what a workflow is allowed to touch.
+- **Unbounded cost.** Loops and retries can spend arbitrary money and time, and nobody knows the worst case
+  up front.
+- **Fragile long-running work.** Workflows that need a person's sign-off may wait hours or days; a crash or
+  restart loses progress or repeats side effects.
+- **Opaque runs.** It is hard to see afterward what a run did, which model calls it made and why it stopped.
+
+General-purpose code plus an agent framework can solve each of these, but only through discipline that is not
+checked by any tool.
+
+## 2. Product vision
+
+**Typed agent workflows you can put into production.**
+
+Ganymede is a small, purpose-built language (`.gmd`) and runtime in which these properties are *checked by
+the tool*, not left to discipline:
+
+- agents have typed signatures and their answers are validated,
+- control flow is ordinary, readable code,
+- capabilities are declared and proven to only shrink before anything runs,
+- budgets are hard limits with a known worst case,
+- every run is journaled, so it can pause for a person and resume later — even after a crash — without
+  redoing finished work.
+
+## 3. Target users
+
+| Persona | Needs |
+|---|---|
+| **Workflow author** (developer writing `.gmd` flows) | Fast feedback like a compiler, editor support, local runs without an API key, clear errors with stable codes. |
+| **Tool author** (writes Python/TypeScript functions the flows call) | Plain functions, no framework; clear declaration of the authority a tool needs. |
+| **Application developer** (embeds flows in a Python app) | A small, stable Python API with the same guarantees as the CLI. |
+| **Operator** (runs `gmd serve` for a team or service) | HTTP API, webhooks, schedules, tokens with least privilege, durable journal, safe upgrades. |
+| **Approver** (a person signing off on a step) | A way to approve or reject a paused run that grants no other power. |
+
+## 4. Goals and non-goals
+
+### Goals
+
+- G1. Catch workflow mistakes (names, types, unhandled cases, unbounded loops, capability violations, missing
+  returns) **before** a run starts.
+- G2. Make the authority of every agent and tool explicit, statically checked, and enforced at run time where the
+  platform allows.
+- G3. Make cost, time, call and token limits **hard**, with the worst case visible before spending anything.
+- G4. Make runs **durable**: suspend for humans, survive crashes, resume by replay.
+- G5. Keep stable interfaces stable: language version, journal format, Python API, HTTP API.
+- G6. Be easy to adopt: `pip install`, `gmd new`, a mock mode that needs no API key, `gmd doctor`.
+
+### Non-goals
+
+- NG1. A general-purpose programming language. Host logic belongs in tools written in Python or TypeScript.
+- NG2. A visual/no-code workflow builder.
+- NG3. A hardened sandbox for **malicious** code. The Python sandbox stops honest code from overreaching;
+  untrusted code must run in a container or VM (see [security.md](../docs/security.md)).
+- NG4. A hosted service, TLS termination, rate limiting or CORS in `gmd serve`; put a reverse proxy in front.
+- NG5. Agents implemented in host code (`agent … = python "m:f"`) in language 1 (reserved, E067).
+
+## 5. Requirements
+
+### 5.1 Language (`.gmd`) — spec: [language.md](../docs/language.md)
+
+| ID | Requirement | Status |
+|---|---|---|
+| R-LANG-1 | Declarations: `import`, `type`, `caps`, `tool`, `agent`, `flow`, in any order. | Shipped 0.8.0 |
+| R-LANG-2 | Types: `Text`, `Int`, `Float`, `Bool`, `Unit`; unions with optional payloads; records; lists `[T]`; aliases. Types are checked as sets of variants. | Shipped 0.8.0 |
+| R-LANG-3 | Statements: `let`/`let mut`/typed `let`, assignment, `if`/`else` (Bool only), exhaustive `match`, `loop max N`, `for x in xs max N`, `par`, `within … on_exceed`, `return`, `fail`, blocks. | Shipped 0.8.0 |
+| R-LANG-4 | Every loop must be bounded (`max N` required). | Shipped 0.8.0 |
+| R-LANG-5 | Built-ins: `human.approve(value)`; `list.len`, `list.append`, `list.contains`. Built-in names cannot be redeclared. | Shipped 0.8.0 |
+| R-LANG-6 | `import "rel/path.gmd"` brings in everything from that file; diamonds and cycles allowed; errors reported against the right file. | Shipped 0.8.0 |
+| R-LANG-7 | Agent prompts interpolate only parameters (`{name}`, `{name.field}`). | Shipped 0.8.0 |
+| R-LANG-8 | Language versioning: a project declares `language = "1"`; within a version valid programs stay valid and keep their meaning; breaking changes need a new version; the previous version stays supported for ≥1 minor release after a new one ships. | Shipped 0.8.0 |
+| R-LANG-9 | Source files are UTF-8; a UTF-8 BOM is accepted. | Shipped 0.8.2 |
+| R-LANG-10 | `and`, `or`, `not` and `try` are keywords and `Error` is a built-in type, in language version 1 (a deliberate break while there are no users; see §9). | Shipped 0.9.0 |
+| R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
+| R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
+| R-LANG-13 | `human.review(value)` returns `approved \| rejected(Text)`; a rejection, with the person's reason, is a value rather than a failure. | Shipped 0.9.0 |
+
+### 5.2 Checker — spec: [language.md § Diagnostic codes](../docs/language.md#diagnostic-codes)
+
+| ID | Requirement | Status |
+|---|---|---|
+| R-CHK-1 | Report every problem with a **stable** code (E = error, W = warning, B = budget warning). Codes are never reused; message text may change. | Shipped 0.8.0 |
+| R-CHK-2 | Detect unknown names/types/fields, type mismatches, wrong arity, non-exhaustive `match`, unbounded loops, self-recursive flows, missing `return`, non-Bool `if`. | Shipped 0.8.0 |
+| R-CHK-3 | Prove capability narrowing: tool ⊆ agent `uses` ⊆ flow `grants` ⊆ caller `grants` (E031–E034); scopes only on grants (E062) and only where enforceable (E063). | Shipped 0.8.0 |
+| R-CHK-4 | Warn on least-privilege violations (W001) and impossible comparisons (W004). | Shipped 0.8.0 |
+| R-CHK-5 | Warn when a flow's worst case can exceed its budget (B001) or a cost budget lacks prices (B002). | Shipped 0.8.0 |
+| R-CHK-6 | `match` on a `try` or `human.review` value must cover both outcomes (E013); `try` with nothing to catch is E071; non-Bool operands of `and`/`or`/`not` are E072; mismatched ordering comparisons are E073. | Shipped 0.9.0 |
+
+### 5.3 Agents and models
+
+| ID | Requirement | Status |
+|---|---|---|
+| R-AGT-1 | An agent's return type is sent to the model as JSON Schema; answers are validated and invalid answers retried up to `[run] max_retries`, then the run fails. | Shipped 0.8.0 |
+| R-AGT-2 | Model selection by alias (`fast`, `large`, `default`, or `[models]` aliases) or by id. | Shipped 0.8.0 |
+| R-AGT-3 | Agents may call declared tools (`tools [...]`) within their `uses` authority. | Shipped 0.8.0 |
+| R-AGT-4 | Mock mode: replay a recorded model script (`--mock mock.json`) so flows run with no API key. | Shipped 0.8.0 |
+
+### 5.4 Tools and sandbox — spec: [security.md](../docs/security.md)
+
+| ID | Requirement | Status |
+|---|---|---|
+| R-TOOL-1 | Tools are ordinary Python (`python "module:function"`) or TypeScript (`ts "file:function"`, Node ≥ 22.6) functions. | Shipped 0.8.0 |
+| R-TOOL-2 | Each tool runs in its own worker process with a clean environment; only `[host] env` variables pass through. | Shipped 0.8.0 |
+| R-TOOL-3 | At run time each call is limited to (declared needs ∩ caller's authority); `fs.*` scopes are checked against the actual `path` argument. Enforced kinds: `fs.*`, `net`, `shell`. | Shipped 0.8.0 |
+| R-TOOL-4 | `idempotent` tools may be re-run on resume after an interrupted call; others require explicit `--rerun`. | Shipped 0.8.0 |
+
+### 5.5 Budgets
+
+| ID | Requirement | Status |
+|---|---|---|
+| R-BUD-1 | `within { cost, time, calls, tokens }` on flows, agents and blocks. | Shipped 0.8.0 |
+| R-BUD-2 | No model call starts if its worst case could breach any enclosing budget. Human wait time does not count toward `time`. | Shipped 0.8.0 |
+| R-BUD-3 | A breach ends the run unless caught by `on_exceed` of that budget or an outer block that opened it. | Shipped 0.8.0 |
+| R-BUD-4 | Costs use only prices configured in `ganymede.toml`; prices are never guessed. | Shipped 0.8.0 |
+| R-BUD-5 | `gmd estimate` shows the worst case in calls, tokens, time and cost before running. | Shipped 0.8.0 |
+
+### 5.6 Durable runs and journal — spec: [journal.md](../docs/journal.md)
+
+| ID | Requirement | Status |
+|---|---|---|
+| R-RUN-1 | Every model call, tool call and human decision is recorded in SQLite (`.ganymede/journal.db`). | Shipped 0.8.0 |
+| R-RUN-2 | A run can suspend at `human.approve` and be resumed later (CLI, Python or HTTP) with the decision. | Shipped 0.8.0 |
+| R-RUN-3 | Resume replays recorded steps instead of re-running them, using the exact source (all imported files) the run started with. | Shipped 0.8.0 |
+| R-RUN-4 | Each run records its engine version and language version; resume refuses a language version it cannot run. | Shipped 0.8.0 |
+| R-RUN-5 | Journal format is versioned; older formats are backed up and migrated forward atomically; newer formats are refused without modification. | Shipped 0.8.0 |
+| R-RUN-6 | `par` is deterministic in outcome: with several failures, the lowest-numbered branch's error is reported. | Shipped 0.8.0 |
+| R-RUN-7 | A failure caught by `try` is journaled as the step's outcome (`caught`) and replayed on resume, so the flow takes the same path. A rejection's reason is journaled with the decision. Neither changes the journal format. | Shipped 0.9.0 |
+
+### 5.7 Command line (`gmd`)
+
+| ID | Requirement | Status |
+|---|---|---|
+| R-CLI-1 | Commands: `new`, `doctor`, `check`, `estimate`, `run`, `resume`, `runs`, `show`, `serve`, `lsp`. | Shipped 0.8.0 |
+| R-CLI-2 | `gmd doctor` reports what is set up, what is missing and how to fix it (Python, API key, models, journal, every `.gmd` file and its tools). | Shipped 0.8.0 |
+| R-CLI-3 | `python -m ganymede_flow_cli` works as an alternative to `gmd`. | Shipped 0.8.0 |
+
+### 5.8 HTTP server (`gmd serve`) — spec: [http-api.md](../docs/http-api.md)
+
+| ID | Requirement | Status |
+|---|---|---|
+| R-SRV-1 | Endpoints to list flows, start runs, list/show runs, approve and resume. | Shipped 0.8.0 |
+| R-SRV-2 | Separate **admin** and **approver** bearer tokens; the approver can only approve/reject and read runs whose id it knows. | Shipped 0.8.0 |
+| R-SRV-3 | Signed webhooks: HMAC-SHA256 over timestamp + body by default, 5-minute window, signature as idempotency key; optional GitHub-compatible body-only mode. | Shipped 0.8.0 |
+| R-SRV-4 | Schedules that start runs. | Shipped 0.8.0 |
+| R-SRV-5 | Loopback by default; `--no-auth` only on loopback, with loopback `Host` and JSON-only POSTs. | Shipped 0.8.0 |
+| R-SRV-6 | Socket timeouts, bounded bodies, bounded concurrent runs; no tracebacks in 500s. | Shipped 0.8.0 |
+| R-SRV-7 | `POST /runs/{id}/approve` takes an optional `reason`; a suspended run's `awaiting.kind` says `approval` or `review`. Additive: HTTP API stays version 1. `gmd resume RUN --reject "reason"` does the same from the CLI. | Shipped 0.9.0 |
+
+### 5.9 Python API — spec: [python-api.md](../docs/python-api.md)
+
+| ID | Requirement | Status |
+|---|---|---|
+| R-PY-1 | `ganymede_flow.load(path)` → `Project` with `run` / `resume`; `ganymede_flow.run(...)` one-shot. | Shipped 0.8.0 |
+| R-PY-2 | Runs from Python use the same checks, budgets, journal and sandbox as `gmd run`. | Shipped 0.8.0 |
+| R-PY-3 | The engine package depends only on `lark` and never imports the CLI (enforced by test). | Shipped 0.8.0 |
+| R-PY-4 | The public API is exactly `ganymede_flow.__all__`; everything else is internal. | Shipped 0.8.0 |
+| R-PY-5 | `Project.resume(..., reason=None)` passes a rejection's reason. | Shipped 0.9.0 |
+
+### 5.10 Editor support
+
+| ID | Requirement | Status |
+|---|---|---|
+| R-ED-1 | Language server (`gmd lsp`): diagnostics, hover, go-to-definition, completion. | Shipped 0.8.0 |
+| R-ED-2 | VS Code extension (syntax highlighting + `gmd lsp` client), shipped as `.vsix` on each GitHub release. | Shipped 0.8.0 |
+
+## 6. Non-functional requirements
+
+| ID | Requirement |
+|---|---|
+| NFR-1 | **Platforms**: Python 3.12–3.15; Linux, macOS and Windows. Code is path- and shell-portable. |
+| NFR-2 | **Dependencies**: the engine depends only on `lark`. Node.js is optional (TypeScript tools only). |
+| NFR-3 | **Compatibility**: language, journal, Python API and HTTP API are versioned stable interfaces; breaking changes follow the rules in their specs and are called out in the CHANGELOG. |
+| NFR-4 | **Docs ↔ code parity**: tests fail if diagnostic codes, keywords or public API surfaces are missing from the docs. |
+| NFR-5 | **Security**: least privilege by default; secrets never in worker environments; known limits documented in [security.md](../docs/security.md) and reviewed. |
+| NFR-6 | **Releases**: one shared version for both packages and the extension; tag-driven release via trusted publishing; versions are never replaced on PyPI. |
+| NFR-7 | **Licensing**: MIT. |
+
+## 7. Success metrics
+
+| Metric | Target / signal |
+|---|---|
+| Time to first run | A new user goes from `pip install` to a successful mock run in under 5 minutes. |
+| Pre-run error catch rate | Workflow bugs reported by users are predominantly run-time model/tool issues, not things the checker could have caught. |
+| Budget integrity | Zero reports of a run exceeding a declared hard limit. |
+| Durability | Zero reports of a finished step being re-executed on resume (except non-idempotent tools explicitly re-run). |
+| Compatibility | Zero valid language-1 programs broken by an upgrade; every journal upgrade tested from a real older file. |
+
+## 8. Known limitations (accepted)
+
+Summarised from [security.md § Limits](../docs/security.md#limits-to-know-about); that page is authoritative.
+
+- The Python sandbox is not a boundary against malicious code.
+- Node cannot scope the network; on Node 22 the network is unrestricted.
+- `shell` is all-or-nothing.
+- Only `fs.*`, `net` and `shell` are enforced at run time; other capability kinds are static-only.
+- Body-only webhook signatures can be replayed.
+- The journal stores everything in plain text.
+- No TLS, rate limiting or CORS in `gmd serve`.
+- There is still no arithmetic, no string concatenation and no `break`; a loop can only be left with `return`
+  or `fail`.
+
+## 9. Roadmap and open questions
+
+Items here are **Proposed** until agreed; move them into §5 with an ID when they are. Proposals with a
+design sketch have a `P-n` ID, which is retired (never reused) when the item moves into §5 or is dropped.
+
+| Item | Status | Notes |
+|---|---|---|
+| ~~P-1~~ Recoverable outcomes: `human.review` and `try` | Shipped 0.9.0 | Retired; see §5 and the decisions below. |
+| ~~P-2~~ Boolean and ordering operators | Shipped 0.9.0 | Retired; see §5 and the decisions below. |
+| Arithmetic, string concatenation, `break` | Proposed | The remaining expression gaps (§8). |
+| `par for` fan-out over a list | Proposed | Deferred: complicates budget estimates and deterministic replay. |
+| Multi-turn agent memory | Proposed | Deferred: needs a journal and replay design. |
+| Run-time enforcement for capability kinds beyond `fs`, `net`, `shell` | Proposed | Security review finding 8. |
+| Network scoping for TypeScript tools | Proposed | Depends on Node's permission model (finding 9). |
+| Publish the VS Code extension to the Marketplace | Proposed | Currently only attached to GitHub releases. |
+| Host-code agents (E067) | Proposed | Reserved in language 1; would need a design and likely a new language version. |
+| Journal encryption at rest | Proposed | Addresses limit "journal is plain text". |
+
+
+### Decisions taken for P-1 and P-2 (retired; now R-LANG-10 to R-LANG-13, R-CHK-6, R-RUN-7, R-SRV-7, R-PY-5)
+
+- **Added to language version 1, not a new version.** `and`, `or`, `not` and `try` become keywords, which
+  could reject a program using them as names. That would normally need a new version (R-LANG-8), but Ganymede
+  has no users yet, so the break is taken now and noted in the CHANGELOG instead.
+- **Word operators** (`and`, `or`, `not`), not `&&`, `||`, `!`, as first proposed; plus `( )` for grouping,
+  which the operators need.
+- **`try` takes one call**, not a block. `Error` is `{ kind: invalid_answer | tool_error | declined | flow_failed,
+  message: Text }`; the kind names avoid clashing with the `rejected` and `failed` variants. It carries no step
+  id (`gmd show` marks caught steps instead).
+- **`ok` and `failed` carry their payload type per use**, so `try a(x)` and `try b(x)` can return different
+  types and a user's own `ok` variant does not interfere.
+- **Caught failures are a journaled step outcome** (`caught`), replayed on resume, without a journal format
+  change (a `gmd` older than 0.9.0 cannot parse `try`, so it never resumes such a run).
+- **`human.review` asks for a reason at the console** on rejection; `human.approve` does not, so its
+  console behaviour is unchanged.
+- Still open: should `human.review` allow an edited value back (`approved(T)`)?
+
+## 10. Change log of this document
+
+| Date | Change |
+|---|---|
+| 2026-12-02 | Initial PRD, reflecting release 0.8.2. |
+| 2026-12-02 | Added proposals P-1 (recoverable outcomes) and P-2 (boolean and ordering operators); listed the matching gaps in §8. |
+| 2026-12-02 | Released 0.9.0 with P-1 and P-2 added to language version 1 (no users yet, so no new version): new requirements in §5, marked Shipped; §8 updated; P-1/P-2 retired with the decisions taken; current release updated. |

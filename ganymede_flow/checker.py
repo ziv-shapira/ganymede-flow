@@ -12,6 +12,9 @@ Capability rules (all static, nothing is inferred):
   E067  an agent written in host code (`= python "m:f"`): reserved, not part of language 1
   E068  a flow that returns a value can reach its end without `return` or `fail`
   E069  an `if` condition that is not a Bool
+  E071  `try` on a call that cannot fail in a way `try` catches
+  E072  an operand of `and`, `or` or `not` that is not a Bool
+  E073  `<`, `<=`, `>` or `>=` on values that are not both Int or both Float
 
 Scopes belong on grants (`uses` / `grants`), never on tools. A tool declares only the kind of
 authority it needs (`needs [fs.write]`); whoever calls it narrows that with a scope
@@ -33,11 +36,16 @@ from .budget import parse_budget
 from .diagnostics import Diagnostic
 
 PRIMITIVES = {"Text", "Int", "Float", "Bool", "Unit"}
+BOOL, INT, FLOAT = frozenset({"Bool"}), frozenset({"Int"}), frozenset({"Float"})
 BUDGET_KEYS = {"cost", "time", "calls", "tokens"}
 HOST_LANGS = {"python", "ts"}
 LIST_BUILTINS = {"list.len": 1, "list.append": 2, "list.contains": 2}     # name -> arity
-BUILTINS = {"human.approve", *LIST_BUILTINS}
+BUILTINS = {"human.approve", "human.review", *LIST_BUILTINS}
 INTERP = re.compile(r"\{([A-Za-z_][\w.]*)\}")
+
+ERROR_KINDS = ("invalid_answer", "tool_error", "declined", "flow_failed")   # `Error.kind`, see errors.failure_of
+# `type Error = { kind: invalid_answer | tool_error | declined | flow_failed, message: Text }`, built in
+ERROR_TYPE = N.TypeDecl("Error", None, {"kind": [N.Variant(k) for k in ERROR_KINDS], "message": [N.Variant("Text")]})
 
 
 # ---------- capability algebra ----------
@@ -104,6 +112,10 @@ class Var:
 class Checker:
     def __init__(self, program: N.Program):
         self.program = program
+        self.builtins = BUILTINS
+        # Variants whose payload type depends on where they come from, like `ok(Text)` from `try f(x)`:
+        # the type-set member "ok(Text)" -> ("ok", {"Text"}). A `match` arm names them by the base name.
+        self.generic: dict = {}
         self.diags: list = []
         self.types: dict = {}
         self.capsets: dict = {}
@@ -153,8 +165,16 @@ class Checker:
 
     # ---------- symbol collection ----------
     def collect(self):
+        self.types["Error"] = ERROR_TYPE
+        self.known.add("Error")
+        self.variants.update(ERROR_KINDS)
+        self.variants.add("approved")
         for d in self.program.decls:
             if isinstance(d, N.TypeDecl):
+                if d.name == "Error":
+                    self.err("E003", "`Error` is built in and cannot be declared", d.pos, len(d.name),
+                             help="choose another name; `Error` is what `try` gives back when a call fails")
+                    continue
                 self._define(self.types, d, "type")
                 self.known.add(d.name)
                 for v in d.variants or []:
@@ -165,7 +185,7 @@ class Checker:
             elif isinstance(d, N.CapsDecl):
                 self._define(self.capsets, d, "capability set")
             elif isinstance(d, (N.ToolDecl, N.AgentDecl, N.FlowDecl)):
-                if d.name in BUILTINS:
+                if d.name in self.builtins:
                     self.err("E003", f"`{d.name}` is built in and cannot be declared", d.pos, len(d.name),
                              help="choose another name")
                     continue
@@ -211,6 +231,16 @@ class Checker:
         name = "[" + fmt_t(elems) + "]"                 # `[]` is the empty list, which fits every list type
         self.list_elems[name] = elems
         return name
+
+    def gen(self, base: str, payload: frozenset) -> str:
+        """The type-set member for a variant whose payload type is given here, e.g. `ok(Text)`."""
+        name = f"{base}({fmt_t(payload)})"
+        self.generic[name] = (base, payload)
+        return name
+
+    def base(self, member: str) -> str:
+        """The variant name a `match` arm uses for a type-set member: `ok` for `ok(Text)`."""
+        return self.generic[member][0] if member in self.generic else member
 
     def elems(self, t: frozenset) -> frozenset:
         """The element types of a list type (all of them, if it may be one of several list types)."""
@@ -390,8 +420,12 @@ class Checker:
         elif isinstance(node, N.Call):
             out.add(node.name)
             self._calls_in(node.args, out)
-        elif isinstance(node, N.Eq):
+        elif isinstance(node, (N.Eq, N.BoolOp, N.Compare)):
             self._calls_in([node.left, node.right], out)
+        elif isinstance(node, N.Not):
+            self._calls_in(node.operand, out)
+        elif isinstance(node, N.Try):
+            self._calls_in(node.call, out)
         elif isinstance(node, (N.Let, N.Assign)):
             self._calls_in(node.value, out)
         elif isinstance(node, N.Return):
@@ -511,6 +545,7 @@ class Checker:
 
     def match(self, m: N.Match, env):
         st = self.expr(m.subject, env)
+        names = None if st is None else frozenset(self.base(x) for x in st)     # what arms are written as
         covered, wildcard = set(), False
         for arm in m.arms:
             inner = dict(env)
@@ -518,18 +553,26 @@ class Checker:
                 wildcard = True
             else:
                 covered.add(arm.pattern)
-                if st is not None and arm.pattern not in st:
+                if names is not None and arm.pattern not in names:
                     self.err("E017", f"`{arm.pattern}` is not a variant of {fmt_t(st)}",
-                             arm.pos, len(arm.pattern), help=self.dym(arm.pattern, st))
+                             arm.pos, len(arm.pattern), help=self.dym(arm.pattern, names))
             if arm.binding:
-                payload = self.payloads.get(arm.pattern)
-                inner[arm.binding] = Var(self.type_set([N.Variant(payload)]) if payload else None)
+                inner[arm.binding] = Var(self.payload_type(arm.pattern, st))
             self.stmt(arm.body, inner)
-        if st is not None and not wildcard:
-            missing = st - covered
+        if names is not None and not wildcard:
+            missing = names - covered
             if missing:
                 self.err("E013", f"non-exhaustive match: missing {', '.join(sorted(missing))}",
                          m.pos, 5, help="add an arm for each missing variant, or a `_` arm")
+
+    def payload_type(self, pattern: str, st: Optional[frozenset]) -> Optional[frozenset]:
+        """The type an arm's binding gets: from the subject itself for `ok(T)`-style variants, else from the
+        declared variant."""
+        from_subject = [self.generic[x][1] for x in st or () if x in self.generic and self.generic[x][0] == pattern]
+        if from_subject:
+            return frozenset().union(*from_subject)
+        payload = self.payloads.get(pattern)
+        return self.type_set([N.Variant(payload)]) if payload else None
 
     # ---------- expressions ----------
     def expr(self, e, env) -> Optional[frozenset]:
@@ -557,7 +600,48 @@ class Checker:
             return self.call(e, env)
         if isinstance(e, N.Eq):
             return self.eq(e, env)
+        if isinstance(e, N.BoolOp):
+            for side, x in (("left", e.left), ("right", e.right)):
+                self.need_bool(self.expr(x, env), f"`{e.op}`", f"its {side} side", e.pos)
+            return BOOL
+        if isinstance(e, N.Not):
+            self.need_bool(self.expr(e.operand, env), "`not`", "its operand", e.pos)
+            return BOOL
+        if isinstance(e, N.Compare):
+            return self.compare(e, env)
+        if isinstance(e, N.Try):
+            return self.try_(e, env)
         return None
+
+    def need_bool(self, t, what, which, pos):
+        if t is not None and t != BOOL:
+            self.err("E072", f"{what} needs Bool values, but {which} is {fmt_t(t)}", pos, 1,
+                     help="compare it first (`x == value`, `n > 0`), or `match` on its variants")
+
+    def compare(self, e: N.Compare, env):
+        lt, rt = self.expr(e.left, env), self.expr(e.right, env)
+        if lt is not None and rt is not None and not (lt == rt and lt in (INT, FLOAT)):
+            self.err("E073", f"`{e.op}` compares two Ints or two Floats, not {fmt_t(lt)} and {fmt_t(rt)}",
+                     e.pos, len(e.op),
+                     help="write a Float literal with a decimal point (`0.8`) to compare with a Float"
+                     if {lt, rt} == {INT, FLOAT} else None)
+        return BOOL
+
+    def try_(self, e: N.Try, env):
+        c = e.call
+        catchable = isinstance(c, N.Call) and (c.name == "human.approve" or (
+            c.name in self.callables and c.name not in self.builtins))
+        t = self.expr(c, env)
+        if not catchable:
+            if isinstance(c, N.Call) and (c.name in self.builtins):
+                self.err("E071", f"`try` has nothing to catch in `{c.name}`, which never fails",
+                         e.pos, 3, help="`try` catches failures of agents, tools, flows and `human.approve`")
+            return None                     # an unknown name is already E001
+        if c.name == "human.approve":
+            t = frozenset({"Unit"})
+        if t is None:
+            return None
+        return frozenset({self.gen("ok", t), self.gen("failed", frozenset({"Error"}))})
 
     def ident(self, e: N.Ident, env):
         root, *path = e.name.split(".")
@@ -617,12 +701,16 @@ class Checker:
         arg_types = [self.expr(a, env) for a in c.args]
         if c.name in LIST_BUILTINS:
             return self.list_call(c, arg_types)
-        if c.name in BUILTINS:
+        if c.name == "human.review":
+            if len(arg_types) != 1:
+                self.err("E014", f"`human.review` takes 1 argument(s), got {len(arg_types)}", c.pos, len(c.name))
+            return frozenset({"approved", self.gen("rejected", frozenset({"Text"}))})
+        if c.name in self.builtins:
             return None
         d = self.callables.get(c.name)
         if d is None:
             self.err("E001", f"unknown function `{c.name}`", c.pos, len(c.name),
-                     help=self.dym(c.name, list(self.callables) + sorted(BUILTINS)))
+                     help=self.dym(c.name, list(self.callables) + sorted(self.builtins)))
             return None
         if len(c.args) != len(d.params):
             self.err("E014", f"`{c.name}` takes {len(d.params)} argument(s), got {len(c.args)}",

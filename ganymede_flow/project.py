@@ -64,7 +64,7 @@ from .budget import Price, _parse_one
 from .errors import GanymedeError
 
 MANIFEST_NAME = "ganymede.toml"
-LANGUAGE_VERSIONS = ("1",)              # language versions this engine can check and run (docs/language.md)
+LANGUAGE_VERSIONS = ("1",)               # language versions this engine can check and run (docs/language.md)
 LANGUAGE_DEFAULT = "1"                  # what a project without `language`, or a lone .gmd file, is written in
 RUN_LIMITS = ("max_tokens", "max_rounds", "max_retries")
 ESTIMATE_KEYS = ("input_tokens", "tool_result_tokens", "tools_per_round", "model_seconds", "tool_seconds")
@@ -340,3 +340,4 @@ def discover(start: Path) -> Optional[Manifest]:
     """Find and load the manifest above `start`, or None."""
     found = find_manifest(start)
     return load_manifest(found) if found else None
+

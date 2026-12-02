@@ -229,11 +229,23 @@ def _expr(t: Tree):
         return call
     if k in ("eq", "neq"):
         return N.Eq(_expr(c[0]), _expr(c[1]), k == "neq", p)
+    if k in ("and_", "or_"):
+        return N.BoolOp(k[:-1], _expr(c[0]), _expr(c[1]), p)
+    if k == "not_":
+        return N.Not(_expr(c[0]), p)
+    if k in _COMPARE:
+        return N.Compare(_COMPARE[k], _expr(c[0]), _expr(c[1]), p)
+    if k == "try_call":
+        return N.Try(_expr(c[0]), p)
     raise ValueError(f"unexpected expression node: {k}")
+
+
+_COMPARE = {"lt": "<", "le": "<=", "gt": ">", "ge": ">="}
 
 
 # ---------- entry point ----------
 def parse(source: str) -> N.Program:
+    """Parse Ganymede `source` into a Program."""
     parser = _get_parser()
     try:
         tree = parser.parse(source)

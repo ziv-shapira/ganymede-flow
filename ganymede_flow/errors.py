@@ -6,11 +6,14 @@ class GanymedeError(Exception):
 
 
 class FlowFail(GanymedeError):
-    """The flow executed a `fail "..."` statement (or a human declined)."""
+    """The flow executed a `fail "..."` statement (or a human declined).
 
-    def __init__(self, message: str):
+    `kind` is what `try` reports for it (`flow_failed` or `declined`); `catchable=False` marks a failure that is
+    about the setup rather than the flow (no one to ask), which `try` must not hide."""
+
+    def __init__(self, message: str, kind: str = "flow_failed", catchable: bool = True):
         super().__init__(message)
-        self.message = message
+        self.message, self.kind, self.catchable = message, kind, catchable
 
 
 class RuntimeFlowError(GanymedeError):
@@ -78,3 +81,32 @@ class HostError(RuntimeFlowError):
     def __init__(self, kind: str, message: str, error_type: str = "", trace=None):
         super().__init__(message)
         self.kind, self.error_type, self.trace = kind, error_type, list(trace or [])
+
+
+class RecordedFailure(GanymedeError):
+    """A failure that `try` caught in an earlier session, raised again when its step is replayed."""
+
+    def __init__(self, kind: str, message: str):
+        super().__init__(message)
+        self.kind, self.message = kind, message
+
+
+def failure_of(e: BaseException):
+    """(kind, message) if `try` catches this error, else None.
+
+    Caught: an agent answer still invalid after its retries, a tool that raised, timed out or crashed (or returned
+    a value of the wrong type), a person's rejection, and a `fail` in a called flow. Never caught: budget
+    breaches (that is `on_exceed`'s job), provider and configuration problems, capability violations, and
+    replay errors; those still stop the run, which stays resumable where it was before."""
+    from .typeops import ValidationError
+    if isinstance(e, RecordedFailure):
+        return e.kind, e.message
+    if isinstance(e, ValidationFailure):
+        return "invalid_answer", str(e)
+    if isinstance(e, HostError):
+        return ("tool_error", str(e)) if e.kind in ("tool", "timeout", "crash") else None
+    if isinstance(e, ValidationError):
+        return "tool_error", str(e)
+    if isinstance(e, FlowFail):
+        return (e.kind, e.message) if e.catchable else None
+    return None

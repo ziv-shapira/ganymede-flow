@@ -11,6 +11,7 @@ is a bug in one of them, so please report it.
 - [Statements](#statements)
 - [Expressions](#expressions)
 - [Types](#types)
+- [Recoverable failures and reviews](#recoverable-failures-and-reviews)
 - [Capabilities](#capabilities)
 - [Budgets](#budgets)
 - [Run-time behaviour](#run-time-behaviour)
@@ -26,8 +27,7 @@ name = "my-app"
 language = "1"
 ```
 
-- The version is a whole number written as a string. This page describes version `1`, the only one so far.
-  `gmd new` writes it for you.
+- The version is a whole number written as a string. There is one so far, `1`, which `gmd new` writes.
 - A project without `language`, or a single `.gmd` file run with no `ganymede.toml`, is version `1`.
 - `gmd` refuses to load a project whose version is newer than it supports, with a message that says which
   version it needs. It never guesses at syntax it does not know.
@@ -38,9 +38,9 @@ What a version promises:
   keys or new built-ins, but a program that checks clean under version 1 keeps checking (warnings aside) and
   keeps meaning the same thing.
 - **Anything that would break a valid program needs a new version.** Removing or renaming syntax, changing a
-  type rule so that accepted code is rejected, or changing what a construct does at run time. A `gmd` that
-  supports version 2 keeps supporting version 1 projects for at least one minor release after version 2
-  ships, so projects can move when they choose.
+  type rule so that accepted code is rejected, or changing what a construct does at run time. When version 2
+  ships, a `gmd` that supports it keeps supporting version 1 projects for at least one minor release, so
+  projects can move when they choose.
 - **Diagnostic codes are stable.** A code keeps its meaning; a retired code is never reused. Message text and
   `help` wording may improve at any time, so match on codes, not text.
 - **Journals are versioned separately.** Whether a run started on one `gmd` resumes on another depends on the
@@ -60,7 +60,8 @@ What a version promises:
 - **Numbers** are `12` or `1.5`. **Quantities**, used only in budgets, are `$0.50` or a number with a unit
   (`30s`, `5min`, `60k`).
 - **Keywords**: `import type caps tool agent flow needs idempotent uses tools model within grants let mut if else
-  match loop for in max par on_exceed return fail await effect true false`. Keywords cannot be used as names.
+  match loop for in max par on_exceed return fail await effect true false and or not try`. Keywords cannot be
+  used as names.
 
 ## Declarations
 
@@ -100,7 +101,8 @@ type Levels   = [low | high]                              // a list whose items 
 - A **union** is `A | B | ...`. Each alternative is a variant name, optionally with a payload `name(Type)`, or
   another type, whose variants are included (`type Outcome = Verdict | timeout`).
 - A **record** is `{ field: Type, ... }`; a field's type may itself be an inline union.
-- `[T]` is a list of `T`. There are no list literals yet; lists come from agents and tools.
+- `[T]` is a list of `T`. Lists are written as literals (`[a, b]`, `[]`; see [Expressions](#expressions)),
+  or come from agents, tools and the list built-ins.
 - Variant names are global within a file: `urgent` means the same variant wherever it appears.
 
 ### `caps`
@@ -209,11 +211,21 @@ binding where it was declared.
 | `f(a, b)` | the return type of the tool, agent or flow `f` |
 | `await f(...)`, `effect f(...)` | the same as `f(...)` |
 | `a == b`, `a != b` | `Bool` |
+| `a and b`, `a or b`, `not a` | `Bool`. Each operand must be a `Bool` (E072). `and` and `or` evaluate `b` only when it decides the result, so an agent call there may not run. |
+| `a < b`, `a <= b`, `a > b`, `a >= b` | `Bool`. Both sides `Int`, or both `Float` (E073); write `0.8`, not `1`, to compare with a `Float`. |
+| `( e )` | the type of `e`. For grouping: `(a or b) and c`. |
+| `try f(...)` | `ok(T) \| failed(Error)`, where `T` is what `f` returns. See [below](#recoverable-failures-and-reviews). |
+| `human.review(value)` | `approved \| rejected(Text)` |
+
+**Precedence**, loosest first: `or`, then `and`, then `not`, then the comparisons (`==` `!=` `<`
+`<=` `>` `>=`, left to right), then field access and indexing. So `not x < 3 and ok` means
+`(not (x < 3)) and ok`. Use `( )` when in doubt.
 
 - Calls take exactly the declared number of arguments (E014), each of which must fit its parameter type
   (E012).
-- `human.approve(value)` is the one built-in. It shows `value` to a person and continues if they approve; a
-  rejection fails the run. Without a person available (`gmd serve`, or `gmd run` without a terminal), the run
+- `human.approve(value)` shows `value` to a person and continues if they approve; a rejection fails the run.
+  (`human.review` is the same, except that a rejection is a value; see
+  [Recoverable failures and reviews](#recoverable-failures-and-reviews).) Without a person available (`gmd serve`, or `gmd run` without a terminal), the run
   **suspends** and is resumed later with the decision.
 - **List built-ins.** Lists are values: nothing changes a list in place, and these return new values.
 
@@ -251,6 +263,60 @@ Ganymede checks types as **sets of possible variants**. A value of type `routine
 - **At run time**, agent answers and tool results are validated against the declared type, which is also sent
   to the model as a JSON Schema. Bare-variant unions are encoded as strings (`"urgent"`); unions with payloads
   as `{"variant": "rejected", "value": "..."}`.
+
+## Recoverable failures and reviews
+
+By default a setback ends the run: a person's rejection at `human.approve`, an agent answer that is still
+invalid after its retries, a tool that fails, a `fail` in a called flow. `human.review` and `try` let a flow
+handle these as values instead, and `match` makes sure it handles every case.
+
+### `human.review`
+
+```
+match await human.review(draft) {           // approved | rejected(Text)
+  approved       => return draft
+  rejected(note) => feedback = note          // the person's reason, or "" if they gave none
+}
+```
+
+- Shows `value` to a person, like `human.approve`, and suspends the same way when nobody is at a console.
+- A rejection does **not** fail the run: the flow gets `rejected(reason)`. A reason is given with
+  `gmd resume RUN --reject "reason"`, `POST /runs/RUN/approve {"approved": false, "reason": "..."}`,
+  `Project.resume(run, approve=False, reason="...")`, or typed at the console prompt.
+- `human.approve` keeps its meaning: a rejection fails the run (or, inside `try`, is caught as `declined`).
+
+### `try`
+
+```
+match try fetch_page(url) {                 // ok(Text) | failed(Error)
+  ok(page)    => ...
+  failed(err) => { if err.kind == tool_error { ... } else { fail err.message } }
+}
+```
+
+- `try` goes in front of a call to an agent, tool or flow, or `human.approve` (anything else is E071). Its value
+  is `ok(v)` when the call returns `v`, and `failed(e)` when the call fails in one of these ways:
+
+  | `e.kind` | When |
+  |---|---|
+  | `invalid_answer` | An agent's answer was still invalid after its retries. |
+  | `tool_error` | A tool raised, timed out, crashed, or returned a value that does not fit its declared type. |
+  | `declined` | A person rejected a `human.approve`. |
+  | `flow_failed` | A called flow ran `fail "..."`. |
+
+  This includes failures anywhere inside a called flow, and inside a `par` in it.
+- `Error` is a built-in record type: `{ kind: invalid_answer | tool_error | declined | flow_failed, message: Text }`.
+  It cannot be declared again (E003).
+- **Not caught**, so they always stop the run:
+  - a budget breach (that is what `on_exceed` is for; `try` can never be a way around a hard limit),
+  - a model provider error (network, authentication) and configuration problems (a missing price, a worker that
+    cannot start); the run stays resumable once you fix the cause,
+  - a capability violation, and a replay error.
+- Match `try`'s value directly or bind it with `let`. Its `ok` and `failed` variants carry their payload type
+  with them, so `ok(x)` binds `x` with the call's return type, whatever other `ok` variants your own types
+  declare.
+- A caught failure is recorded in the journal as the step's outcome, so resuming a run takes the same path even
+  if the agent or tool would behave differently now.
 
 ## Capabilities
 
@@ -303,7 +369,8 @@ capabilities its caller holds, with scopes checked against the actual `path` arg
   or `fail` (E068), unless it returns `Unit`. A path ends when it reaches `return` or `fail`, an `if` whose
   both branches end, a `match` whose every arm ends, or a `within` whose body (and `on_exceed`, if any) ends.
   A `loop` or `for` never counts, since it may run out (or the list may be empty). `fail`, a rejected `human.approve`, an invalid
-  agent answer after retries, a tool error or a budget breach fail the run.
+  agent answer after retries, a tool error or a budget breach fail the run, unless a `try`
+  catches it.
 - **`loop max N`** runs its body up to `N` times. Falling out of the loop continues with the next statement.
 - **`for x in xs max N`** checks the list's length first: more than `N` items fails the run before any item is
   processed. `gmd estimate` and budget checks count `N` iterations, so `max` is what bounds cost.
@@ -323,7 +390,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E000 | Syntax error. |
 | E001 | Unknown name: variable, function, tool or variant. |
 | E002 | Unknown type. |
-| E003 | Duplicate declaration (type, capability set, or tool/agent/flow). |
+| E003 | Duplicate declaration (type, capability set, or tool/agent/flow), or a declaration of a built-in name (`human.approve`, `human.review`, `list.len`, …, and the type `Error`). |
 | E004 | Unknown capability set. |
 | E005 | A capability set refers to itself. |
 | E012 | Type mismatch in an argument, assignment or `return`. |
@@ -348,6 +415,9 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E068 | A flow that returns a value can reach its end without `return` or `fail`. |
 | E069 | An `if` condition is not a `Bool`. |
 | E070 | An `import` names a file that does not exist, or is not a relative path to a `.gmd` file. |
+| E071 | `try` in front of something it has nothing to catch in, such as `list.len` or `human.review`. |
+| E072 | An operand of `and`, `or` or `not` is not a `Bool`. |
+| E073 | `<`, `<=`, `>` or `>=` on values that are not both `Int` or both `Float`. |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true. |
 | B001 | A flow's worst case can exceed its budget. |

@@ -42,6 +42,9 @@ flow triage(message: Text) -> Text
   process with a clean environment, limited to the authority its caller was granted (`fs.write("src/**")`).
 - **Budgets.** `within { cost: $0.50, time: 5min, calls: 20, tokens: 60k }` on a flow, an agent or a block, with
   an optional `on_exceed` fallback. `gmd estimate` shows the worst case before you spend anything.
+- **Failures and feedback as values.** `try` turns a failed agent, tool or sub-flow into
+  `ok(value) | failed(Error)`, and `human.review` hands a person's rejection reason back to the flow, so it can
+  revise instead of stopping. `match` makes sure every outcome is handled.
 - **Durable runs.** Every model call, tool call and human decision is recorded in SQLite, so a run can wait days
   for approval, survive a crash, and resume by replaying finished steps instead of re-running them.
 - **Serve it.** `gmd serve` exposes an HTTP API to start runs, approve or reject paused ones (with an approver
@@ -125,6 +128,8 @@ Runs started from Python use the same checks, budgets, journal and sandbox as `g
 - [Run journal format](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/journal.md) and how it stays
   compatible across upgrades
 - [Changelog](https://github.com/ziv-shapira/ganymede-flow/blob/main/CHANGELOG.md)
+- [Product requirements (PRD)](https://github.com/ziv-shapira/ganymede-flow/blob/main/prd/PRD.md): the source
+  of truth for scope, requirements and non-goals
 
 The stable interfaces are the language (versioned in `ganymede.toml`), the Python API, the HTTP API and the
 journal format; everything else is internal.

@@ -38,6 +38,18 @@ Each run row stores:
 `gmd show RUN_ID` prints both versions. `resume` refuses a run whose language version this `gmd` cannot run,
 naming the version that started it, rather than replaying it under different rules.
 
+## Step outcomes
+
+A step's `status` is `started`, `ok`, `error` (it may be retried on resume), `pending` (waiting for a person),
+`breach` (a budget stopped it; replay raises the same breach) or `caught`: the step failed
+inside a `try`, and the failure the flow saw (`{"kind", "message"}`, in `error`) is raised again on replay, so a
+resumed run takes the same path. A human decision's output is `{"approved", "source"}`, plus `"reason"` when a
+rejection gave one.
+
+Neither `caught` nor `reason` is a format change: no table changed. A `caught` step only appears in a run whose
+source uses `try`, which a `gmd` older than 0.9.0 cannot parse, so it never resumes such a run; an older `gmd`
+ignores `reason`.
+
 ## Rules for changing the format
 
 For whoever changes `ganymede_flow/journal.py`:

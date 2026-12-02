@@ -68,7 +68,7 @@ Model access is chosen in this order: `provider`, then `mock`, then `api_key`, t
 | Member | Returns | Meaning |
 |---|---|---|
 | `run(flow, *args, file=None, auto_approve=False, **kwargs)` | `RunResult` | Start a run and carry it as far as it goes: a result, a failure, or a pause for a person. Arguments go by position or by name, not both. |
-| `resume(run_id, *, approve=None, rerun=False, by="python")` | `RunResult` | Answer a pending approval (`approve=True` / `False`), or continue a run that errored. `rerun=True` re-runs an interrupted, non-idempotent tool call. `by` is recorded as who decided. |
+| `resume(run_id, *, approve=None, rerun=False, by="python", reason=None)` | `RunResult` | Answer a pending approval or review (`approve=True` / `False`), or continue a run that errored. `reason` explains a rejection: it is recorded, and a `human.review` hands it to the flow. `rerun=True` re-runs an interrupted, non-idempotent tool call. `by` is recorded as who decided. |
 | `get(run_id)` | `RunResult` | A run's current state, without running anything. |
 | `runs(status=None, limit=50)` | `list[dict]` | Recent runs, newest first. Each dict has `run_id`, `flow`, `status`, `trigger`, `created` (Unix time). |
 | `check()` | `dict[Path, list[Diagnostic]]` | Every file's diagnostics. Empty lists mean clean. |
@@ -91,7 +91,7 @@ A `Diagnostic` from `check()` has these public fields:
 | `status` | `done`, `suspended`, `failed`, `error` or `interrupted`. |
 | `result` | The flow's return value as plain Python data (dicts, lists, strings, numbers) when `done`, else `None`. |
 | `message` | Why the run stopped, when it did not finish. |
-| `awaiting` | While `suspended`: `{"step": "1", "asking": <the value passed to human.approve>}`. |
+| `awaiting` | While `suspended`: `{"step": "1", "asking": <the value passed to human.approve or human.review>}`. |
 | `replayed` | How many steps were answered from the journal instead of being run again. |
 | `done`, `suspended` | Shortcuts for the two statuses you usually branch on. |
 | `value()` | The result, or raises `RunFailed` if the run did not finish. |
