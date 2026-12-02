@@ -92,6 +92,22 @@ jobs:
           gmd check
           gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
 
+      # Without --yes and with stdin from NUL (as under Task Scheduler or a service), which on Windows claims to
+      # be a console: the run must suspend at its approval (exit 10), not crash, and then resume to the end.
+      - name: Suspend at an approval with stdin from NUL, then resume
+        shell: pwsh
+        run: |
+          Set-Location "$env:RUNNER_TEMP\smoke-app"
+          $log = cmd /c 'gmd run src/main.gmd triage "I was charged twice!" --mock mock.json < NUL 2>&1'
+          $code = $LASTEXITCODE
+          $log
+          if ($code -ne 10) { throw "expected exit code 10 (suspended), got $code" }
+          if (-not ($log -match 'resume with:')) { throw "no 'resume with:' hint in the output" }
+          if ($log -match 'EOFError') { throw "the run crashed with EOFError" }
+          $id = ((gmd runs | Select-Object -First 1) -split '\s+')[0]
+          cmd /c "gmd resume $id --approve --mock mock.json < NUL"
+          if ($LASTEXITCODE -ne 0) { throw "resume --approve failed with exit code $LASTEXITCODE" }
+
   extension:
     name: build the VS Code extension
     runs-on: ubuntu-latest
