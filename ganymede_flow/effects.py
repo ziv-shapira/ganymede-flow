@@ -396,7 +396,7 @@ class LiveEffects(Effects):
         if not self.interactive:
             raise FlowFail("human approval required but stdin is not interactive (rerun with --yes)",
                            catchable=False)
-        approved, _ = self.ask_person(value, ask_reason=False)
+        approved, _ = self._ask_or_fail(value, False, "approval")
         if not approved:
             raise FlowFail("human declined", kind="declined")
         self.tracer.note("human.approve → approved")
@@ -407,17 +407,37 @@ class LiveEffects(Effects):
             return True, None
         if not self.interactive:
             raise FlowFail("human review required but stdin is not interactive (rerun with --yes)", catchable=False)
-        approved, reason = self.ask_person(value, ask_reason=True)
+        approved, reason = self._ask_or_fail(value, True, "review")
         self.tracer.note("human.review → " + ("approved" if approved else f"rejected: {reason or '(no reason)'}"))
         return approved, reason
 
+    def _ask_or_fail(self, value: Any, ask_reason: bool, what: str) -> tuple:
+        """Without a journal a run cannot wait, so nobody answering ends it (and no `try` may hide that)."""
+        try:
+            return self.ask_person(value, ask_reason)
+        except NoOneThere:
+            self.interactive = False
+            raise FlowFail(f"human {what} required but nobody answered at the console (stdin ended); "
+                           f"rerun with --yes, or with the journal on so the run can wait", catchable=False) from None
+
     def ask_person(self, value: Any, ask_reason: bool) -> tuple:
-        """Ask at the console: (approved, reason). For `human.review`, a rejection is asked why (may be empty)."""
+        """Ask at the console: (approved, reason). For `human.review`, a rejection is asked why (may be empty).
+
+        Raises NoOneThere if stdin ends instead of answering. That happens when stdin only claims to be a console:
+        on Windows, stdin redirected from NUL (Task Scheduler, services, CI) reports isatty() == True."""
         print("\nApproval requested:\n" + render(value)[:800], file=sys.stderr)
-        approved = self.input_fn("Approve? [y/N] ").strip().lower() in ("y", "yes")
-        if approved or not ask_reason:
-            return approved, None
-        return False, self.input_fn("Why not? (the flow sees this; optional) ").strip() or None
+        try:
+            approved = self.input_fn("Approve? [y/N] ").strip().lower() in ("y", "yes")
+            if approved or not ask_reason:
+                return approved, None
+            return False, self.input_fn("Why not? (the flow sees this; optional) ").strip() or None
+        except EOFError:
+            print(file=sys.stderr)          # end the unanswered prompt's line
+            raise NoOneThere() from None
+
+
+class NoOneThere(Exception):
+    """The console gave no answer (end of input): treat the run as having nobody to ask."""
 
 
 def declined_message(reason: Optional[str]) -> str:
