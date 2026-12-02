@@ -125,6 +125,8 @@ Runs started from Python use the same checks, budgets, journal and sandbox as `g
 - [Run journal format](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/journal.md) and how it stays
   compatible across upgrades
 - [Changelog](https://github.com/ziv-shapira/ganymede-flow/blob/main/CHANGELOG.md)
+- [Product requirements (PRD)](https://github.com/ziv-shapira/ganymede-flow/blob/main/prd/PRD.md): the source
+  of truth for scope, requirements and non-goals
 
 The stable interfaces are the language (versioned in `ganymede.toml`), the Python API, the HTTP API and the
 journal format; everything else is internal.
