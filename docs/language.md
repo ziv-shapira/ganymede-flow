@@ -100,7 +100,8 @@ type Levels   = [low | high]                              // a list whose items 
 - A **union** is `A | B | ...`. Each alternative is a variant name, optionally with a payload `name(Type)`, or
   another type, whose variants are included (`type Outcome = Verdict | timeout`).
 - A **record** is `{ field: Type, ... }`; a field's type may itself be an inline union.
-- `[T]` is a list of `T`. There are no list literals yet; lists come from agents and tools.
+- `[T]` is a list of `T`. Lists are written as literals (`[a, b]`, `[]`; see [Expressions](#expressions)),
+  or come from agents, tools and the list built-ins.
 - Variant names are global within a file: `urgent` means the same variant wherever it appears.
 
 ### `caps`
