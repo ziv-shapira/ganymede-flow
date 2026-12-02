@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Living document — source of truth for *what* Ganymede is and *why* |
-| **Current release** | 0.8.2 (2026-12-01) |
+| **Current release** | 0.9.0 (2026-12-02) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
 | **Last updated** | 2026-12-02 |
 
@@ -112,10 +112,10 @@ the tool*, not left to discipline:
 | R-LANG-7 | Agent prompts interpolate only parameters (`{name}`, `{name.field}`). | Shipped 0.8.0 |
 | R-LANG-8 | Language versioning: a project declares `language = "1"`; within a version valid programs stay valid and keep their meaning; breaking changes need a new version; the previous version stays supported for ≥1 minor release after a new one ships. | Shipped 0.8.0 |
 | R-LANG-9 | Source files are UTF-8; a UTF-8 BOM is accepted. | Shipped 0.8.2 |
-| R-LANG-10 | Language version 2 exists alongside 1. `gmd new` writes 2; a project without `language` is still 1. Version 1 programs parse and mean exactly what they did. | Built 0.9.0 |
-| R-LANG-11 | (v2) `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Built 0.9.0 |
-| R-LANG-12 | (v2) `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Built 0.9.0 |
-| R-LANG-13 | (v2) `human.review(value)` returns `approved \| rejected(Text)`; a rejection, with the person's reason, is a value rather than a failure. | Built 0.9.0 |
+| R-LANG-10 | Language version 2 exists alongside 1. `gmd new` writes 2; a project without `language` is still 1. Version 1 programs parse and mean exactly what they did. | Shipped 0.9.0 |
+| R-LANG-11 | (v2) `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
+| R-LANG-12 | (v2) `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
+| R-LANG-13 | (v2) `human.review(value)` returns `approved \| rejected(Text)`; a rejection, with the person's reason, is a value rather than a failure. | Shipped 0.9.0 |
 
 ### 5.2 Checker — spec: [language.md § Diagnostic codes](../docs/language.md#diagnostic-codes)
 
@@ -126,7 +126,7 @@ the tool*, not left to discipline:
 | R-CHK-3 | Prove capability narrowing: tool ⊆ agent `uses` ⊆ flow `grants` ⊆ caller `grants` (E031–E034); scopes only on grants (E062) and only where enforceable (E063). | Shipped 0.8.0 |
 | R-CHK-4 | Warn on least-privilege violations (W001) and impossible comparisons (W004). | Shipped 0.8.0 |
 | R-CHK-5 | Warn when a flow's worst case can exceed its budget (B001) or a cost budget lacks prices (B002). | Shipped 0.8.0 |
-| R-CHK-6 | (v2) `match` on a `try` or `human.review` value must cover both outcomes (E013); `try` with nothing to catch is E071; non-Bool operands of `and`/`or`/`not` are E072; mismatched ordering comparisons are E073. | Built 0.9.0 |
+| R-CHK-6 | (v2) `match` on a `try` or `human.review` value must cover both outcomes (E013); `try` with nothing to catch is E071; non-Bool operands of `and`/`or`/`not` are E072; mismatched ordering comparisons are E073. | Shipped 0.9.0 |
 
 ### 5.3 Agents and models
 
@@ -166,7 +166,7 @@ the tool*, not left to discipline:
 | R-RUN-4 | Each run records its engine version and language version; resume refuses a language version it cannot run. | Shipped 0.8.0 |
 | R-RUN-5 | Journal format is versioned; older formats are backed up and migrated forward atomically; newer formats are refused without modification. | Shipped 0.8.0 |
 | R-RUN-6 | `par` is deterministic in outcome: with several failures, the lowest-numbered branch's error is reported. | Shipped 0.8.0 |
-| R-RUN-7 | (v2) A failure caught by `try` is journaled as the step's outcome (`caught`) and replayed on resume, so the flow takes the same path. A rejection's reason is journaled with the decision. Neither changes the journal format. | Built 0.9.0 |
+| R-RUN-7 | (v2) A failure caught by `try` is journaled as the step's outcome (`caught`) and replayed on resume, so the flow takes the same path. A rejection's reason is journaled with the decision. Neither changes the journal format. | Shipped 0.9.0 |
 
 ### 5.7 Command line (`gmd`)
 
@@ -186,7 +186,7 @@ the tool*, not left to discipline:
 | R-SRV-4 | Schedules that start runs. | Shipped 0.8.0 |
 | R-SRV-5 | Loopback by default; `--no-auth` only on loopback, with loopback `Host` and JSON-only POSTs. | Shipped 0.8.0 |
 | R-SRV-6 | Socket timeouts, bounded bodies, bounded concurrent runs; no tracebacks in 500s. | Shipped 0.8.0 |
-| R-SRV-7 | `POST /runs/{id}/approve` takes an optional `reason`; a suspended run's `awaiting.kind` says `approval` or `review`. Additive: HTTP API stays version 1. `gmd resume RUN --reject "reason"` does the same from the CLI. | Built 0.9.0 |
+| R-SRV-7 | `POST /runs/{id}/approve` takes an optional `reason`; a suspended run's `awaiting.kind` says `approval` or `review`. Additive: HTTP API stays version 1. `gmd resume RUN --reject "reason"` does the same from the CLI. | Shipped 0.9.0 |
 
 ### 5.9 Python API — spec: [python-api.md](../docs/python-api.md)
 
@@ -196,7 +196,7 @@ the tool*, not left to discipline:
 | R-PY-2 | Runs from Python use the same checks, budgets, journal and sandbox as `gmd run`. | Shipped 0.8.0 |
 | R-PY-3 | The engine package depends only on `lark` and never imports the CLI (enforced by test). | Shipped 0.8.0 |
 | R-PY-4 | The public API is exactly `ganymede_flow.__all__`; everything else is internal. | Shipped 0.8.0 |
-| R-PY-5 | `Project.resume(..., reason=None)` passes a rejection's reason. | Built 0.9.0 |
+| R-PY-5 | `Project.resume(..., reason=None)` passes a rejection's reason. | Shipped 0.9.0 |
 
 ### 5.10 Editor support
 
@@ -250,8 +250,8 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 
 | Item | Status | Notes |
 |---|---|---|
-| ~~P-1~~ Recoverable outcomes: `human.review` and `try` | Built 0.9.0 | Retired; see §5 and the decisions below. |
-| ~~P-2~~ Boolean and ordering operators | Built 0.9.0 | Retired; see §5 and the decisions below. |
+| ~~P-1~~ Recoverable outcomes: `human.review` and `try` | Shipped 0.9.0 | Retired; see §5 and the decisions below. |
+| ~~P-2~~ Boolean and ordering operators | Shipped 0.9.0 | Retired; see §5 and the decisions below. |
 | Arithmetic, string concatenation, `break` | Proposed | The remaining expression gaps (§8). |
 | `par for` fan-out over a list | Proposed | Deferred: complicates budget estimates and deterministic replay. |
 | Multi-turn agent memory | Proposed | Deferred: needs a journal and replay design. |
