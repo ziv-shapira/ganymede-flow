@@ -79,6 +79,10 @@ class Effects:
     def human_approve(self, value: Any) -> None:
         raise NotImplementedError
 
+    def human_review(self, value: Any) -> tuple:
+        """A person's decision as a value (language 2): (approved, reason). A rejection does not fail the run."""
+        raise NotImplementedError
+
     # `par` support: wrappers that need structural step ids (the journal) override these.
     def par_begin(self, n: int) -> Any:
         return None
@@ -390,12 +394,34 @@ class LiveEffects(Effects):
             self.tracer.note("human.approve → auto-approved (--yes)")
             return
         if not self.interactive:
-            raise FlowFail("human approval required but stdin is not interactive (rerun with --yes)")
-        print("\nApproval requested:\n" + render(value)[:800], file=sys.stderr)
-        answer = self.input_fn("Approve? [y/N] ").strip().lower()
-        if answer not in ("y", "yes"):
-            raise FlowFail("human declined")
+            raise FlowFail("human approval required but stdin is not interactive (rerun with --yes)",
+                           catchable=False)
+        approved, _ = self.ask_person(value, ask_reason=False)
+        if not approved:
+            raise FlowFail("human declined", kind="declined")
         self.tracer.note("human.approve → approved")
+
+    def human_review(self, value: Any) -> tuple:
+        if self.auto_yes:
+            self.tracer.note("human.review → auto-approved (--yes)")
+            return True, None
+        if not self.interactive:
+            raise FlowFail("human review required but stdin is not interactive (rerun with --yes)", catchable=False)
+        approved, reason = self.ask_person(value, ask_reason=True)
+        self.tracer.note("human.review → " + ("approved" if approved else f"rejected: {reason or '(no reason)'}"))
+        return approved, reason
+
+    def ask_person(self, value: Any, ask_reason: bool) -> tuple:
+        """Ask at the console: (approved, reason). For `human.review`, a rejection is asked why (may be empty)."""
+        print("\nApproval requested:\n" + render(value)[:800], file=sys.stderr)
+        approved = self.input_fn("Approve? [y/N] ").strip().lower() in ("y", "yes")
+        if approved or not ask_reason:
+            return approved, None
+        return False, self.input_fn("Why not? (the flow sees this; optional) ").strip() or None
+
+
+def declined_message(reason: Optional[str]) -> str:
+    return "human declined" + (f": {reason}" if reason else "")
 
 
 _FENCE = re.compile(r"^```[a-zA-Z]*\s*|\s*```$")

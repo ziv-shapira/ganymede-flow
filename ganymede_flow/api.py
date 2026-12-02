@@ -34,12 +34,13 @@ from .errors import GanymedeError
 from .estimate import EstimateConfig, Estimator, missing_prices
 from .host import settings_for
 from .journal import Journal, loads
-from .modules import Unit, compile_file, compile_stored
+from .modules import Unit, call_parse, compile_file, compile_stored
 from .parser import parse
 
 
-def _parse(source: str):
-    return parse(source)            # looked up on each call, so tests can substitute `api.parse`
+def _parse(source: str, language: str = "1"):
+    # looked up on each call, so tests can substitute `api.parse`
+    return call_parse(parse, source, language)
 from .project import Manifest, discover
 from .providers import AnthropicProvider, MockProvider
 from .runner import RunOptions, resume_run, start_run
@@ -275,19 +276,23 @@ class Project:
         return self._result(outcome)
 
     def resume(self, run_id: str, *, approve: Optional[bool] = None, rerun: bool = False,
-               by: str = "python") -> RunResult:
-        """Continue a run: answer its pending approval (approve=True/False), or retry one that errored."""
-        if self.journal.get_run(run_id) is None:
+               by: str = "python", reason: Optional[str] = None) -> RunResult:
+        """Continue a run: answer its pending approval (approve=True/False, with an optional `reason` for a
+        rejection, which `human.review` hands to the flow), or retry one that errored."""
+        run = self.journal.get_run(run_id)
+        if run is None:
             raise GanymedeUsageError(f"no run `{run_id}` in {self.journal.path}")
+        if reason is not None and not isinstance(reason, str):
+            raise GanymedeUsageError("reason must be a str")
 
         def loader(source: str) -> Checker:
-            unit = compile_stored(source, self.journal.get_run(run_id)["file_path"] or None, parse=_parse)
+            unit = compile_stored(source, run["file_path"] or None, parse=_parse, language=run["language"])
             if unit.errors:
                 raise GanymedeCheckError(Path(unit.path or "stored source"), unit.source, unit.errors, unit)
             return unit.chk
 
         outcome = resume_run(self.journal, run_id, loader, self._provider_now(), self._tracer(),
-                             self._opts(decision=approve, decision_source=f"api:{by}", rerun=rerun))
+                             self._opts(decision=approve, decision_source=f"api:{by}", rerun=rerun, reason=reason))
         return self._result(outcome)
 
     def get(self, run_id: str) -> RunResult:

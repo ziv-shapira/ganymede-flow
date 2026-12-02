@@ -30,7 +30,8 @@ reference docs and are authoritative for their own detail:
    doc wins. Either way the disagreement is a bug: fix one of them.
 3. Requirement IDs (`R-LANG-3`, …) are stable. Retire an ID by marking it **Removed** with the release; never
    reuse it.
-4. Status values: **Shipped** (in a release), **Planned** (agreed, not built), **Proposed** (under discussion).
+4. Status values: **Shipped** (in a release), **Built** (on `main`, in the next release's `unreleased` CHANGELOG
+   section), **Planned** (agreed, not built), **Proposed** (under discussion).
 
 ---
 
@@ -111,6 +112,10 @@ the tool*, not left to discipline:
 | R-LANG-7 | Agent prompts interpolate only parameters (`{name}`, `{name.field}`). | Shipped 0.8.0 |
 | R-LANG-8 | Language versioning: a project declares `language = "1"`; within a version valid programs stay valid and keep their meaning; breaking changes need a new version; the previous version stays supported for ≥1 minor release after a new one ships. | Shipped 0.8.0 |
 | R-LANG-9 | Source files are UTF-8; a UTF-8 BOM is accepted. | Shipped 0.8.2 |
+| R-LANG-10 | Language version 2 exists alongside 1. `gmd new` writes 2; a project without `language` is still 1. Version 1 programs parse and mean exactly what they did. | Built 0.9.0 |
+| R-LANG-11 | (v2) `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Built 0.9.0 |
+| R-LANG-12 | (v2) `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Built 0.9.0 |
+| R-LANG-13 | (v2) `human.review(value)` returns `approved \| rejected(Text)`; a rejection, with the person's reason, is a value rather than a failure. | Built 0.9.0 |
 
 ### 5.2 Checker — spec: [language.md § Diagnostic codes](../docs/language.md#diagnostic-codes)
 
@@ -121,6 +126,7 @@ the tool*, not left to discipline:
 | R-CHK-3 | Prove capability narrowing: tool ⊆ agent `uses` ⊆ flow `grants` ⊆ caller `grants` (E031–E034); scopes only on grants (E062) and only where enforceable (E063). | Shipped 0.8.0 |
 | R-CHK-4 | Warn on least-privilege violations (W001) and impossible comparisons (W004). | Shipped 0.8.0 |
 | R-CHK-5 | Warn when a flow's worst case can exceed its budget (B001) or a cost budget lacks prices (B002). | Shipped 0.8.0 |
+| R-CHK-6 | (v2) `match` on a `try` or `human.review` value must cover both outcomes (E013); `try` with nothing to catch is E071; non-Bool operands of `and`/`or`/`not` are E072; mismatched ordering comparisons are E073. | Built 0.9.0 |
 
 ### 5.3 Agents and models
 
@@ -160,6 +166,7 @@ the tool*, not left to discipline:
 | R-RUN-4 | Each run records its engine version and language version; resume refuses a language version it cannot run. | Shipped 0.8.0 |
 | R-RUN-5 | Journal format is versioned; older formats are backed up and migrated forward atomically; newer formats are refused without modification. | Shipped 0.8.0 |
 | R-RUN-6 | `par` is deterministic in outcome: with several failures, the lowest-numbered branch's error is reported. | Shipped 0.8.0 |
+| R-RUN-7 | (v2) A failure caught by `try` is journaled as the step's outcome (`caught`) and replayed on resume, so the flow takes the same path. A rejection's reason is journaled with the decision. Neither changes the journal format. | Built 0.9.0 |
 
 ### 5.7 Command line (`gmd`)
 
@@ -179,6 +186,7 @@ the tool*, not left to discipline:
 | R-SRV-4 | Schedules that start runs. | Shipped 0.8.0 |
 | R-SRV-5 | Loopback by default; `--no-auth` only on loopback, with loopback `Host` and JSON-only POSTs. | Shipped 0.8.0 |
 | R-SRV-6 | Socket timeouts, bounded bodies, bounded concurrent runs; no tracebacks in 500s. | Shipped 0.8.0 |
+| R-SRV-7 | `POST /runs/{id}/approve` takes an optional `reason`; a suspended run's `awaiting.kind` says `approval` or `review`. Additive: HTTP API stays version 1. `gmd resume RUN --reject "reason"` does the same from the CLI. | Built 0.9.0 |
 
 ### 5.9 Python API — spec: [python-api.md](../docs/python-api.md)
 
@@ -188,6 +196,7 @@ the tool*, not left to discipline:
 | R-PY-2 | Runs from Python use the same checks, budgets, journal and sandbox as `gmd run`. | Shipped 0.8.0 |
 | R-PY-3 | The engine package depends only on `lark` and never imports the CLI (enforced by test). | Shipped 0.8.0 |
 | R-PY-4 | The public API is exactly `ganymede_flow.__all__`; everything else is internal. | Shipped 0.8.0 |
+| R-PY-5 | `Project.resume(..., reason=None)` passes a rejection's reason. | Built 0.9.0 |
 
 ### 5.10 Editor support
 
@@ -229,21 +238,51 @@ Summarised from [security.md § Limits](../docs/security.md#limits-to-know-about
 - Body-only webhook signatures can be replayed.
 - The journal stores everything in plain text.
 - No TLS, rate limiting or CORS in `gmd serve`.
+- In language 1, every setback ends the run and the only operators are `==` and `!=`. Language 2 lifts both
+  (R-LANG-11 to R-LANG-13); language 1 projects keep the old behaviour until they move.
+- There is still no arithmetic, no string concatenation and no `break`; a loop can only be left with `return`
+  or `fail`.
 
 ## 9. Roadmap and open questions
 
-Items here are **Proposed** until agreed; move them into §5 with an ID when they are.
+Items here are **Proposed** until agreed; move them into §5 with an ID when they are. Proposals with a
+design sketch have a `P-n` ID, which is retired (never reused) when the item moves into §5 or is dropped.
 
 | Item | Status | Notes |
 |---|---|---|
+| ~~P-1~~ Recoverable outcomes: `human.review` and `try` | Built 0.9.0 | Retired; see §5 and the decisions below. |
+| ~~P-2~~ Boolean and ordering operators | Built 0.9.0 | Retired; see §5 and the decisions below. |
+| Arithmetic, string concatenation, `break` | Proposed | The remaining expression gaps (§8). |
+| `par for` fan-out over a list | Proposed | Deferred: complicates budget estimates and deterministic replay. |
+| Multi-turn agent memory | Proposed | Deferred: needs a journal and replay design. |
 | Run-time enforcement for capability kinds beyond `fs`, `net`, `shell` | Proposed | Security review finding 8. |
 | Network scoping for TypeScript tools | Proposed | Depends on Node's permission model (finding 9). |
 | Publish the VS Code extension to the Marketplace | Proposed | Currently only attached to GitHub releases. |
 | Host-code agents (E067) | Proposed | Reserved in language 1; would need a design and likely a new language version. |
 | Journal encryption at rest | Proposed | Addresses limit "journal is plain text". |
 
+
+### Decisions taken for P-1 and P-2 (retired; now R-LANG-10 to R-LANG-13, R-CHK-6, R-RUN-7, R-SRV-7, R-PY-5)
+
+- **A new language version, not an addition to version 1.** `and`, `or`, `not` and `try` become keywords, and
+  keywords cannot be names, so adding them to version 1 could reject valid programs. They live in language 2;
+  version 1 parses exactly as before (its grammar is untouched, and the version 2 rules are a separate file).
+- **Word operators** (`and`, `or`, `not`), not `&&`, `||`, `!`, as first proposed; plus `( )` for grouping,
+  which the operators need.
+- **`try` takes one call**, not a block. `Error` is `{ kind: invalid_answer | tool_error | declined | flow_failed,
+  message: Text }`; the kind names avoid clashing with the `rejected` and `failed` variants. It carries no step
+  id (`gmd show` marks caught steps instead).
+- **`ok` and `failed` carry their payload type per use**, so `try a(x)` and `try b(x)` can return different
+  types and a user's own `ok` variant does not interfere.
+- **Caught failures are a journaled step outcome** (`caught`), replayed on resume, without a journal format
+  change (older `gmd` versions refuse language 2 runs anyway).
+- **`human.review` asks for a reason at the console** on rejection; `human.approve` does not, so language 1
+  console behaviour is unchanged.
+- Still open: should `human.review` allow an edited value back (`approved(T)`)?
 ## 10. Change log of this document
 
 | Date | Change |
 |---|---|
 | 2026-12-02 | Initial PRD, reflecting release 0.8.2. |
+| 2026-12-02 | Added proposals P-1 (recoverable outcomes) and P-2 (boolean and ordering operators); listed the matching gaps in §8. |
+| 2026-12-02 | Built P-1 and P-2 as language version 2 (0.9.0, unreleased): new requirements in §5, §8 updated, P-1/P-2 retired with the decisions taken. |

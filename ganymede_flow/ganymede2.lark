@@ -1,0 +1,27 @@
+// Ganymede language 2: what it adds to language 1 (ganymede.lark).
+// The parser loads ganymede.lark and then this file, so `%override` replaces a language 1 rule and `%extend`
+// adds alternatives to one. Language 1 never sees these rules, so its programs (which may use `and`, `or`,
+// `not` or `try` as names) parse exactly as before.
+
+// ---------- expressions: boolean operators and ordering comparisons ----------
+// Loosest to tightest: `or`, `and`, `not`, then comparisons, then field and index access.
+%override ?expr: or_expr
+
+?or_expr: and_expr
+        | or_expr "or" and_expr -> or_
+?and_expr: not_expr
+         | and_expr "and" not_expr -> and_
+?not_expr: cmp
+         | "not" not_expr -> not_
+?cmp: atom
+    | cmp "==" atom -> eq
+    | cmp "!=" atom -> neq
+    | cmp "<" atom -> lt
+    | cmp "<=" atom -> le
+    | cmp ">" atom -> gt
+    | cmp ">=" atom -> ge
+
+// `try f(x)`: the call's failure becomes a value, `ok(T) | failed(Error)`, instead of ending the run.
+// `( e )` groups, e.g. `(a or b) and c`.
+%extend primary: "try" (call | await_call) -> try_call
+               | "(" expr ")"

@@ -317,6 +317,15 @@ class Journal:
                    (json.dumps(record), rounds, tokens_in, tokens_out, duration_ms, cost, time.time(),
                     run_id, str(step)))
 
+    def mark_caught(self, run_id, step, record, rounds=0, tokens_in=0, tokens_out=0, duration_ms=0, cost=0) -> None:
+        """The step failed inside a `try` (language 2), which turned the failure into a value. Like a breach,
+        that failure is the step's outcome: replay raises it again, so the flow takes the same path. `record` is
+        {"kind", "message"}, as the flow saw it."""
+        self._exec("UPDATE journal SET status='caught', error=?, rounds=?, tokens_in=?, tokens_out=?, duration_ms=?,"
+                   " cost=?, ts=? WHERE run_id=? AND step=? AND sub=0",
+                   (json.dumps(record, ensure_ascii=False), rounds, tokens_in, tokens_out, duration_ms, cost,
+                    time.time(), run_id, str(step)))
+
     def mark_error(self, run_id, step, error) -> None:
         self._exec("UPDATE journal SET status='error', error=?, ts=? WHERE run_id=? AND step=? AND sub=0",
                    (error, time.time(), run_id, str(step)))

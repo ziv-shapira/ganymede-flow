@@ -4,7 +4,7 @@ run-name: ${{ github.head_ref || github.ref_name }} #${{ github.run_number }}
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]   # every branch; tags are left to release.yml
   pull_request:
   workflow_dispatch:
 
@@ -197,7 +197,8 @@ jobs:
           assert top_level(engine) == {"ganymede_flow"}, f"engine wheel contains {top_level(engine)}"
           assert top_level(cli) == {"ganymede_flow_cli"}, f"CLI wheel contains {top_level(cli)}"
           names = zipfile.ZipFile(engine).namelist()
-          for data_file in ("ganymede_flow/ganymede.lark", "ganymede_flow/host/worker_node.mjs"):
+          for data_file in ("ganymede_flow/ganymede.lark", "ganymede_flow/ganymede2.lark",
+                            "ganymede_flow/host/worker_node.mjs"):
               assert data_file in names, f"engine wheel is missing {data_file}"
           for wheel in (engine, cli):
               assert any(n.endswith(".dist-info/licenses/LICENSE") for n in zipfile.ZipFile(wheel).namelist()), \

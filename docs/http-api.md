@@ -120,16 +120,18 @@ A [run summary](#run-summary) plus its steps:
 ```
 
 `step` is a path like `"0"` or `"3.1.0"` (inside a `par`); `sub` > 0 marks a tool call an agent made during
-that step. `error` is set only for steps with status `error` or `breach`.
+that step. `error` is set only for steps with status `error`, `breach` or `caught` (a failure a language 2
+`try` turned into a value).
 
 ### `POST /runs/{run_id}/approve`
 
 ```json
-{"approved": true}
+{"approved": false, "reason": "cite the refund policy"}
 ```
 
-Answers the approval a `suspended` run is waiting for, and continues it in the background. `approved` must be
-a boolean. Who answered (admin or approver) is recorded in the journal.
+Answers the approval or review a `suspended` run is waiting for, and continues it in the background.
+`approved` must be a boolean. `reason` is optional and must be a string; it is recorded with a rejection, and a
+`human.review` (language 2) hands it to the flow. Who answered (admin or approver) is recorded in the journal.
 
 ### `POST /runs/{run_id}/resume`
 
@@ -161,7 +163,8 @@ The body of `POST /runs`, `approve`, `resume`, hooks, and the top of `GET /runs/
 - `trigger` says what started it: `api`, `hook:<name>`, `schedule:<name>`, `cli`, or `recovery`.
 - `file` is the absolute path of the `.gmd` file on the server.
 - `result` is the flow's return value once `done`. `error` explains a run that stopped without one.
-- `awaiting` is present only while `suspended`. `asking` is the value passed to `human.approve`.
+- `awaiting` is present only while `suspended`. `asking` is the value passed to `human.approve`, or to
+  `human.review`, in which case `kind` is `"review"` (otherwise `"approval"`).
 - Times are ISO 8601 in UTC, to the second.
 
 ## Webhooks

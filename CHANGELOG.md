@@ -13,6 +13,27 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 0.9.0 - unreleased
+
+**Language version 2.** Projects choose it with `language = "2"` in `ganymede.toml`, and `gmd new` now writes
+it. Language 1 projects are unchanged and keep working. Moving a project to 2 needs only renaming anything
+called `and`, `or`, `not`, `try` or `Error`. The journal format (1), the HTTP API (1) and the Python API stay
+compatible; their additions are optional.
+
+- **Failures you can handle** (language 2): `try f(x)` turns an agent answer that stays invalid, a failing tool,
+  a rejected `human.approve` or a `fail` in a called flow into `ok(value) | failed(Error)`, which `match` makes
+  you handle. Budget breaches, provider errors and capability violations are never caught. A caught failure
+  is journaled, so a resumed run takes the same path.
+- **Reviews with feedback** (language 2): `human.review(value)` returns `approved | rejected(Text)`, so a flow
+  can act on a person's reason (for example, revise a draft) instead of stopping. Give the reason with
+  `gmd resume RUN --reject "reason"`, `{"approved": false, "reason": "..."}` on `POST /runs/RUN/approve`, or
+  `resume(..., approve=False, reason="...")`.
+- **Conditions** (language 2): `and`, `or`, `not`, `<`, `<=`, `>`, `>=` and `( )`, so a flow can write
+  `if review.score >= 0.8 and not draft.empty`.
+- New checker codes: E071 (`try` with nothing to catch), E072 (`and`/`or`/`not` on a non-Bool) and E073
+  (ordering two values that are not both Int or both Float).
+- `gmd show` prints the reason given with a rejection, and marks steps whose failure a `try` caught.
+
 ## 0.8.2 - 2026-12-01
 
 - **Windows**: a `.gmd` file saved with a UTF-8 byte-order mark (as older Notepad and PowerShell 5.1 do) no

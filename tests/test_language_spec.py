@@ -31,7 +31,8 @@ def test_every_diagnostic_code_is_documented_and_nothing_else():
 
 
 def test_every_keyword_in_the_grammar_is_listed():
-    grammar = re.sub(r"//[^\n]*", "", (ROOT / "ganymede_flow" / "ganymede.lark").read_text(encoding="utf-8"))
+    grammar = re.sub(r"//[^\n]*", "", "\n".join((ROOT / "ganymede_flow" / name).read_text(encoding="utf-8")
+                                                for name in ("ganymede.lark", "ganymede2.lark")))
     keywords = set(re.findall(r'"([a-z_]+)"', grammar))
     listed = SPEC.split("- **Keywords**:", 1)[1].split("\n- ", 1)[0].split("\n\n", 1)[0]
     missing = sorted(k for k in keywords if f" {k} " not in f" {' '.join(listed.replace('`', ' ').split())} ")
@@ -152,8 +153,12 @@ def test_language_version_defaults_to_1_and_is_known():
 
 
 def test_a_newer_language_version_is_refused_with_an_upgrade_hint():
-    msg = refused('[project]\nlanguage = "2"\n')
-    assert "version 2" in msg and "supports up to version 1" in msg and "Upgrade" in msg
+    msg = refused('[project]\nlanguage = "3"\n')
+    assert "version 3" in msg and "supports up to version 2" in msg and "Upgrade" in msg
+
+
+def test_both_language_versions_are_known():
+    assert manifest('[project]\nlanguage = "2"\n').language == "2"
 
 
 def test_malformed_or_unknown_language_versions_are_refused():
@@ -166,5 +171,5 @@ def test_new_projects_declare_the_current_language_version():
     with tempfile.TemporaryDirectory() as d:
         scaffold.create_project(Path(d) / "app", "app")
         m = load_manifest(Path(d) / "app" / "ganymede.toml")
-        assert m.language == project.LANGUAGE_DEFAULT and m.warnings == []
-    assert f'language = "{project.LANGUAGE_DEFAULT}"' in SPEC
+        assert m.language == project.LANGUAGE_LATEST and m.warnings == []
+    assert f'language = "{project.LANGUAGE_LATEST}"' in SPEC

@@ -130,11 +130,11 @@ def test_the_cli_reports_an_unreadable_journal_as_a_clean_error():
 
 def test_resume_refuses_a_language_version_it_cannot_run():
     with Journal(":memory:") as j:
-        j.create_run("run_v2", "f", {}, "src", None, [], language="2")
-        j.set_status("run_v2", "suspended")
+        j.create_run("run_v3", "f", {}, "src", None, [], language="3")
+        j.set_status("run_v3", "suspended")
         never = lambda source: (_ for _ in ()).throw(AssertionError("must not parse"))  # noqa: E731
-        out = resume_run(j, "run_v2", never, None, Tracer(enabled=False), RunOptions())
-        assert out.status == "error" and "language version 2" in out.message and __version__ in out.message
+        out = resume_run(j, "run_v3", never, None, Tracer(enabled=False), RunOptions())
+        assert out.status == "error" and "language version 3" in out.message and __version__ in out.message
 
 
 def test_doctor_reports_the_journal_format():

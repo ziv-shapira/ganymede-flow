@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import inspect
 import json
 import os
 import posixpath
@@ -75,6 +76,7 @@ class Unit:
         self.chk: Optional[Checker] = None
         self.diagnostics: list = []
         self.imports: list = []                  # the entry file's own imports: (key, ImportDecl)
+        self.language = "1"                      # the language version every file was parsed and checked as
 
     # ---------------------------------------------------------------- results
     @property
@@ -126,10 +128,25 @@ class Unit:
         return True
 
 
-def _compile(main: str, path: Optional[Path], read: Callable, parse: Optional[Callable]) -> Unit:
+def call_parse(parse_fn: Callable, text: str, language: str):
+    """Call a parse function with the language version if it takes one. A substitute parser (in tests, or one
+    handed to `gmd lsp`) may take only the source text."""
+    try:
+        params = inspect.signature(parse_fn).parameters.values()
+    except (TypeError, ValueError):
+        params = ()
+    takes = sum(p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) for p in params) >= 2 or \
+        any(p.kind == p.VAR_POSITIONAL for p in params)
+    return parse_fn(text, language) if takes else parse_fn(text)
+
+
+def _compile(main: str, path: Optional[Path], read: Callable, parse: Optional[Callable],
+             language: str = "1") -> Unit:
     from .parser import GanymedeSyntaxError, parse as default_parse
-    parse = parse or default_parse
+    parse_fn = parse or default_parse
+    parse = (lambda text: call_parse(parse_fn, text, language))
     unit = Unit(main, path)
+    unit.language = language
     programs, broken = {}, False
 
     def visit(key: str, via: Optional[N.ImportDecl]):
@@ -171,7 +188,7 @@ def _compile(main: str, path: Optional[Path], read: Callable, parse: Optional[Ca
     if not broken:
         unit.program = N.Program([d for k in unit.sources for d in programs[k].decls
                                   if not isinstance(d, N.ImportDecl)])
-        unit.chk = Checker(unit.program)
+        unit.chk = Checker(unit.program, language)
         unit.diagnostics += unit.chk.run()
     order = {k: i for i, k in enumerate(unit.sources)}
     unit.diagnostics.sort(key=lambda d: (order.get(d.pos.file or main, 0), d.pos.line, d.pos.col))
@@ -184,18 +201,27 @@ def _read(p: Path) -> Optional[str]:
     return p.read_text(encoding="utf-8-sig") if p.is_file() else None
 
 
-def compile_file(path, parse: Optional[Callable] = None) -> Unit:
-    """Read, parse and check a .gmd file and everything it imports, from disk."""
+def _language(path: Optional[Path], language: Optional[str]) -> str:
+    """An explicit version, else the one in the ganymede.toml nearest to the file, else the default."""
+    from .project import LANGUAGE_DEFAULT, language_of
+    if language is not None:
+        return str(language)
+    return language_of(path) if path is not None else LANGUAGE_DEFAULT
+
+
+def compile_file(path, parse: Optional[Callable] = None, language: Optional[str] = None) -> Unit:
+    """Read, parse and check a .gmd file and everything it imports, from disk. The language version is the one
+    in the nearest ganymede.toml unless `language` says otherwise."""
     path = Path(path)
     folder = path.parent
 
     def read(key):
         return _read(path if key == path.name else folder / key)
 
-    return _compile(path.name, path, read, parse)
+    return _compile(path.name, path, read, parse, _language(path, language))
 
 
-def compile_text(text: str, path=None, parse: Optional[Callable] = None) -> Unit:
+def compile_text(text: str, path=None, parse: Optional[Callable] = None, language: Optional[str] = None) -> Unit:
     """Like compile_file, for an entry file whose text is in memory (an open editor buffer); imports come from
     disk next to `path`."""
     path = Path(path) if path else None
@@ -206,11 +232,12 @@ def compile_text(text: str, path=None, parse: Optional[Callable] = None) -> Unit
             return text
         return _read((path.parent / key) if path else Path(key))
 
-    return _compile(main, path, read, parse)
+    return _compile(main, path, read, parse, _language(path, language))
 
 
-def compile_stored(stored: str, path=None, parse: Optional[Callable] = None) -> Unit:
-    """Rebuild the program a run started with, from what the journal stored (see Unit.stored)."""
+def compile_stored(stored: str, path=None, parse: Optional[Callable] = None, language: Optional[str] = None) -> Unit:
+    """Rebuild the program a run started with, from what the journal stored (see Unit.stored). Pass the run's
+    recorded `language`: the project's may have changed since the run started."""
     path = Path(path) if path else None
     if stored.startswith(BUNDLE_MARK):
         data = json.loads(stored)
@@ -218,4 +245,5 @@ def compile_stored(stored: str, path=None, parse: Optional[Callable] = None) -> 
     else:
         main = path.name if path else "<input>"
         files = {main: stored}
-    return _compile(main, path, files.get, parse)
+    from .project import LANGUAGE_DEFAULT
+    return _compile(main, path, files.get, parse, str(language) if language else LANGUAGE_DEFAULT)

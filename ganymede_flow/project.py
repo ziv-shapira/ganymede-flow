@@ -64,8 +64,9 @@ from .budget import Price, _parse_one
 from .errors import GanymedeError
 
 MANIFEST_NAME = "ganymede.toml"
-LANGUAGE_VERSIONS = ("1",)              # language versions this engine can check and run (docs/language.md)
+LANGUAGE_VERSIONS = ("1", "2")          # language versions this engine can check and run (docs/language.md)
 LANGUAGE_DEFAULT = "1"                  # what a project without `language`, or a lone .gmd file, is written in
+LANGUAGE_LATEST = "2"                   # what `gmd new` writes
 RUN_LIMITS = ("max_tokens", "max_rounds", "max_retries")
 ESTIMATE_KEYS = ("input_tokens", "tool_result_tokens", "tools_per_round", "model_seconds", "tool_seconds")
 SERVE_KEYS = {"host", "port", "max_concurrent_runs", "resume_interrupted", "token_env", "approver_token_env",
@@ -340,3 +341,13 @@ def discover(start: Path) -> Optional[Manifest]:
     """Find and load the manifest above `start`, or None."""
     found = find_manifest(start)
     return load_manifest(found) if found else None
+
+
+def language_of(gmd_file: Path) -> str:
+    """The language version a .gmd file is written in: its nearest ganymede.toml's, or the default. A manifest
+    that cannot be read counts as the default here; the commands that load it report why it is broken."""
+    try:
+        m = discover(Path(gmd_file).resolve().parent)
+    except (ManifestError, OSError):
+        return LANGUAGE_DEFAULT
+    return m.language if m else LANGUAGE_DEFAULT

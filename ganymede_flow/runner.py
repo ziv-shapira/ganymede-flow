@@ -32,6 +32,7 @@ class RunOptions:
     rerun: bool = False                 # re-execute steps interrupted mid-effect
     decision: Optional[bool] = None     # resume --approve (True) / --reject (False)
     decision_source: Optional[str] = None   # who made that decision, recorded in the journal
+    reason: Optional[str] = None        # why, for a rejection: `human.review` hands it to the flow
     models: Optional[dict] = None       # model aliases from ganymede.toml
     prices: Optional[dict] = None       # model id -> Price, from ganymede.toml [prices]
     max_tokens: Optional[int] = None    # from ganymede.toml [run]; None = built-in default
@@ -104,7 +105,7 @@ def execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, o
                         model=opts.model, interactive=opts.interactive, input_fn=opts.input_fn,
                         models=opts.models, meter=meter, host=make_bridge(opts.host, base_dirs), **limits)
     fx = JournaledEffects(inner, journal, run_id, tracer, rerun=opts.rerun, decision=opts.decision,
-                          decision_source=opts.decision_source or "resume flag")
+                          decision_source=opts.decision_source or "resume flag", reason=opts.reason)
     interp = Interpreter(chk, fx, tracer)
     fx.interp = interp
     journal.set_status(run_id, "running")
