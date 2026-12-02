@@ -120,8 +120,8 @@ A [run summary](#run-summary) plus its steps:
 ```
 
 `step` is a path like `"0"` or `"3.1.0"` (inside a `par`); `sub` > 0 marks a tool call an agent made during
-that step. `error` is set only for steps with status `error`, `breach` or `caught` (a failure a language 2
-`try` turned into a value).
+that step. `error` is set only for steps with status `error`, `breach` or `caught` (a failure a `try` turned
+into a value).
 
 ### `POST /runs/{run_id}/approve`
 
@@ -131,7 +131,7 @@ that step. `error` is set only for steps with status `error`, `breach` or `caugh
 
 Answers the approval or review a `suspended` run is waiting for, and continues it in the background.
 `approved` must be a boolean. `reason` is optional and must be a string; it is recorded with a rejection, and a
-`human.review` (language 2) hands it to the flow. Who answered (admin or approver) is recorded in the journal.
+`human.review` hands it to the flow. Who answered (admin or approver) is recorded in the journal.
 
 ### `POST /runs/{run_id}/resume`
 

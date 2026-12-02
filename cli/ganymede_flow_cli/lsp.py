@@ -32,13 +32,13 @@ from ganymede_flow.parser import GanymedeSyntaxError, MissingDependency  # noqa:
 KEYWORDS = ["import", "type", "caps", "tool", "agent", "flow", "needs", "uses", "tools", "model", "within", "grants",
             "idempotent", "let", "mut", "if", "else", "match", "loop", "for", "in", "max", "par", "on_exceed",
             "return", "fail", "await", "effect", "true", "false", "python", "ts",
-            "and", "or", "not", "try"]                          # the last four: language 2
+            "and", "or", "not", "try"]
 BUILTINS = ["human.approve", "human.review", "list.len", "list.append", "list.contains"]
 BUILTIN_DOCS = {
     "human.approve": "```flow\nhuman.approve(value)\n```\nPauses the run until a person approves or rejects. "
                      "With nobody at a console the run suspends; answer with `gmd resume RUN --approve` or "
                      "`POST /runs/RUN/approve`.",
-    "human.review": "```flow\nhuman.review(value) -> approved | rejected(Text)\n```\nLanguage 2. Like "
+    "human.review": "```flow\nhuman.review(value) -> approved | rejected(Text)\n```\nLike "
                     "`human.approve`, but a rejection does not fail the run: the flow gets `rejected(reason)` and "
                     "can act on it. Answer with `gmd resume RUN --reject \"reason\"` or "
                     "`POST /runs/RUN/approve {\"approved\": false, \"reason\": \"...\"}`.",

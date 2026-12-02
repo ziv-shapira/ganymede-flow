@@ -18,7 +18,7 @@ Recovery rules for an effect that did not finish:
   * human approval  still pending: wait for a decision
   * budget breach   recorded as the step's outcome ("breach") and re-raised on replay, with the spend it
                     had already caused, so a run never depends on timing to decide where a limit trips
-  * caught failure  a step that failed inside `try` (language 2) is recorded as "caught" with the failure the
+  * caught failure  a step that failed inside `try` is recorded as "caught" with the failure the
                     flow saw, and that failure is raised again on replay, so the flow takes the same path
 """
 from __future__ import annotations

@@ -296,7 +296,7 @@ def test_cli_version_and_doctor_output():
     with tmp() as d:
         call_main("new", os.path.join(d, "p"))
         code, out, _ = call_main("doctor", os.path.join(d, "p"))
-        assert f"ganymede-flow {__version__}" in out and "project p (language 2):" in out and "✓" in out
+        assert f"ganymede-flow {__version__}" in out and "project p (language 1):" in out and "✓" in out
         expected = 1 if doctor.check_lark().status == "fail" else 0              # lark is the only hard dependency
         assert code == expected, out                                            # with real lark the template must parse too
         if doctor.check_lark().status == "fail":

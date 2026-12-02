@@ -68,7 +68,7 @@ Model access is chosen in this order: `provider`, then `mock`, then `api_key`, t
 | Member | Returns | Meaning |
 |---|---|---|
 | `run(flow, *args, file=None, auto_approve=False, **kwargs)` | `RunResult` | Start a run and carry it as far as it goes: a result, a failure, or a pause for a person. Arguments go by position or by name, not both. |
-| `resume(run_id, *, approve=None, rerun=False, by="python", reason=None)` | `RunResult` | Answer a pending approval or review (`approve=True` / `False`), or continue a run that errored. `reason` explains a rejection: it is recorded, and a `human.review` (language 2) hands it to the flow. `rerun=True` re-runs an interrupted, non-idempotent tool call. `by` is recorded as who decided. |
+| `resume(run_id, *, approve=None, rerun=False, by="python", reason=None)` | `RunResult` | Answer a pending approval or review (`approve=True` / `False`), or continue a run that errored. `reason` explains a rejection: it is recorded, and a `human.review` hands it to the flow. `rerun=True` re-runs an interrupted, non-idempotent tool call. `by` is recorded as who decided. |
 | `get(run_id)` | `RunResult` | A run's current state, without running anything. |
 | `runs(status=None, limit=50)` | `list[dict]` | Recent runs, newest first. Each dict has `run_id`, `flow`, `status`, `trigger`, `created` (Unix time). |
 | `check()` | `dict[Path, list[Diagnostic]]` | Every file's diagnostics. Empty lists mean clean. |

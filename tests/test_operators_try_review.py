@@ -1,5 +1,4 @@
-"""Language 2: `and` / `or` / `not`, ordering comparisons, `( )`, `try`, `human.review`, and that language 1 is
-untouched by any of it."""
+"""`and` / `or` / `not`, ordering comparisons, `( )`, `try` and `human.review` (docs/language.md)."""
 import sys
 import tempfile
 from pathlib import Path
@@ -15,35 +14,19 @@ from ganymede_flow.journal import Journal  # noqa: E402
 from ganymede_flow.parser import GanymedeSyntaxError, parse  # noqa: E402
 
 
-def codes(src: str, language: str = "2") -> list:
-    return sorted(d.code for d in check(parse(src, language), language))
+def codes(src: str) -> list:
+    return sorted(d.code for d in check(parse(src)))
 
 
 def flow(body: str, ret: str = "Bool", params: str = "n: Int, x: Float, b: Bool, t: Text") -> str:
     return f"flow f({params}) -> {ret} {{\n{body}\n}}"
 
 
-# ---------------------------------------------------------------- versions
-def test_language_1_still_accepts_the_new_words_as_names():
-    src = 'flow f(and: Text) -> Text {\n  let or = and\n  let not = or\n  let try = not\n  return try\n}'
-    assert codes(src, "1") == []
-
-
+# ---------------------------------------------------------------- keywords
 @pytest.mark.parametrize("word", ["and", "or", "not", "try"])
-def test_language_2_reserves_them(word):
+def test_the_new_words_are_reserved(word):
     with pytest.raises(GanymedeSyntaxError):
-        parse(f"flow f(x: Text) -> Text {{\n  let {word} = x\n  return x\n}}", "2")
-
-
-def test_language_1_has_none_of_the_new_syntax():
-    for expr in ("n < 2", "b and b", "not b", "(b)"):
-        with pytest.raises(GanymedeSyntaxError):
-            parse(flow(f"return {expr}"), "1")
-
-
-def test_a_language_1_program_means_the_same_in_language_2():
-    src = flow('if t == "a" { return true }\nreturn b != false')
-    assert codes(src, "1") == codes(src, "2") == []
+        parse(f"flow f(x: Text) -> Text {{\n  let {word} = x\n  return x\n}}")
 
 
 # ---------------------------------------------------------------- operators
@@ -65,13 +48,13 @@ def test_ordering_compares_two_ints_or_two_floats():
 
 
 def test_not_binds_looser_than_a_comparison():
-    (f,) = parse(flow("return not n < 2"), "2").decls
+    (f,) = parse(flow("return not n < 2")).decls
     assert type(f.body[0].value).__name__ == "Not"
 
 
 def project(source: str, mock=None, journal=":memory:"):
     d = tempfile.mkdtemp()
-    (Path(d) / "ganymede.toml").write_text('[project]\nname = "t"\nlanguage = "2"\n', encoding="utf-8")
+    (Path(d) / "ganymede.toml").write_text('[project]\nname = "t"\n', encoding="utf-8")
     (Path(d) / "main.gmd").write_text(source, encoding="utf-8")
     return ganymede_flow.load(d, mock=mock or {}, journal=journal)
 
@@ -103,7 +86,6 @@ flow f(skip: Bool, t: Text) -> Bool { return skip or judge(t) }
     from ganymede_flow.providers import MockProvider
     provider = MockProvider({"judge": [True]})
     d = tempfile.mkdtemp()
-    (Path(d) / "ganymede.toml").write_text('[project]\nlanguage = "2"\n', encoding="utf-8")
     (Path(d) / "main.gmd").write_text(src, encoding="utf-8")
     with ganymede_flow.load(d, provider=provider, journal=":memory:") as app:
         assert app.run("f", True, "x").value() is True
@@ -152,10 +134,8 @@ def test_try_needs_something_that_can_fail():
     assert "E001" in codes(flow("let r = try nope(t)\nreturn true"))
 
 
-def test_error_is_built_in_in_language_2_only():
-    src = "type Error = { why: Text }\nflow f(x: Text) -> Text { return x }"
-    assert codes(src, "1") == []
-    assert "E003" in codes(src, "2")
+def test_error_is_built_in():
+    assert "E003" in codes("type Error = { why: Text }\nflow f(x: Text) -> Text { return x }")
 
 
 def test_try_catches_an_invalid_answer():
@@ -253,8 +233,6 @@ flow write_doc(spec: Text) -> Text within { calls: 20 } {
 def test_human_review_checks():
     assert codes(REVIEW) == []
     assert "E014" in codes(flow("let r = human.review(t, t)\nreturn true"))
-    v1 = 'flow f(t: Text) -> Text {\n  let r = human.review(t)\n  return t\n}'
-    assert "E001" in codes(v1, "1")                                # language 1 has no human.review
 
 
 def test_the_revise_loop_takes_a_reason_and_continues():
@@ -277,7 +255,6 @@ def test_the_reason_reaches_the_next_prompt():
     from ganymede_flow.providers import MockProvider
     provider = MockProvider({"writer": ["draft one", "draft two"]})
     d = tempfile.mkdtemp()
-    (Path(d) / "ganymede.toml").write_text('[project]\nlanguage = "2"\n', encoding="utf-8")
     (Path(d) / "main.gmd").write_text(REVIEW, encoding="utf-8")
     with ganymede_flow.load(d, provider=provider, journal=str(Path(d) / "j.db")) as app:
         r = app.run("write_doc", "a memo")
@@ -297,7 +274,7 @@ flow g(m: Text) -> Bool { match try a(m) { ok(x) => return x  failed(e) => retur
 
 def test_journal_statuses_survive_reopening():
     with Journal(":memory:") as j:
-        j.create_run("r", "f", {}, "src", None, [], language="2")
+        j.create_run("r", "f", {}, "src", None, [])
         j.begin("r", "0", "agent", "a", "f", "h", {})
         j.mark_caught("r", "0", {"kind": "invalid_answer", "message": "m"})
         assert j.get_step("r", "0")["status"] == "caught"

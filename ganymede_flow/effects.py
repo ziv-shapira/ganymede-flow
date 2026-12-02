@@ -80,7 +80,7 @@ class Effects:
         raise NotImplementedError
 
     def human_review(self, value: Any) -> tuple:
-        """A person's decision as a value (language 2): (approved, reason). A rejection does not fail the run."""
+        """A person's decision as a value: (approved, reason). A rejection does not fail the run."""
         raise NotImplementedError
 
     # `par` support: wrappers that need structural step ids (the journal) override these.

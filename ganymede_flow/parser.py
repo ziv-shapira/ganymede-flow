@@ -20,9 +20,7 @@ from .diagnostics import Diagnostic
 from .syntaxhelp import brace_depth, describe_expected
 
 _GRAMMAR = Path(__file__).with_name("ganymede.lark")
-# Each later language version is the one before plus a file of `%override` / `%extend` rules.
-_GRAMMAR_ADDITIONS = {"2": [Path(__file__).with_name("ganymede2.lark")]}
-_parsers: dict = {}
+_parser = None
 
 
 class MissingDependency(Exception):
@@ -35,28 +33,20 @@ class GanymedeSyntaxError(Exception):
         self.diag = diag
 
 
-def grammar_text(language: str = "1") -> str:
-    """The grammar of a language version: ganymede.lark, plus each later version's additions."""
-    if language != "1" and language not in _GRAMMAR_ADDITIONS:
-        raise ValueError(f"no grammar for Ganymede language version {language}")
-    parts = [_GRAMMAR] + [p for v in sorted(_GRAMMAR_ADDITIONS, key=int) if int(v) <= int(language)
-                          for p in _GRAMMAR_ADDITIONS[v]]
-    return "\n".join(p.read_text(encoding="utf-8") for p in parts)
-
-
-def _get_parser(language: str = "1"):
+def _get_parser():
+    global _parser
     if Lark is None:
         raise MissingDependency("the `lark` package is not installed. Run:  pip install lark")
-    if language not in _parsers:
-        _parsers[language] = Lark(
-            grammar_text(language),
+    if _parser is None:
+        _parser = Lark(
+            _GRAMMAR.read_text(encoding="utf-8"),
             start="start",
             parser="earley",
             lexer="basic",
             propagate_positions=True,
             maybe_placeholders=False,
         )
-    return _parsers[language]
+    return _parser
 
 
 # ---------- helpers ----------
@@ -239,7 +229,6 @@ def _expr(t: Tree):
         return call
     if k in ("eq", "neq"):
         return N.Eq(_expr(c[0]), _expr(c[1]), k == "neq", p)
-    # ---- language 2 ----
     if k in ("and_", "or_"):
         return N.BoolOp(k[:-1], _expr(c[0]), _expr(c[1]), p)
     if k == "not_":
@@ -255,26 +244,26 @@ _COMPARE = {"lt": "<", "le": "<=", "gt": ">", "ge": ">="}
 
 
 # ---------- entry point ----------
-def parse(source: str, language: str = "1") -> N.Program:
-    """Parse `source` as the given language version (a string, as in ganymede.toml)."""
-    parser = _get_parser(language)
+def parse(source: str) -> N.Program:
+    """Parse Ganymede `source` into a Program."""
+    parser = _get_parser()
     try:
         tree = parser.parse(source)
     except UnexpectedInput as e:
-        raise GanymedeSyntaxError(_syntax_diag(e, source, language)) from None
+        raise GanymedeSyntaxError(_syntax_diag(e, source)) from None
     return N.Program([_decl(d) for d in tree.children])
 
 
-def _terminal_texts(language: str = "1") -> dict:
+def _terminal_texts() -> dict:
     """terminal name -> literal text, e.g. {"__ANON_0": "->"}; empty if Lark's internals differ."""
     try:
-        return {t.name: t.pattern.value for t in _get_parser(language).terminals
+        return {t.name: t.pattern.value for t in _get_parser().terminals
                 if type(t.pattern).__name__ == "PatternStr"}
     except Exception:  # noqa: BLE001
         return {}
 
 
-def _syntax_diag(e: UnexpectedInput, source: str, language: str = "1") -> Diagnostic:
+def _syntax_diag(e: UnexpectedInput, source: str) -> Diagnostic:
     lines = source.splitlines() or [""]
     line = getattr(e, "line", -1)
     col = getattr(e, "column", -1)
@@ -292,7 +281,7 @@ def _syntax_diag(e: UnexpectedInput, source: str, language: str = "1") -> Diagno
                           N.Pos(line, text.index("for") + 1), 3,
                           help="write `for item in items max N { ... }`; a longer list fails the run")
     expected = getattr(e, "expected", None) or getattr(e, "allowed", None)
-    wanted = describe_expected(expected, _terminal_texts(language)) if expected else ""
+    wanted = describe_expected(expected, _terminal_texts()) if expected else ""
     depth = brace_depth(source)
     at_end = tok in (None, "")
     help_ = None

@@ -12,9 +12,9 @@ Capability rules (all static, nothing is inferred):
   E067  an agent written in host code (`= python "m:f"`): reserved, not part of language 1
   E068  a flow that returns a value can reach its end without `return` or `fail`
   E069  an `if` condition that is not a Bool
-  E071  `try` on a call that cannot fail in a way `try` catches (language 2)
-  E072  an operand of `and`, `or` or `not` that is not a Bool (language 2)
-  E073  `<`, `<=`, `>` or `>=` on values that are not both Int or both Float (language 2)
+  E071  `try` on a call that cannot fail in a way `try` catches
+  E072  an operand of `and`, `or` or `not` that is not a Bool
+  E073  `<`, `<=`, `>` or `>=` on values that are not both Int or both Float
 
 Scopes belong on grants (`uses` / `grants`), never on tools. A tool declares only the kind of
 authority it needs (`needs [fs.write]`); whoever calls it narrows that with a scope
@@ -40,11 +40,9 @@ BOOL, INT, FLOAT = frozenset({"Bool"}), frozenset({"Int"}), frozenset({"Float"})
 BUDGET_KEYS = {"cost", "time", "calls", "tokens"}
 HOST_LANGS = {"python", "ts"}
 LIST_BUILTINS = {"list.len": 1, "list.append": 2, "list.contains": 2}     # name -> arity
-BUILTINS = {"human.approve", *LIST_BUILTINS}
+BUILTINS = {"human.approve", "human.review", *LIST_BUILTINS}
 INTERP = re.compile(r"\{([A-Za-z_][\w.]*)\}")
 
-# ---- language 2 ----
-BUILTINS_V2 = BUILTINS | {"human.review"}
 ERROR_KINDS = ("invalid_answer", "tool_error", "declined", "flow_failed")   # `Error.kind`, see errors.failure_of
 # `type Error = { kind: invalid_answer | tool_error | declined | flow_failed, message: Text }`, built in
 ERROR_TYPE = N.TypeDecl("Error", None, {"kind": [N.Variant(k) for k in ERROR_KINDS], "message": [N.Variant("Text")]})
@@ -112,11 +110,9 @@ class Var:
 
 
 class Checker:
-    def __init__(self, program: N.Program, language: str = "1"):
+    def __init__(self, program: N.Program):
         self.program = program
-        self.language = str(language)
-        self.v2 = int(self.language) >= 2
-        self.builtins = BUILTINS_V2 if self.v2 else BUILTINS
+        self.builtins = BUILTINS
         # Variants whose payload type depends on where they come from, like `ok(Text)` from `try f(x)`:
         # the type-set member "ok(Text)" -> ("ok", {"Text"}). A `match` arm names them by the base name.
         self.generic: dict = {}
@@ -169,14 +165,13 @@ class Checker:
 
     # ---------- symbol collection ----------
     def collect(self):
-        if self.v2:
-            self.types["Error"] = ERROR_TYPE
-            self.known.add("Error")
-            self.variants.update(ERROR_KINDS)
-            self.variants.add("approved")
+        self.types["Error"] = ERROR_TYPE
+        self.known.add("Error")
+        self.variants.update(ERROR_KINDS)
+        self.variants.add("approved")
         for d in self.program.decls:
             if isinstance(d, N.TypeDecl):
-                if self.v2 and d.name == "Error":
+                if d.name == "Error":
                     self.err("E003", "`Error` is built in and cannot be declared", d.pos, len(d.name),
                              help="choose another name; `Error` is what `try` gives back when a call fails")
                     continue
@@ -706,7 +701,7 @@ class Checker:
         arg_types = [self.expr(a, env) for a in c.args]
         if c.name in LIST_BUILTINS:
             return self.list_call(c, arg_types)
-        if c.name == "human.review" and self.v2:
+        if c.name == "human.review":
             if len(arg_types) != 1:
                 self.err("E014", f"`human.review` takes 1 argument(s), got {len(arg_types)}", c.pos, len(c.name))
             return frozenset({"approved", self.gen("rejected", frozenset({"Text"}))})
@@ -783,5 +778,5 @@ class Checker:
                           f"or narrow what `{d.name}` needs")
 
 
-def check(program: N.Program, language: str = "1") -> list:
-    return Checker(program, language).run()
+def check(program: N.Program) -> list:
+    return Checker(program).run()

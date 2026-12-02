@@ -183,7 +183,7 @@ class Eq:
     pos: Pos = NOPOS
 
 
-# ---- language 2 ----
+# ---- boolean operators, ordering comparisons, try ----
 @dataclass
 class BoolOp:
     op: str                            # "and" | "or"; the right side runs only when it decides the result

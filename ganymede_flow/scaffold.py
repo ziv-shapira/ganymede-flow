@@ -127,10 +127,10 @@ GITIGNORE = ".ganymede/\n__pycache__/\n*.pyc\n"
 
 
 def render_files(name: str) -> dict:
-    from .project import LANGUAGE_LATEST
+    from .project import LANGUAGE_DEFAULT
     quoted = json.dumps(name)
     return {
-        "ganymede.toml": MANIFEST.replace("@NAME@", quoted).replace("@LANGUAGE@", LANGUAGE_LATEST),
+        "ganymede.toml": MANIFEST.replace("@NAME@", quoted).replace("@LANGUAGE@", LANGUAGE_DEFAULT),
         "src/main.gmd": MAIN_FLOW,
         "mock.json": json.dumps(MOCK, indent=2) + "\n",
         "README.md": README.replace("@NAME@", name),

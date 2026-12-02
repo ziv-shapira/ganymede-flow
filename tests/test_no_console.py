@@ -28,9 +28,8 @@ def eof(_prompt=""):
     raise EOFError
 
 
-def project(source: str, language: str = "2") -> Path:
+def project(source: str) -> Path:
     d = Path(tempfile.mkdtemp())
-    (d / "ganymede.toml").write_text(f'[project]\nlanguage = "{language}"\n', encoding="utf-8")
     (d / "main.gmd").write_text(source, encoding="utf-8")
     return d / "main.gmd"
 
@@ -40,7 +39,7 @@ def start(path: Path, flow: str, args: dict, journal: Journal, provider=None):
     assert unit.ok, unit.diagnostics
     return start_run(journal, unit.chk, unit.chk.callables[flow], args, unit.stored, path, [path.parent],
                      provider or MockProvider({}), Tracer(enabled=False),
-                     RunOptions(interactive=True, input_fn=eof, language=unit.language))
+                     RunOptions(interactive=True, input_fn=eof))
 
 
 def test_an_approval_with_no_one_at_the_console_suspends():
@@ -73,7 +72,7 @@ def test_end_of_input_while_asking_why_suspends_too():
     with Journal(":memory:") as j:
         out = start_run(j, unit.chk, unit.chk.callables["f"], {"x": "draft"}, unit.stored, path, [path.parent],
                         MockProvider({}), Tracer(enabled=False),
-                        RunOptions(interactive=True, input_fn=once, language="2"))
+                        RunOptions(interactive=True, input_fn=once))
         assert out.status == "suspended", out.message
 
 

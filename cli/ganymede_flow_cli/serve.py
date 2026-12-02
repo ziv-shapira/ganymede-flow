@@ -211,16 +211,15 @@ class Service:
         execute_run(self.journal, run_id, entry.chk, flow, values, self.provider_factory(), Tracer(enabled=False),
                     base, self._opts())
 
-    def _loader(self, source: str, language: str = "1") -> Checker:
-        unit = compile_stored(source, parse=self._parse, language=language)
+    def _loader(self, source: str) -> Checker:
+        unit = compile_stored(source, parse=self._parse)
         if unit.errors:
             raise RuntimeError("the stored source has errors; this run cannot be resumed: "
                                + "; ".join(d.message for d in unit.errors))
         return unit.chk
 
     def _run_resume(self, run_id, decision, who, rerun, reason=None) -> None:
-        language = (self.journal.get_run(run_id) or {}).get("language") or "1"
-        resume_run(self.journal, run_id, lambda source: self._loader(source, language), self.provider_factory(),
+        resume_run(self.journal, run_id, self._loader, self.provider_factory(),
                    Tracer(enabled=False),
                    self._opts(decision=decision, decision_source=who, rerun=rerun, reason=reason))
 

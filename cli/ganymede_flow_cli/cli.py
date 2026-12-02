@@ -21,7 +21,7 @@ from ganymede_flow.host import HostSettings, settings_for
 from .httpapi import Auth, make_server
 from ganymede_flow.estimate import EstimateConfig, Estimator, budget_diagnostics, format_estimate, missing_prices
 from ganymede_flow.journal import Journal, JournalFormatError, loads
-from ganymede_flow.modules import call_parse, compile_file, compile_stored
+from ganymede_flow.modules import compile_file, compile_stored
 from ganymede_flow.parser import MissingDependency, parse
 from ganymede_flow.project import LANGUAGE_DEFAULT, Manifest, ManifestError, ServeConfig, discover
 from ganymede_flow.providers import AnthropicProvider, MockProvider
@@ -96,9 +96,9 @@ def _missing_file_hint(path: Path) -> str:
     return f" Did you mean `{folder / near[0]}`?" if near else ""
 
 
-def _parse(source: str, language: str = "1"):
+def _parse(source: str):
     # looked up on each call, so tests can substitute `cli.parse`
-    return call_parse(parse, source, language)
+    return parse(source)
 
 
 def _load(path: Path, out=None):
@@ -351,7 +351,7 @@ def cmd_resume(args) -> int:
                   f"resuming with the version the run began with", file=sys.stderr)
 
     def loader(source: str):
-        unit = compile_stored(source, run["file_path"], parse=_parse, language=run["language"])
+        unit = compile_stored(source, run["file_path"], parse=_parse)
         if unit.errors:
             raise SystemExit("the stored source has errors; this run cannot be resumed:\n\n"
                              + "\n\n".join(unit.render(d) for d in unit.errors))

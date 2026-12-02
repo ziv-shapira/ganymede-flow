@@ -34,13 +34,13 @@ from .errors import GanymedeError
 from .estimate import EstimateConfig, Estimator, missing_prices
 from .host import settings_for
 from .journal import Journal, loads
-from .modules import Unit, call_parse, compile_file, compile_stored
+from .modules import Unit, compile_file, compile_stored
 from .parser import parse
 
 
-def _parse(source: str, language: str = "1"):
+def _parse(source: str):
     # looked up on each call, so tests can substitute `api.parse`
-    return call_parse(parse, source, language)
+    return parse(source)
 from .project import Manifest, discover
 from .providers import AnthropicProvider, MockProvider
 from .runner import RunOptions, resume_run, start_run
@@ -286,7 +286,7 @@ class Project:
             raise GanymedeUsageError("reason must be a str")
 
         def loader(source: str) -> Checker:
-            unit = compile_stored(source, run["file_path"] or None, parse=_parse, language=run["language"])
+            unit = compile_stored(source, run["file_path"] or None, parse=_parse)
             if unit.errors:
                 raise GanymedeCheckError(Path(unit.path or "stored source"), unit.source, unit.errors, unit)
             return unit.chk

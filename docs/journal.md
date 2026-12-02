@@ -41,13 +41,14 @@ naming the version that started it, rather than replaying it under different rul
 ## Step outcomes
 
 A step's `status` is `started`, `ok`, `error` (it may be retried on resume), `pending` (waiting for a person),
-`breach` (a budget stopped it; replay raises the same breach) or, for language 2 runs, `caught`: the step failed
+`breach` (a budget stopped it; replay raises the same breach) or `caught`: the step failed
 inside a `try`, and the failure the flow saw (`{"kind", "message"}`, in `error`) is raised again on replay, so a
 resumed run takes the same path. A human decision's output is `{"approved", "source"}`, plus `"reason"` when a
 rejection gave one.
 
-Neither `caught` nor `reason` is a format change: no table changed, and a journal holding them only belongs to
-language 2 runs, which an older `gmd` refuses to resume (it does not know language 2).
+Neither `caught` nor `reason` is a format change: no table changed. A `caught` step only appears in a run whose
+source uses `try`, which a `gmd` older than 0.9.0 cannot parse, so it never resumes such a run; an older `gmd`
+ignores `reason`.
 
 ## Rules for changing the format
 

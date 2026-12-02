@@ -92,7 +92,7 @@ class RecordedFailure(GanymedeError):
 
 
 def failure_of(e: BaseException):
-    """(kind, message) if `try` catches this error, else None (language 2).
+    """(kind, message) if `try` catches this error, else None.
 
     Caught: an agent answer still invalid after its retries, a tool that raised, timed out or crashed (or returned
     a value of the wrong type), a person's rejection, and a `fail` in a called flow. Never caught: budget

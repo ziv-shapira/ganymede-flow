@@ -244,7 +244,6 @@ class Interpreter:
         if isinstance(e, N.Eq):
             same = self.eval(e.left, scope) == self.eval(e.right, scope)
             return (not same) if e.negate else same
-        # ---- language 2 ----
         if isinstance(e, N.BoolOp):                    # the right side runs only when it decides the result
             left = self._bool(self.eval(e.left, scope), e)
             if left == (e.op == "or"):
@@ -322,7 +321,7 @@ class Interpreter:
         if c.name == "human.approve":
             self.fx.human_approve(args[0] if args else None)
             return None
-        if c.name == "human.review" and getattr(self.chk, "v2", False):
+        if c.name == "human.review":
             approved, reason = self.fx.human_review(args[0] if args else None)
             return Variant("approved") if approved else Variant("rejected", reason or "")
         if c.name.startswith("list."):
