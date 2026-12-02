@@ -29,7 +29,7 @@ import time
 from contextlib import ExitStack, contextmanager
 from typing import Any, Optional
 
-from .effects import Effects, LiveEffects, declined_message
+from .effects import Effects, LiveEffects, NoOneThere, declined_message
 from .errors import AmbiguousEffect, BudgetExceeded, FlowFail, RecordedFailure, ReplayMismatch, Suspended, failure_of
 from .journal import Journal, digest, loads
 from .trace import Tracer
@@ -222,13 +222,18 @@ class JournaledEffects(Effects):
         elif row is not None and row["status"] == "pending" and self.decision is not None:
             approved, source = self.decision, self.decision_source
             reason = None if approved else self.reason
-        elif inner.interactive:
-            with self._prompt_lock:         # one question at a time, even from parallel branches
-                approved, reason = inner.ask_person(value, ask_reason=name == "human.review")
-            source = "prompt"
         else:
-            self.j.pend(self.run_id, p["step"], "human", name, self._flow(), p["hash"], p["input"])
-            raise Suspended(self.run_id, p["step"], value)
+            answer = None
+            if inner.interactive:
+                with self._prompt_lock:     # one question at a time, even from parallel branches
+                    try:
+                        answer = inner.ask_person(value, ask_reason=name == "human.review")
+                    except NoOneThere:      # stdin claimed a console but gave no answer (e.g. NUL on Windows)
+                        inner.interactive = False
+            if answer is None:              # nobody to ask: wait for a decision from resume / the API
+                self.j.pend(self.run_id, p["step"], "human", name, self._flow(), p["hash"], p["input"])
+                raise Suspended(self.run_id, p["step"], value)
+            (approved, reason), source = answer, "prompt"
 
         out = {"approved": approved, "source": source}
         if reason:
