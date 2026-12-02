@@ -46,6 +46,7 @@ keep code portable: use `pathlib`, and never assume `/` in paths or a POSIX shel
 ganymede_flow/       the engine (PyPI: ganymede-flow): parser (ganymede.lark), checker, interpreter, runner,
                      journal, host (sandboxed tool workers), budgets, estimate, doctor, imports, Python API
 cli/                 the command line (PyPI: ganymede-flow-cli): gmd, serve (HTTP API), lsp
+prd/                 the product requirements document (source of truth for scope)
 docs/                language reference, journal format, Python API, HTTP API, security model
 tests/               every test, for both packages
 examples/            small .gmd programs used by the tests
@@ -59,6 +60,8 @@ own as a library.
 
 ## Making a change
 
+- **Keep the PRD true.** [prd/PRD.md](prd/PRD.md) is the source of truth for what Ganymede does and does not
+  do. A change that adds, removes or changes a requirement updates it in the same pull request.
 - **Keep the docs and the code in step.** Several tests compare them: every diagnostic code and keyword must
   appear in [docs/language.md](docs/language.md), and the public Python and HTTP interfaces must match
   [docs/python-api.md](docs/python-api.md) and [docs/http-api.md](docs/http-api.md).
