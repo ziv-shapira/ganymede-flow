@@ -457,11 +457,19 @@ A capability is a dotted name with an optional scope: `fs`, `fs.write`, `fs.writ
   grant covers only scopes that match its pattern, and never an unscoped need.
 - **`net` scopes are host patterns**, checked while the tool runs: `net("*.example.com")` reaches those
   names, and an address only when the pattern matches it (`net("10.0.0.*")`) or a lookup of an allowed name
-  returned it. A local socket needs unscoped `net`.
+  returned it. A local socket needs unscoped `net`, and so does accepting connections (a server, or a UDP
+  socket on a port of its choosing): a scope names hosts to reach, not hosts that may connect in.
+- **`shell` scopes are programs**, checked as the tool starts them. `shell("git")` allows `git`, found on PATH,
+  but not a copy somewhere else (`./git`). A pattern with a slash is a path in the project
+  (`shell("tools/*.sh")`). A command run through a shell (`os.system`, `shell=True`, `exec`) starts the shell,
+  so `sh` (or `cmd` on Windows) must be in the scope too, and then any program can run. On Windows, names
+  ignore case and `.exe`/`.cmd`/`.bat`/`.com`.
 - **Scopes belong on grants, not on tools.** A tool says `needs [fs.write]`; its caller narrows it with
   `uses [fs.write("src/**")]` (E062).
-- **A scope needs something to check against**: granting a scoped capability to a tool with no `path`
-  parameter is an error, because the scope could never be enforced (E063).
+- **A scope needs something to check against.** A scope on `fs` or on a kind you make up is checked against
+  the tool's `path` argument, so granting one to a tool with no `path` parameter is an error, since the scope
+  could never be enforced (E063). `net` and `shell` scopes need no `path`: the workers check the hosts the
+  tool reaches and the programs it starts.
 
 Authority only shrinks as it is handed down. The checker proves, before anything runs, that:
 
@@ -563,7 +571,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E060 | Unknown budget key. |
 | E061 | Unknown host language (use `python` or `ts`). |
 | E062 | A tool's `needs` carries a scope. |
-| E063 | A scoped grant covers a tool with no `path` parameter. |
+| E063 | A scoped grant covers a tool with no `path` parameter (not for `net` or `shell`, whose scopes the workers check). |
 | E064 | Malformed budget value. |
 | E066 | A flow calls itself, directly or through other flows. |
 | E067 | An agent written in host code (`= python "m:f"`); reserved, not part of language 1. |

@@ -1,6 +1,6 @@
 # The extension ships as one bundled file, dist/extension.js (built by `npm run bundle`, which `vsce package`
 # runs first). What is left in the .vsix: package.json, dist/, language-configuration.json, syntaxes/,
-# README.md and LICENSE. The source and node_modules are already inside the bundle.
+# README.md, LICENSE and NOTICE. The source and node_modules are already inside the bundle.
 extension.js
 node_modules/**
 package-lock.json

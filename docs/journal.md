@@ -72,8 +72,13 @@ another variable, name it in `ganymede.toml`: `[run] journal_key_env = "MY_JOURN
   costs. `gmd runs` works without the key, but `gmd show`, `gmd resume` and anything that reads a run's
   contents need it. The hashes kept to check a replay (`input_hash`, `source_hash`) are keyed too
   (`hmac-sha256:`), so short values cannot be guessed by hashing candidates.
-- **Runs written before the key was set stay readable** and resumable. `gmd journal encrypt` encrypts them in
-  place, in one transaction; running it again does nothing new.
+- **Runs written before the key was set stay readable**, but with the key set they are resumed (or approved)
+  only once encrypted: `gmd journal encrypt` encrypts them in place, in one transaction; running it again does
+  nothing new.
+- **A changed journal is not replayed.** With the key set, a run is resumed only when everything in it is
+  encrypted and every replay hash keyed. Someone who can write the file but has no key can put plain values in
+  it, but not sealed ones, so `gmd resume`, `gmd serve` and the Python API refuse such a run rather than replay
+  a value nobody can vouch for. Reading it (`gmd show`) still works.
 - **Keep the key apart from the journal, and keep a copy.** If it is lost, encrypted runs cannot be read or
   resumed by anyone. A wrong key is refused with an error, never used to write.
 - **To change the key** (it leaked, or on a schedule), stop `gmd serve` and anything else using the journal,

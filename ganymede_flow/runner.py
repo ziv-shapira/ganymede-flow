@@ -90,6 +90,7 @@ def resume_run(journal: Journal, run_id: str, loader: Callable, provider, tracer
                                f"{language}, which this version cannot run (it supports "
                                f"{', '.join(LANGUAGE_VERSIONS)}). Resume it with a ganymede-flow that supports "
                                f"language version {language}.")
+    journal.refuse_unsealed(run_id)          # with a key: nothing plain is replayed (security finding 14)
     chk = loader(run["source"])
     if opts.edit is not NO_EDIT:            # refused here, before anything runs, so the run keeps waiting
         edit, step = check_edit(journal, run_id, chk, opts.edit, opts.edit_is_text)

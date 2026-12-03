@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Living document — source of truth for *what* Ganymede is and *why* |
-| **Current release** | 0.13.0 (2026-12-03) |
+| **Current release** | 0.14.0 (2026-12-03) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
 | **Last updated** | 2026-12-03 |
 
@@ -167,6 +167,8 @@ the tool*, not left to discipline:
 | R-TOOL-4 | `idempotent` tools may be re-run on resume after an interrupted call; others require explicit `--rerun`. | Shipped 0.8.0 |
 | R-TOOL-5 | `ganymede.toml` `[capabilities]` maps a capability kind a project makes up (`db.write`) to `fs`/`net`/`shell` grants, or `[]` for none. When a tool declares the kind and its caller holds it, the call gets exactly those grants, enforced like any other; the caller's other grants never widen them. Bad entries are manifest errors. | Shipped 0.12.0 |
 | R-TOOL-6 | A scoped `net` grant holds in both languages: a tool reaches a host by a name the scope matches, and an address only when the scope matches it or a lookup of an allowed name returned it in the same call. A local socket needs unscoped `net`. The Node worker checks every connection (TCP, TLS, HTTP, `fetch`, WebSocket, UDP) and DNS lookup itself, since `--allow-net` is all or nothing and absent on Node 22. | Shipped 0.13.0 |
+| R-TOOL-7 | Accepting connections (a server, or a UDP socket on a port of its own choosing) needs unscoped `net`, in both languages. The Python worker also checks `socket.sendmsg`, reverse lookups (`getnameinfo`, `gethostbyaddr`) and `getaddrinfo(None)` (a lookup of `localhost`), and checks a path relative to a directory descriptor (`dir_fd=`) where it lands, refusing it where the system cannot say. Security review of 2026-12-03, findings 10–13 and 15. | Shipped 0.14.0 |
+| R-TOOL-8 | A scoped `shell` grant names the programs a tool may start, checked by both workers at every process start: a name (`shell("git")`) allows that program found on PATH, not a copy elsewhere; a pattern with a slash is a path in the project. A command run through a shell needs the shell in the scope. `net` and `shell` scopes need no `path` parameter (E063 and the run-time path check apply to `fs` and made-up kinds only). | Shipped 0.14.0 |
 
 ### 5.5 Budgets
 
@@ -192,6 +194,7 @@ the tool*, not left to discipline:
 | R-RUN-7 | A failure caught by `try` is journaled as the step's outcome (`caught`) and replayed on resume, so the flow takes the same path. A rejection's reason is journaled with the decision. Neither changes the journal format. | Shipped 0.9.0 |
 | R-RUN-9 | With a journal key in the environment (`GANYMEDE_JOURNAL_KEY`, or the variable `[run] journal_key_env` names), every content value the journal writes is encrypted with AES-256-GCM, bound to its run, step and column, and replay hashes are keyed. Run ids, flows, statuses and times stay readable. Runs written before stay readable; `gmd journal encrypt` encrypts them; `gmd journal keygen` makes a key. A missing, short or wrong key, or a missing `cryptography` package (`ganymede-flow[encrypt]`), is a clear error. No journal format change. | Shipped 0.12.0 |
 | R-RUN-10 | `gmd journal rekey` re-encrypts a whole journal under the key in `GANYMEDE_JOURNAL_KEY`, opening it with the one in `GANYMEDE_JOURNAL_KEY_OLD` (the configured variable plus `_OLD`), and rebuilds the keyed replay hashes, in one transaction: a value neither key opens changes nothing. Plain runs are encrypted on the way; the same key twice is refused. `encrypt` and `rekey` then `VACUUM` the file so old contents do not stay in its free pages. | Shipped 0.13.0 |
+| R-RUN-11 | With a journal key, a run is resumed (or approved) only when every content value in it is sealed and every replay hash keyed, so a value put into the file by someone without the key is never replayed; a run from before the key was set resumes after `gmd journal encrypt`. Security review of 2026-12-03, finding 14. | Shipped 0.14.0 |
 
 ### 5.7 Command line (`gmd`)
 
@@ -213,6 +216,9 @@ the tool*, not left to discipline:
 | R-SRV-5 | Loopback by default; `--no-auth` only on loopback, with loopback `Host` and JSON-only POSTs. | Shipped 0.8.0 |
 | R-SRV-6 | Socket timeouts, bounded bodies, bounded concurrent runs; no tracebacks in 500s. | Shipped 0.8.0 |
 | R-SRV-7 | `POST /runs/{id}/approve` takes an optional `reason`; a suspended run's `awaiting.kind` says `approval` or `review`. Additive: HTTP API stays version 1. `gmd resume RUN --reject "reason"` does the same from the CLI. | Shipped 0.9.0 |
+| R-SRV-8 | The approver token sees a run only while it waits for an approval, and then only its id, flow, status, times and `awaiting` (never arguments, result, error, file or steps); to it any other run, in `GET` and `approve` alike, is the same `404 unknown_run` as one that does not exist. Narrows R-SRV-2. HTTP API stays version 1 (no users yet). | Shipped 0.14.0 |
+| R-SRV-9 | A `signature = "body"` hook uses its signature as the idempotency key, with no time limit, so a body is run once whatever unsigned delivery id comes with it; senders that mean to send one body twice use `timestamped`. Replaces the delivery-id keys of R-SRV-3's body-only mode. | Shipped 0.14.0 |
+| R-SRV-10 | When no admin token is set, `gmd serve` writes the one it generates to `.ganymede/admin-token` (0600 on POSIX), removed on shutdown, and never prints it. | Shipped 0.14.0 |
 
 ### 5.9 Python API — spec: [python-api.md](../docs/python-api.md)
 
@@ -241,7 +247,7 @@ the tool*, not left to discipline:
 | NFR-4 | **Docs ↔ code parity**: tests fail if diagnostic codes, keywords or public API surfaces are missing from the docs. |
 | NFR-5 | **Security**: least privilege by default; secrets never in worker environments; known limits documented in [security.md](../docs/security.md) and reviewed. |
 | NFR-6 | **Releases**: one shared version for both packages and the extension; tag-driven release via trusted publishing; versions are never replaced on PyPI. |
-| NFR-7 | **Licensing**: MIT. |
+| NFR-7 | **Licensing**: Apache License 2.0, with a NOTICE file shipped in every package (MIT up to and including 0.13.0). |
 
 ## 7. Success metrics
 
@@ -260,13 +266,15 @@ Summarised from [security.md § Limits](../docs/security.md#limits-to-know-about
 - The Python sandbox is not a boundary against malicious code.
 - Network scopes for TypeScript tools are checked by the Node worker itself (as strong as the Python sandbox,
   not more); Node's own `--allow-net` is all or nothing, and absent on Node 22.
-- `shell` is all-or-nothing.
+- A process a tool starts runs outside the sandbox; a `shell` scope limits which programs, not what they do.
 - Capability kinds a project makes up are enforced only through what `[capabilities]` maps them to (files,
   hosts, processes); a finer scope like a table name is checked statically only, and an unmapped kind is
   static-only (W006).
-- Body-only webhook signatures can be replayed.
-- The journal is plain text unless a journal key is set; with one, run ids, flows, statuses and times still
-  are. Changing the key (`gmd journal rekey`) needs everything using the journal stopped, and copies made
+- Body-only webhook signatures cover no timestamp, so such hooks run each body once: two identical bodies are
+  one run.
+- The approver token sees the value it is asked to approve, and can approve any waiting run whose id it learns.
+- The journal is plain text unless a journal key is set; with one, run ids, flows, statuses, times, step and
+  tool names, file paths, token counts and costs still are. Changing the key (`gmd journal rekey`) needs everything using the journal stopped, and copies made
   before it still open with the old key.
 - No TLS, rate limiting or CORS in `gmd serve`.
 
@@ -290,6 +298,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | Host-code agents (E067) | Proposed | Reserved in language 1; would need a design and likely a new language version. |
 | ~~Journal encryption at rest~~ | Shipped 0.12.0 | Moved to §5 (R-RUN-9); see the decisions below. |
 | ~~Journal key rotation~~ | Shipped 0.13.0 | Moved to §5 (R-RUN-10); see the decisions below. |
+| ~~Fixes for the 2026-12-03 security review~~ | Shipped 0.14.0 | Moved to §5 (R-TOOL-7, R-RUN-11); finding 16 was a documentation fix. |
 
 ### Decisions taken for P-3 (retired; now R-LANG-14 to R-LANG-16, R-CHK-7)
 
@@ -475,3 +484,9 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Brought release status up to date (it still showed 0.9.0): current release 0.12.1; items released in 0.10.0, 0.11.0 and 0.12.0 marked Shipped with their release, from CHANGELOG.md. Only R-TOOL-6 (0.13.0, unreleased) stays Built. |
 | 2026-12-03 | Built journal key rotation: R-RUN-10 added as Built, the §9 row retired with the decisions taken, §8 updated. |
 | 2026-12-03 | Released 0.13.0: R-TOOL-6 and R-RUN-10, and their §9 rows, marked Shipped 0.13.0; current release updated. |
+| 2026-12-03 | Security review of 2026-12-03: its fixes (findings 10–16) added to §9 as Proposed. |
+| 2026-12-03 | Built the review's fixes: R-TOOL-7 and R-RUN-11 added as Built, the §9 row retired. |
+| 2026-12-03 | Narrowed security limits 5 and 7: R-SRV-8 (approver view) and R-SRV-9 (body-signed hooks run a body once) added as Built; §8 updated. |
+| 2026-12-03 | Narrowed security limits 3 and 8: R-TOOL-8 (scoped `shell`; E063 no longer applies to `net` and `shell`) and R-SRV-10 (generated admin token in a file) added as Built; §8 updated. |
+| 2026-12-03 | Released 0.14.0: R-TOOL-7, R-TOOL-8, R-RUN-11 and R-SRV-8 to R-SRV-10, and the §9 row for the review's fixes, marked Shipped 0.14.0; current release updated. |
+| 2026-12-03 | NFR-7: the license changes from MIT to Apache 2.0, starting with 0.14.0. |

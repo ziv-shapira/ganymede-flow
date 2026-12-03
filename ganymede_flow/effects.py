@@ -22,7 +22,7 @@ from .checker import INTERP, covers_kind
 from .errors import (AmbiguousEffect, BudgetExceeded, FlowFail, HostError, ProviderError, RuntimeFlowError,
                      ValidationFailure)
 from .host import InProcessBridge
-from .sandbox import compute_policy
+from .sandbox import compute_policy, scope_is_a_path
 from .providers import ToolCall, Usage
 from .trace import Tracer
 from .typeops import TypeEnv, ValidationError
@@ -360,8 +360,8 @@ class LiveEffects(Effects):
             rel = [g for g in held if covers_kind(g, need)]
             if not rel:
                 raise PermissionError(f"{holder} has no `{need.name}` capability for `{tool.name}`")
-            if any(g.scope is None for g in rel):
-                continue
+            if any(g.scope is None for g in rel) or not scope_is_a_path(need.name):
+                continue                     # net and shell scopes: the workers check what the tool reaches or starts
             scopes = [g.scope for g in rel]
             if "path" not in args:
                 raise PermissionError(f"{holder} is scoped to {scopes} but `{tool.name}` got no `path` argument")

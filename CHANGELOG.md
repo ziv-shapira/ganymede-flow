@@ -13,6 +13,53 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 0.14.0 - 2026-12-03
+
+Security fixes. The language version (1), the journal format (1) and the Python API are unchanged. The HTTP
+API keeps version 1 but shows the approver token less, and changes how body-signed webhooks are deduplicated
+(both below).
+
+- **The license is now the Apache License 2.0**, instead of MIT, for both packages and the VS Code extension.
+  It is as permissive as MIT, and it adds an explicit patent grant. A `NOTICE` file now comes with each package,
+  and Apache 2.0 asks that you keep it when you redistribute Ganymede. Releases up to and including 0.13.0 stay
+  under MIT.
+- **A new security review** is in [docs/security.md](docs/security.md#review-of-2026-12-03). It covers the
+  capability map, the network checks and journal encryption. It found seven issues, all fixed in this release:
+- **The Python sandbox closes four network and file gaps.**
+  - A tool with no `net` capability could send UDP through `socket.sendmsg`.
+  - `socket.getaddrinfo(None, port)` let a scoped grant reach services on the local machine.
+  - Reverse DNS lookups (`socket.getnameinfo`) went unchecked.
+  - A file path relative to a directory descriptor (`dir_fd=`) was checked as if it were relative to the
+    project folder. A scoped write could reach outside its scope, and `shutil.rmtree` failed under a scoped
+    `fs.delete` on Linux. Now such paths are checked where they land, and `rmtree` works.
+- **Accepting connections needs unscoped `net`**, in Python and TypeScript. A tool limited to
+  `net("db.internal")` can no longer run a server or bind a UDP port of its own choosing. UDP clients still
+  work. A tool that serves connections needs plain `net`.
+- **With a journal key set, a run is resumed only when everything in it is encrypted.** A value put into the
+  journal file by someone without the key is no longer replayed. If you started runs before setting the key,
+  run `gmd journal encrypt` before resuming or approving them. Until then, `gmd resume` and `gmd serve` refuse
+  those runs with a message saying so.
+- **The approver token sees only what it needs in order to decide.** `GET /runs/{id}` shows it a run only
+  while the run waits for an approval. It then gets the run's flow, status, times and the value to approve,
+  but no arguments, result or steps. The answer to `approve` is trimmed the same way. To the approver, any
+  other run, waiting or not, is the same `404 unknown_run` as one that does not exist. If an approver client
+  read more than `awaiting` from a run, it needs the admin token for that now.
+- **A webhook with `signature = "body"` runs each body once.** Before, a captured delivery could be resent
+  with a new delivery id to start another run. Now the signature is the deduplication key, and a resend
+  returns the first run with `"duplicate": true`, however long after and whatever delivery id it carries.
+  GitHub redeliveries behave as before. A sender that sends the same body twice on purpose and wants two runs
+  should switch to the default `timestamped` signature.
+- **`shell` can be limited to named programs.** `uses [shell("git")]` lets a tool start `git`, found on PATH,
+  and nothing else, in Python and TypeScript. A pattern with a slash is a path in the project
+  (`shell("tools/*.sh")`). A command run through a shell (`os.system`, `shell=True`, `exec`) needs the shell in
+  the scope too, since the shell can start anything. The program itself still runs outside the sandbox.
+- **Fix**: scoped `net` grants (and now `shell` grants) no longer need the tool to take a `path` parameter.
+  Before, `uses [net("api.example.com")]` on a tool without one was error E063, and at run time the host was
+  checked against the `path` argument. The workers check hosts and programs themselves.
+- **`gmd serve` no longer prints a generated admin token.** When `GANYMEDE_SERVE_TOKEN` is not set, the token
+  it makes goes to `.ganymede/admin-token`, readable only by you on Linux and macOS, and is removed on
+  shutdown. Read it from there, or set the variable.
+
 ## 0.13.0 - 2026-12-03
 
 Security work. The language version (1), the journal format (1), the Python API and the HTTP API are unchanged.

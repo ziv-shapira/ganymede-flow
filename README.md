@@ -3,7 +3,7 @@
 [![PyPI](https://img.shields.io/pypi/v/ganymede-flow-cli.svg)](https://pypi.org/project/ganymede-flow-cli/)
 [![Python versions](https://img.shields.io/pypi/pyversions/ganymede-flow.svg)](https://pypi.org/project/ganymede-flow/)
 [![CI](https://github.com/ziv-shapira/ganymede-flow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ziv-shapira/ganymede-flow/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/ziv-shapira/ganymede-flow/blob/main/LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/ziv-shapira/ganymede-flow/blob/main/LICENSE)
 
 **Typed agent workflows you can put into production.**
 
@@ -47,16 +47,20 @@ flow triage(message: Text) -> Text
 - **Checked before it runs.** Unknown names, type mismatches, unhandled `match` arms, unbounded loops, missing
   `return`s and capability violations are reported with stable error codes, like a compiler.
 - **Capabilities, enforced.** Tools are ordinary Python or TypeScript functions. Each runs in its own worker
-  process with a clean environment, limited to the authority its caller was granted (`fs.write("src/**")`).
+  process with a clean environment, limited to the authority its caller was granted: the files it may touch
+  (`fs.write("src/**")`), the hosts it may reach (`net("api.example.com")`) and the programs it may start
+  (`shell("git")`). Kinds you make up, like `db.write`, are enforced as whatever `ganymede.toml` maps them to.
 - **Budgets.** `within { cost: $0.50, time: 5min, calls: 20, tokens: 60k }` on a flow, an agent or a block, with
   an optional `on_exceed` fallback. `gmd estimate` shows the worst case before you spend anything.
 - **Failures and feedback as values.** `try` turns a failed agent, tool or sub-flow into
   `ok(value) | failed(Error)`, and `human.review` hands a person's rejection reason back to the flow, so it can
   revise instead of stopping, or lets them approve their own edited version. `match` makes sure every outcome is handled.
 - **Durable runs.** Every model call, tool call and human decision is recorded in SQLite, so a run can wait days
-  for approval, survive a crash, and resume by replaying finished steps instead of re-running them.
+  for approval, survive a crash, and resume by replaying finished steps instead of re-running them. With a key
+  set, what the journal holds is encrypted (AES-256-GCM), and a run whose journal was tampered with is not
+  resumed.
 - **Serve it.** `gmd serve` exposes an HTTP API to start runs, approve or reject paused ones (with an approver
-  token that can do nothing else), plus signed webhooks and schedules.
+  token that sees only what it is asked to decide), plus signed webhooks and schedules.
 - **Editor support.** A language server (`gmd lsp`) with diagnostics, hover, go-to-definition and completion,
   and a VS Code extension.
 
@@ -75,6 +79,12 @@ command line, install `ganymede-flow` instead.
 |---|---|---|
 | [`ganymede-flow`](https://pypi.org/project/ganymede-flow/) | `ganymede_flow` | the engine and Python API; depends only on `lark` |
 | [`ganymede-flow-cli`](https://pypi.org/project/ganymede-flow-cli/) | `ganymede_flow_cli` | the `gmd` command, HTTP server and language server |
+
+To encrypt the run journal, add the optional `cryptography` dependency:
+
+```sh
+pip install "ganymede-flow[encrypt]" ganymede-flow-cli
+```
 
 Tools written in TypeScript also need Node.js 22.6 or newer. If `gmd` is not found after installing, the
 folder pip puts scripts in is not on your `PATH`; `python -m ganymede_flow_cli` works the same way.
@@ -134,8 +144,8 @@ Runs started from Python use the same checks, budgets, journal and sandbox as `g
 - [HTTP API](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/http-api.md) for `gmd serve`
 - [Security model](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/security.md): read it before
   exposing `gmd serve` or running tools you did not write
-- [Run journal format](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/journal.md) and how it stays
-  compatible across upgrades
+- [Run journal](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/journal.md): its format, how it
+  stays compatible across upgrades, and encryption
 - [Changelog](https://github.com/ziv-shapira/ganymede-flow/blob/main/CHANGELOG.md)
 - [Product requirements (PRD)](https://github.com/ziv-shapira/ganymede-flow/blob/main/prd/PRD.md): the source
   of truth for scope, requirements and non-goals
@@ -166,4 +176,6 @@ development environment, run the tests and open a pull request. Report bugs and 
 ## License
 
 ganymede-flow is released under the
-[MIT License](https://github.com/ziv-shapira/ganymede-flow/blob/main/LICENSE).
+[Apache License 2.0](https://github.com/ziv-shapira/ganymede-flow/blob/main/LICENSE); see also
+[NOTICE](https://github.com/ziv-shapira/ganymede-flow/blob/main/NOTICE). Releases up to and including 0.13.0 were
+published under the MIT License.

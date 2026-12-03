@@ -85,7 +85,7 @@ CI must be green before a pull request is merged. CI builds of a pull request ar
 branch (for example `ganymede_flow-18+my.branch-py3-none-any.whl`) and are kept as artifacts on the run, so
 reviewers can install and try them.
 
-By contributing, you agree that your contribution is licensed under the [MIT License](LICENSE).
+By contributing, you agree that your contribution is licensed under the [Apache License 2.0](LICENSE).
 
 ## Releasing (maintainers)
 

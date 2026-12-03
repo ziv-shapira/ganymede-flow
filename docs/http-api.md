@@ -25,7 +25,11 @@ tokens, set in the environment of the `gmd serve` process:
 | Role | Token from | Can |
 |---|---|---|
 | admin | `GANYMEDE_SERVE_TOKEN` (or `[serve] token_env`) | everything below |
-| approver | `GANYMEDE_APPROVER_TOKEN` (or `[serve] approver_token_env`) | read a run and answer its approval, nothing else |
+| approver | `GANYMEDE_APPROVER_TOKEN` (or `[serve] approver_token_env`) | see a run that is waiting for an approval, only as far as needed to decide ([approver view](#approver-view)), and answer it; nothing else |
+
+If `GANYMEDE_SERVE_TOKEN` is not set, `gmd serve` makes an admin token for that run and writes it to
+`.ganymede/admin-token` in the project. On Linux and macOS only you can read that file. It is removed when the
+server stops, and the token is never printed.
 
 A missing or wrong token is `401 unauthorized`; a valid token for the wrong role is `403 forbidden`. Webhooks
 authenticate with a signature instead (see [Webhooks](#webhooks)).
@@ -112,7 +116,7 @@ Most recent first. `status` filters by run status; `limit` defaults to 50 and is
 
 ### `GET /runs/{run_id}`
 
-A [run summary](#run-summary) plus its steps:
+For the admin, a [run summary](#run-summary) plus its steps (for the approver, see [Approver view](#approver-view)):
 
 ```json
 {"steps": [{"step": "0", "sub": 0, "kind": "agent", "name": "classify", "status": "ok",
@@ -178,6 +182,22 @@ The body of `POST /runs`, `approve`, `resume`, hooks, and the top of `GET /runs/
   `human.review`, in which case `kind` is `"review"` (otherwise `"approval"`).
 - Times are ISO 8601 in UTC, to the second.
 
+### Approver view
+
+The approver token sees only what it needs in order to decide. `GET /runs/{run_id}` and its answer to
+`approve` give the run's id, flow, status, times and `awaiting`:
+
+```json
+{"run_id": "run_1a2b3c4d", "flow": "triage", "status": "suspended",
+ "created": "2026-11-30T21:28:49+00:00", "updated": "2026-11-30T21:28:50+00:00",
+ "awaiting": {"step": "1", "kind": "approval", "asking": {"category": "billing", "urgency": "urgent"}}}
+```
+
+They never include the run's arguments, result, error, file or steps. For the approver, a run that is not
+waiting for an approval is `404 unknown_run`, just like a run that does not exist, so the token learns
+nothing about runs it is not asked to decide. That includes `approve` on such a run. The answer to `approve`
+shows the status `queued`, without `awaiting`.
+
 ## Webhooks
 
 `[[serve.hooks]]` in `ganymede.toml` defines `POST /hooks/{name}`, which starts that hook's flow.
@@ -211,9 +231,13 @@ curl -X POST http://127.0.0.1:8787/hooks/ticket -H "X-Ganymede-Timestamp: $ts" \
 
 **`signature = "body"`** is for senders that sign the body alone and cannot add a timestamp, such as GitHub.
 - Send `X-Ganymede-Signature` or `X-Hub-Signature-256` as `sha256=<hex of HMAC-SHA256(secret, raw body)>`.
-- **A captured delivery can be replayed**, so use this mode only behind TLS. Redeliveries are recognised by
-  the first of `Idempotency-Key`, `X-Delivery-Id`, `X-Request-Id` or `X-GitHub-Delivery`, but those headers
-  are not signed.
+- **A body is run once.** The signature is the idempotency key, kept with no time limit, so a resend of the
+  same body returns the run it already started, with `"duplicate": true`. This holds whatever delivery id
+  comes with the resend, since delivery headers (`X-GitHub-Delivery`, `X-Delivery-Id` and the like) are not
+  signed and are ignored. It covers GitHub's redeliveries and someone replaying a captured delivery alike.
+- A sender that may send the same body twice on purpose, and wants two runs, should use `timestamped`.
+- Nothing signed says when the delivery was sent, so someone who captures one can read it. Use this mode
+  behind TLS.
 
 **Body.** If the flow takes a single `Text` parameter, the whole body is that argument. Otherwise the body
 must be a JSON object keyed by parameter name.
@@ -255,5 +279,5 @@ Every error is JSON with a stable `code`:
 | 415 | `unsupported_media_type` | Without tokens, a `POST` did not send `Content-Type: application/json`. |
 | 422 | `missing_prices` | A flow has a `cost` budget, but a model it uses has no price configured. |
 | 500 | `hook_misconfigured` | The server does not have the hook's secret. |
-| 500 | `journal_key` | The run is encrypted, and the server has no journal key or a different one. The message names the environment variable to set. |
+| 500 | `journal_key` | The run is encrypted, and the server has no journal key or a different one. The message names the environment variable to set. Also returned by `approve` and `resume` when the server has a key and the run holds values that are not encrypted (started before the key was set, or changed in the file): run `gmd journal encrypt`, then try again. |
 | 500 | `internal_error` | A bug. Details go to the server log, never to the client. |
