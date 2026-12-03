@@ -288,6 +288,7 @@ class Service:
             if run["status"] != "suspended" or self.journal.pending_step(run_id) is None:
                 raise ServiceError(409, "not_awaiting_approval",
                                    f"run `{run_id}` is `{run['status']}`, not waiting for an approval")
+            self.journal.refuse_unsealed(run_id)     # now, so a refused run keeps waiting (500 journal_key)
             if edit is not NO_EDIT:         # checked now, so a bad edit is a 400 and the run keeps waiting
                 try:
                     check_edit(self.journal, run_id, self._loader(run["source"]), edit)
@@ -308,6 +309,7 @@ class Service:
             if status not in ("error", "interrupted"):
                 raise ServiceError(409, "not_resumable", f"run `{run_id}` is `{status}`; only `error` and "
                                    f"`interrupted` runs can be resumed (use approve for `suspended`)")
+            self.journal.refuse_unsealed(run_id)
             self.journal.set_status(run_id, "queued")
             self._submit(run_id, lambda: self._run_resume(run_id, None, f"http:{who}", rerun))
         return self.summary(run_id)

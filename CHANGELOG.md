@@ -13,6 +13,27 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 0.14.0 - unreleased
+
+Security fixes. The language version (1), the journal format (1), the Python API and the HTTP API are unchanged.
+
+- **A new security review** is in [docs/security.md](docs/security.md#review-of-2026-12-03). It covers the
+  capability map, the network checks and journal encryption. It found seven issues, all fixed in this release:
+- **The Python sandbox closes four network and file gaps.**
+  - A tool with no `net` capability could send UDP through `socket.sendmsg`.
+  - `socket.getaddrinfo(None, port)` let a scoped grant reach services on the local machine.
+  - Reverse DNS lookups (`socket.getnameinfo`) went unchecked.
+  - A file path relative to a directory descriptor (`dir_fd=`) was checked as if it were relative to the
+    project folder. A scoped write could reach outside its scope, and `shutil.rmtree` failed under a scoped
+    `fs.delete` on Linux. Now such paths are checked where they land, and `rmtree` works.
+- **Accepting connections needs unscoped `net`**, in Python and TypeScript. A tool limited to
+  `net("db.internal")` can no longer run a server or bind a UDP port of its own choosing. UDP clients still
+  work. A tool that serves connections needs plain `net`.
+- **With a journal key set, a run is resumed only when everything in it is encrypted.** A value put into the
+  journal file by someone without the key is no longer replayed. If you started runs before setting the key,
+  run `gmd journal encrypt` before resuming or approving them. Until then, `gmd resume` and `gmd serve` refuse
+  those runs with a message saying so.
+
 ## 0.13.0 - 2026-12-03
 
 Security work. The language version (1), the journal format (1), the Python API and the HTTP API are unchanged.

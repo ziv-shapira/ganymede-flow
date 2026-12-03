@@ -255,5 +255,5 @@ Every error is JSON with a stable `code`:
 | 415 | `unsupported_media_type` | Without tokens, a `POST` did not send `Content-Type: application/json`. |
 | 422 | `missing_prices` | A flow has a `cost` budget, but a model it uses has no price configured. |
 | 500 | `hook_misconfigured` | The server does not have the hook's secret. |
-| 500 | `journal_key` | The run is encrypted, and the server has no journal key or a different one. The message names the environment variable to set. |
+| 500 | `journal_key` | The run is encrypted, and the server has no journal key or a different one. The message names the environment variable to set. Also returned by `approve` and `resume` when the server has a key and the run holds values that are not encrypted (started before the key was set, or changed in the file): run `gmd journal encrypt`, then try again. |
 | 500 | `internal_error` | A bug. Details go to the server log, never to the client. |

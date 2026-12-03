@@ -167,6 +167,7 @@ the tool*, not left to discipline:
 | R-TOOL-4 | `idempotent` tools may be re-run on resume after an interrupted call; others require explicit `--rerun`. | Shipped 0.8.0 |
 | R-TOOL-5 | `ganymede.toml` `[capabilities]` maps a capability kind a project makes up (`db.write`) to `fs`/`net`/`shell` grants, or `[]` for none. When a tool declares the kind and its caller holds it, the call gets exactly those grants, enforced like any other; the caller's other grants never widen them. Bad entries are manifest errors. | Shipped 0.12.0 |
 | R-TOOL-6 | A scoped `net` grant holds in both languages: a tool reaches a host by a name the scope matches, and an address only when the scope matches it or a lookup of an allowed name returned it in the same call. A local socket needs unscoped `net`. The Node worker checks every connection (TCP, TLS, HTTP, `fetch`, WebSocket, UDP) and DNS lookup itself, since `--allow-net` is all or nothing and absent on Node 22. | Shipped 0.13.0 |
+| R-TOOL-7 | Accepting connections (a server, or a UDP socket on a port of its own choosing) needs unscoped `net`, in both languages. The Python worker also checks `socket.sendmsg`, reverse lookups (`getnameinfo`, `gethostbyaddr`) and `getaddrinfo(None)` (a lookup of `localhost`), and checks a path relative to a directory descriptor (`dir_fd=`) where it lands, refusing it where the system cannot say. Security review of 2026-12-03, findings 10–13 and 15. | Built |
 
 ### 5.5 Budgets
 
@@ -192,6 +193,7 @@ the tool*, not left to discipline:
 | R-RUN-7 | A failure caught by `try` is journaled as the step's outcome (`caught`) and replayed on resume, so the flow takes the same path. A rejection's reason is journaled with the decision. Neither changes the journal format. | Shipped 0.9.0 |
 | R-RUN-9 | With a journal key in the environment (`GANYMEDE_JOURNAL_KEY`, or the variable `[run] journal_key_env` names), every content value the journal writes is encrypted with AES-256-GCM, bound to its run, step and column, and replay hashes are keyed. Run ids, flows, statuses and times stay readable. Runs written before stay readable; `gmd journal encrypt` encrypts them; `gmd journal keygen` makes a key. A missing, short or wrong key, or a missing `cryptography` package (`ganymede-flow[encrypt]`), is a clear error. No journal format change. | Shipped 0.12.0 |
 | R-RUN-10 | `gmd journal rekey` re-encrypts a whole journal under the key in `GANYMEDE_JOURNAL_KEY`, opening it with the one in `GANYMEDE_JOURNAL_KEY_OLD` (the configured variable plus `_OLD`), and rebuilds the keyed replay hashes, in one transaction: a value neither key opens changes nothing. Plain runs are encrypted on the way; the same key twice is refused. `encrypt` and `rekey` then `VACUUM` the file so old contents do not stay in its free pages. | Shipped 0.13.0 |
+| R-RUN-11 | With a journal key, a run is resumed (or approved) only when every content value in it is sealed and every replay hash keyed, so a value put into the file by someone without the key is never replayed; a run from before the key was set resumes after `gmd journal encrypt`. Security review of 2026-12-03, finding 14. | Built |
 
 ### 5.7 Command line (`gmd`)
 
@@ -290,6 +292,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | Host-code agents (E067) | Proposed | Reserved in language 1; would need a design and likely a new language version. |
 | ~~Journal encryption at rest~~ | Shipped 0.12.0 | Moved to §5 (R-RUN-9); see the decisions below. |
 | ~~Journal key rotation~~ | Shipped 0.13.0 | Moved to §5 (R-RUN-10); see the decisions below. |
+| ~~Fixes for the 2026-12-03 security review~~ | Built | Moved to §5 (R-TOOL-7, R-RUN-11); finding 16 was a documentation fix. |
 
 ### Decisions taken for P-3 (retired; now R-LANG-14 to R-LANG-16, R-CHK-7)
 
@@ -475,3 +478,5 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Brought release status up to date (it still showed 0.9.0): current release 0.12.1; items released in 0.10.0, 0.11.0 and 0.12.0 marked Shipped with their release, from CHANGELOG.md. Only R-TOOL-6 (0.13.0, unreleased) stays Built. |
 | 2026-12-03 | Built journal key rotation: R-RUN-10 added as Built, the §9 row retired with the decisions taken, §8 updated. |
 | 2026-12-03 | Released 0.13.0: R-TOOL-6 and R-RUN-10, and their §9 rows, marked Shipped 0.13.0; current release updated. |
+| 2026-12-03 | Security review of 2026-12-03: its fixes (findings 10–16) added to §9 as Proposed. |
+| 2026-12-03 | Built the review's fixes: R-TOOL-7 and R-RUN-11 added as Built, the §9 row retired. |

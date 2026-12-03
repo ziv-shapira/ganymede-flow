@@ -249,6 +249,30 @@ class Journal:
         with self._lock:
             return [self._open(dict(r)) for r in self.db.execute(sql, params).fetchall()]
 
+    def refuse_unsealed(self, run_id: str) -> None:
+        """With a key, a run is resumed only when everything in it is sealed and every replay hash is keyed.
+
+        A plain value cannot show whether it was written by Ganymede or put there later by someone who can write
+        the file, and a resume would replay it as genuine. Runs from before the key was set are sealed with
+        `gmd journal encrypt`, after which they resume again. Without a key there is nothing to check."""
+        if self.sealer is None:
+            return
+        with self._lock:
+            plain = self.db.execute(
+                "SELECT 1 FROM runs WHERE run_id=? AND (" + " OR ".join(
+                    f"({c} IS NOT NULL AND {c} NOT GLOB 'gmd-enc1:*')" for c in RUN_CONTENT)
+                + " OR source_hash NOT GLOB 'hmac-sha256:*')", (run_id,)).fetchone()
+            plain = plain or self.db.execute(
+                "SELECT 1 FROM journal WHERE run_id=? AND (" + " OR ".join(
+                    f"({c} IS NOT NULL AND {c} NOT GLOB 'gmd-enc1:*')" for c in STEP_CONTENT)
+                + " OR (input_hash IS NOT NULL AND input_hash NOT GLOB 'hmac-sha256:*')) LIMIT 1",
+                (run_id,)).fetchone()
+        if plain:
+            raise JournalKeyError(
+                f"run `{run_id}` holds values that are not encrypted, so it is not resumed: a plain value cannot show "
+                f"whether the journal file was changed. If the run was started before the journal key was set, run "
+                f"`gmd journal encrypt` and resume it again.")
+
     def encrypted_runs(self) -> int:
         """How many runs hold at least one sealed value (readable without the key)."""
         with self._lock:

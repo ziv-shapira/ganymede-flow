@@ -35,7 +35,8 @@ what it says. But each is a place where a stronger guarantee could be wrongly as
 
    In both languages a scoped grant like `net("db.internal")` allows that name, and an address only when the
    scope matches it (`net("10.0.0.*")`) or a lookup of an allowed name returned it during the same call. A
-   local socket (a Unix socket or Windows named pipe) needs unscoped `net`.
+   local socket (a Unix socket or Windows named pipe) needs unscoped `net`, and so does accepting connections
+   (a server, or a UDP socket on a port of its own choosing), since a scope cannot say who may connect in.
 3. **`shell` is all or nothing.** A tool granted `shell` can start any process, and that process is outside
    the sandbox.
 4. **A capability kind you invent is enforced only as what `[capabilities]` maps it to.** The sandbox
@@ -57,14 +58,48 @@ what it says. But each is a place where a stronger guarantee could be wrongly as
    only behind TLS. The default mode, `timestamped`, is not affected.
 6. **The journal holds everything a run handled**: arguments, results, model conversations and tool inputs.
    Unless you set a journal key, that is plain text, created with your default file permissions. With
-   `GANYMEDE_JOURNAL_KEY` set it is encrypted ([journal.md § Encryption](journal.md#encryption)), but run
-   ids, flow names, statuses and times stay readable, and the key protects only a journal file that is
-   copied or stolen, not one read by a process that has the key. Either way, treat `.ganymede/` as sensitive.
+   `GANYMEDE_JOURNAL_KEY` set it is encrypted ([journal.md § Encryption](journal.md#encryption)). Still
+   readable: run ids, flow names, statuses and times, step names and kinds (so tool and agent names), file
+   paths, token counts and costs. The key protects a journal file that is copied or stolen, not one read by a
+   process that has the key. Someone who can write the file but has no key can still delete runs, though no
+   longer slip in values a resume would replay. Either way, treat `.ganymede/` as sensitive.
 7. **The approver token can read any run whose id it knows**, including its arguments and result. It cannot
    list runs. Run ids are 32 random bits, so they should not be treated as secrets either.
 8. **A generated admin token is printed to stderr** when `GANYMEDE_SERVE_TOKEN` is not set. Set the variable
    when stderr is collected into logs.
 9. **There is no TLS, rate limiting or CORS.** Use a reverse proxy for anything exposed.
+
+## Review of 2026-12-03
+
+Scope: what changed since the last review:
+- the `[capabilities]` map (`sandbox.py`)
+- the network checks in both workers
+- journal encryption and `gmd journal rekey`
+
+It also took a second look at the Python worker's audit hook. Each finding was reproduced against the real code
+before being reported. Findings are numbered on from the last review. All were fixed in 0.14.0. Each fix has a
+regression test in `tests/test_security_review_2026_12_03.py`, and the Unix-only ones run in CI on Linux.
+
+| # | Finding | Severity | Status |
+|---|---|---|---|
+| 10 | The Python worker does not check `socket.sendmsg`, so a tool with **no** `net` capability can send UDP datagrams to any host (Linux and macOS; Windows has no `sendmsg`). `sendto` is checked; `sendmsg` raises a different audit event that the hook ignores. | Medium | **Fixed in 0.14.0**: `sendmsg` is checked like `sendto`. With no address, the socket is already connected (its `connect` was checked) or is a socketpair. |
+| 11 | In the Python worker, `socket.getaddrinfo(None, port)` is not checked against a scoped grant, and the loopback addresses it returns are remembered as resolved. A tool holding `net("db.internal")` can then connect to `127.0.0.1`, reaching any service on the local machine. | Medium | **Fixed in 0.14.0**: looking up no name is checked as a lookup of `localhost`. |
+| 12 | Python file operations relative to a directory descriptor (`dir_fd=`, as in `os.open`, `os.remove` and `os.mkdir`) are checked as if relative to the project folder. With a descriptor for a folder the tool may read (the interpreter's own folders always qualify), a scoped write or delete grant reaches files outside its scope. The same mismatch is expected to make an honest `shutil.rmtree` fail under a scoped `fs.delete` on Linux, where it works through descriptors; Windows has no `dir_fd`, so this was not tried. | Medium | **Fixed in 0.14.0**: a path relative to a descriptor is checked where it lands. The worker finds the descriptor's folder (through `/proc` on Linux, `F_GETPATH` on macOS) and refuses the operation where it cannot. A wrapper around `os.open` passes the descriptor to the hook, because the `open` audit event leaves it out. `shutil.rmtree` works under a scoped `fs.delete`. |
+| 13 | The Python worker does not check `socket.getnameinfo`, so a tool with no `net` capability can make reverse DNS lookups. These are network traffic, and DNS queries can carry data out. | Low | **Fixed in 0.14.0**: `getnameinfo` and `gethostbyaddr` are checked against the address they look up. |
+| 14 | An encrypted journal accepts plain values in place of sealed ones, and plain `sha256:` hashes in place of keyed ones. Someone who can write the journal file can replace a recorded tool result or step output, and a resume will replay the forgery as if it were genuine. The key protects what the journal holds from being read; it does not show whether the file was changed. | Low | **Fixed in 0.14.0**: with a key, a run is resumed or approved only when every value in it is sealed and every replay hash is keyed. Runs from before the key resume after `gmd journal encrypt`. |
+| 15 | A scoped `net` grant lets a tool listen on any address and port, in both languages. A tool limited to `net("db.internal")` can accept connections from any host that can reach the machine. | Low | **Fixed in 0.14.0**: accepting connections needs unscoped `net` in both languages. A UDP socket may still take a port the system picks, which clients need in order to get replies. |
+| 16 | Limit 6 lists what stays readable in an encrypted journal (run ids, flow names, statuses and times), but step names, tool and agent names, file paths, token counts and costs stay readable too. | Low | **Fixed in 0.14.0**: limit 6 lists everything that stays readable. |
+
+Checked and found sound:
+- A made-up kind adds only its mapped grants, and a broader `fs` or `net` held by the caller never widens them.
+- Workers never receive `GANYMEDE_JOURNAL_KEY`, `GANYMEDE_SERVE_TOKEN` or hook secrets, unless a project lists them under `[host] env`.
+- Sealed values are bound to their run, step and column: a value moved elsewhere fails to open.
+- Errors name the key's variable, never the key.
+- `gmd journal rekey` runs in one transaction, refuses a value that neither key opens, and refuses the same key twice.
+- After `encrypt` and `rekey`, `VACUUM` leaves no plain text in the file's free pages.
+- In the Node worker, a lookup of an IP literal is neither checked nor remembered, so it cannot widen a scope.
+- In the Node worker, addresses resolved during one call are forgotten before the next.
+- The approver token still cannot start, list or resume runs. Its edits to a `human.review` value are type-checked before the run continues.
 
 ## Review of 2026-11-30
 

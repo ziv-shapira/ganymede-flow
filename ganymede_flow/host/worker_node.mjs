@@ -123,6 +123,14 @@ function checkLocalSocket(where) {
     `only for ${JSON.stringify(netSpec)}`);
 }
 
+// Accepting connections needs unscoped net: a scoped grant names hosts to reach, not hosts that may connect in.
+function checkListen(what) {
+  if (netSpec === undefined || netSpec === 'all') return;
+  if (netSpec === null) throw noNetwork();
+  throw denied(`cannot listen with ${what}: this tool call holds net only for ${JSON.stringify(netSpec)}, and ` +
+    'accepting connections needs unscoped net');
+}
+
 function remember(result) {
   for (const r of Array.isArray(result) ? result : [result]) {
     const address = typeof r === 'string' ? r : r?.address;
@@ -172,9 +180,9 @@ function guardNetwork(spec) {
     }
     return connect.apply(this, args);
   };
-  const listen = net.Server.prototype.listen;
+  const listen = net.Server.prototype.listen;          // net, http(s) and http2 servers all end here
   net.Server.prototype.listen = function (...args) {
-    if (netSpec === null) throw noNetwork();
+    checkListen('a server');
     return listen.apply(this, args);
   };
   const send = dgram.Socket.prototype.send;          // send(msg, [offset, length,] port, [address], [cb])
@@ -195,9 +203,12 @@ function guardNetwork(spec) {
     checkHost(typeof address === 'string' ? address : undefined);
     return udpConnect.call(this, port, address, ...rest);
   };
-  const bind = dgram.Socket.prototype.bind;
+  const bind = dgram.Socket.prototype.bind;          // bind(port, [address], [cb]) or bind(options, [cb])
   dgram.Socket.prototype.bind = function (...args) {
+    const first = args[0];
+    const port = first !== null && typeof first === 'object' ? first.port : typeof first === 'function' ? 0 : first;
     if (netSpec === null) throw noNetwork();
+    if (Number(port ?? 0) !== 0) checkListen(`UDP port ${port}`);   // port 0: a client's own, picked by the system
     return bind.apply(this, args);
   };
   guardLookups(dns, false);
