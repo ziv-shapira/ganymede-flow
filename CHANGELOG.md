@@ -13,6 +13,14 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 0.12.1 - 2026-12-03
+
+Nothing changes for people using Ganymede: the language, the journal format, the Python API, the HTTP API and the
+CLI are the same as in 0.12.0.
+
+- Fixed a test of webhook signature checks that depended on timing and could fail the build now and then. The
+  checks themselves were always correct.
+
 ## 0.12.0 - 2026-12-03
 
 Security work. The language version (1), the journal format (1) and the Python API are unchanged. The HTTP API
