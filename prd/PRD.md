@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Living document — source of truth for *what* Ganymede is and *why* |
-| **Current release** | 0.12.1 (2026-12-03) |
+| **Current release** | 0.13.0 (2026-12-03) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
 | **Last updated** | 2026-12-03 |
 
@@ -166,7 +166,7 @@ the tool*, not left to discipline:
 | R-TOOL-3 | At run time each call is limited to (declared needs ∩ caller's authority); `fs.*` scopes are checked against the actual `path` argument. Enforced kinds: `fs.*`, `net`, `shell`. | Shipped 0.8.0 |
 | R-TOOL-4 | `idempotent` tools may be re-run on resume after an interrupted call; others require explicit `--rerun`. | Shipped 0.8.0 |
 | R-TOOL-5 | `ganymede.toml` `[capabilities]` maps a capability kind a project makes up (`db.write`) to `fs`/`net`/`shell` grants, or `[]` for none. When a tool declares the kind and its caller holds it, the call gets exactly those grants, enforced like any other; the caller's other grants never widen them. Bad entries are manifest errors. | Shipped 0.12.0 |
-| R-TOOL-6 | A scoped `net` grant holds in both languages: a tool reaches a host by a name the scope matches, and an address only when the scope matches it or a lookup of an allowed name returned it in the same call. A local socket needs unscoped `net`. The Node worker checks every connection (TCP, TLS, HTTP, `fetch`, WebSocket, UDP) and DNS lookup itself, since `--allow-net` is all or nothing and absent on Node 22. | Built |
+| R-TOOL-6 | A scoped `net` grant holds in both languages: a tool reaches a host by a name the scope matches, and an address only when the scope matches it or a lookup of an allowed name returned it in the same call. A local socket needs unscoped `net`. The Node worker checks every connection (TCP, TLS, HTTP, `fetch`, WebSocket, UDP) and DNS lookup itself, since `--allow-net` is all or nothing and absent on Node 22. | Shipped 0.13.0 |
 
 ### 5.5 Budgets
 
@@ -191,7 +191,7 @@ the tool*, not left to discipline:
 | R-RUN-8 | `par` branches and `par for` items run at most `[run] max_parallel` (default 8) at a time, starting in order. Once one fails, those not started are skipped; R-RUN-6 still holds. Each item's steps are journaled under the `par for`, so resume replays them. | Shipped 0.11.0 |
 | R-RUN-7 | A failure caught by `try` is journaled as the step's outcome (`caught`) and replayed on resume, so the flow takes the same path. A rejection's reason is journaled with the decision. Neither changes the journal format. | Shipped 0.9.0 |
 | R-RUN-9 | With a journal key in the environment (`GANYMEDE_JOURNAL_KEY`, or the variable `[run] journal_key_env` names), every content value the journal writes is encrypted with AES-256-GCM, bound to its run, step and column, and replay hashes are keyed. Run ids, flows, statuses and times stay readable. Runs written before stay readable; `gmd journal encrypt` encrypts them; `gmd journal keygen` makes a key. A missing, short or wrong key, or a missing `cryptography` package (`ganymede-flow[encrypt]`), is a clear error. No journal format change. | Shipped 0.12.0 |
-| R-RUN-10 | `gmd journal rekey` re-encrypts a whole journal under the key in `GANYMEDE_JOURNAL_KEY`, opening it with the one in `GANYMEDE_JOURNAL_KEY_OLD` (the configured variable plus `_OLD`), and rebuilds the keyed replay hashes, in one transaction: a value neither key opens changes nothing. Plain runs are encrypted on the way; the same key twice is refused. `encrypt` and `rekey` then `VACUUM` the file so old contents do not stay in its free pages. | Built |
+| R-RUN-10 | `gmd journal rekey` re-encrypts a whole journal under the key in `GANYMEDE_JOURNAL_KEY`, opening it with the one in `GANYMEDE_JOURNAL_KEY_OLD` (the configured variable plus `_OLD`), and rebuilds the keyed replay hashes, in one transaction: a value neither key opens changes nothing. Plain runs are encrypted on the way; the same key twice is refused. `encrypt` and `rekey` then `VACUUM` the file so old contents do not stay in its free pages. | Shipped 0.13.0 |
 
 ### 5.7 Command line (`gmd`)
 
@@ -285,11 +285,11 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~`par for` fan-out over a list~~ | Shipped 0.11.0 | Moved to §5 (R-LANG-23, R-RUN-8); see the decisions below. |
 | ~~Multi-turn agent memory~~ | Shipped 0.11.0 | Moved to §5 (R-AGT-5); see the decisions below. |
 | ~~Run-time enforcement for capability kinds beyond `fs`, `net`, `shell`~~ | Shipped 0.12.0 | Moved to §5 (R-TOOL-5, R-CHK-15); see the decisions below. Security review finding 8. |
-| ~~Network scoping for TypeScript tools~~ | Built | Moved to §5 (R-TOOL-6); see the decisions below. Security review finding 9. |
+| ~~Network scoping for TypeScript tools~~ | Shipped 0.13.0 | Moved to §5 (R-TOOL-6); see the decisions below. Security review finding 9. |
 | Publish the VS Code extension to the Marketplace | Proposed | Currently only attached to GitHub releases. |
 | Host-code agents (E067) | Proposed | Reserved in language 1; would need a design and likely a new language version. |
 | ~~Journal encryption at rest~~ | Shipped 0.12.0 | Moved to §5 (R-RUN-9); see the decisions below. |
-| ~~Journal key rotation~~ | Built | Moved to §5 (R-RUN-10); see the decisions below. |
+| ~~Journal key rotation~~ | Shipped 0.13.0 | Moved to §5 (R-RUN-10); see the decisions below. |
 
 ### Decisions taken for P-3 (retired; now R-LANG-14 to R-LANG-16, R-CHK-7)
 
@@ -474,3 +474,4 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Built network scoping for TypeScript tools (security finding 9), with the same address rule for Python: R-TOOL-6 added as Built, the §9 row retired with the decisions taken, §8 updated; NFR-2 mentions the optional `cryptography` extra. |
 | 2026-12-03 | Brought release status up to date (it still showed 0.9.0): current release 0.12.1; items released in 0.10.0, 0.11.0 and 0.12.0 marked Shipped with their release, from CHANGELOG.md. Only R-TOOL-6 (0.13.0, unreleased) stays Built. |
 | 2026-12-03 | Built journal key rotation: R-RUN-10 added as Built, the §9 row retired with the decisions taken, §8 updated. |
+| 2026-12-03 | Released 0.13.0: R-TOOL-6 and R-RUN-10, and their §9 rows, marked Shipped 0.13.0; current release updated. |
