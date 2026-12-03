@@ -13,6 +13,51 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 0.10.0 - 2026-12-03
+
+New language features, added to language version 1. `with`, `break`, `matching` and `min` are now keywords, `text.of`
+is a built-in name, and a tool, agent or flow can no longer have the same name as a variant that carries a payload
+(E003), so a `.gmd` file that does any of these must rename it. Variant names in a `type` declaration must
+now start with a lowercase letter (see the last fix below). The journal format (1), the HTTP API (1) and
+the Python API are unchanged.
+
+- **Arithmetic**: `+ - * / %` and unary `-` on two `Int`s or two `Float`s (never mixed; E076). `Int / Int`
+  rounds toward zero. Dividing by zero, or an `Int` outside the signed 64-bit range, fails the run. See
+  "Arithmetic" in [docs/language.md](docs/language.md).
+- **Joining text**: `"Hi " + name`, with `text.of(n)` to turn a number, `Bool` or variant into `Text`.
+- **`break`** leaves the innermost `loop` or `for` (E077 anywhere else).
+- **Limits on types**: `Text max 280`, `Text min 1` (never empty), `Int in 1..5`, `Float in 0.0..1.0`, `Text matching "^[A-Z]+$"` and
+  `[T] min 1 max 5`, anywhere a type is written. They go to the model in the JSON Schema. An agent answer outside a
+  limit is retried like any invalid answer. Tool arguments and results, flow inputs, and values passed inside
+  a flow are checked too. New checks: E078 (a limit that does not fit its type), E079 (a regex JSON Schema
+  and Python would read differently) and E080 (a literal outside a limit). W004 now also warns about
+  comparisons a range makes impossible. See "Limits and descriptions" in [docs/language.md](docs/language.md).
+- **Descriptions**: a text after a type or a record field's type (`summary: Text "One sentence"`) is sent to
+  the model as the field's description.
+- **Fix**: in a project with imports, an error inside a record literal's field now points at the right file.
+- **Fix**: a misspelled type in a `type` declaration, such as `summary: Txet`, was silently taken as a new
+  variant called `Txet`. Capitalized names there are now always types, so it is E002 with "did you mean
+  `Text`?". Write variants in lowercase (`yes | no`, `done(Text)`).
+- **Fix**: large `Int` literals (above 2^53) are now exact; they were rounded.
+- **Fix**: a union that includes another union with a payload variant, such as
+  `type Outcome = Verdict | timeout` with `Verdict = approved | rejected(Text)`, rejected every agent answer.
+- **Fix**: a list type's variants, as in `type Levels = [low | high]`, can now be used in a flow (they were E001).
+- **Fix**: `Diff(d)` in a `match` gives `d` the record type, so `d.patch` is checked.
+- **Stricter checks**, which may make a file that passed before fail: a record field, parameter or `par` name
+  declared twice, a variant declared with different payloads, or a type named `Text`, `Int`, `Float`, `Bool`
+  or `Unit` (E003); a type that contains itself (E081); a `match` arm that binds a payload its variant lacks
+  (E082); a type name starting with a lowercase letter (E083); an unknown field in a prompt's `{t.field}`
+  (E018). A `match` arm that can never run is now a warning (W005).
+
+- **Build records and variants in a flow**: `{ summary: s, verdict: approved }` makes a record of the declared
+  type with exactly those fields, `{ t with summary: s }` copies one with some fields replaced, and
+  `rejected("reason")` makes a variant with its payload. New checks: E074 (the fields match no record type,
+  or several) and E075 (a field given twice). See "Records and variants" in
+  [docs/language.md](docs/language.md).
+- **Fix**: a record returned into a union, such as an agent's `Diff` answer returned from a flow declared
+  `-> Diff | Abort`, could not be matched by the caller. It now can.
+- The README now calls the project ganymede-flow, the name it is installed under, instead of only Ganymede, and its VS Code install command no longer names an old extension version.
+
 ## 0.9.0 - 2026-12-02
 
 New language features, added to language version 1. `and`, `or`, `not` and `try` are now keywords and `Error`

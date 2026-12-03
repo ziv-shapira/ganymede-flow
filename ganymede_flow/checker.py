@@ -15,6 +15,13 @@ Capability rules (all static, nothing is inferred):
   E071  `try` on a call that cannot fail in a way `try` catches
   E072  an operand of `and`, `or` or `not` that is not a Bool
   E073  `<`, `<=`, `>` or `>=` on values that are not both Int or both Float
+  E074  a record literal whose fields match no declared record type, or several with nothing to pick one
+  E075  a record literal that gives the same field twice
+  E076  an arithmetic operator on values it does not take (`+` takes two Ints, two Floats or two Texts)
+  E077  `break` outside a `loop` or `for`
+  E078  a limit that does not fit its type (`Int max 5`, `Text in 1..5`, `Float in 0..1`, `in 5..1`, `min 5 max 1`)
+  E079  a `matching` regex that is invalid, or outside the subset JSON Schema and Python read the same way
+  E080  a literal value outside the limits of the type it goes into
 
 Scopes belong on grants (`uses` / `grants`), never on tools. A tool declares only the kind of
 authority it needs (`needs [fs.write]`); whoever calls it narrows that with a scope
@@ -34,13 +41,15 @@ from typing import Optional
 from . import nodes as N
 from .budget import parse_budget
 from .diagnostics import Diagnostic
+from .typeops import TypeEnv, regex_problem
 
 PRIMITIVES = {"Text", "Int", "Float", "Bool", "Unit"}
 BOOL, INT, FLOAT = frozenset({"Bool"}), frozenset({"Int"}), frozenset({"Float"})
 BUDGET_KEYS = {"cost", "time", "calls", "tokens"}
 HOST_LANGS = {"python", "ts"}
 LIST_BUILTINS = {"list.len": 1, "list.append": 2, "list.contains": 2}     # name -> arity
-BUILTINS = {"human.approve", "human.review", *LIST_BUILTINS}
+BUILTINS = {"human.approve", "human.review", "text.of", *LIST_BUILTINS}
+TEXT = frozenset({"Text"})
 INTERP = re.compile(r"\{([A-Za-z_][\w.]*)\}")
 
 ERROR_KINDS = ("invalid_answer", "tool_error", "declined", "flow_failed")   # `Error.kind`, see errors.failure_of
@@ -103,10 +112,16 @@ def is_list(name: str) -> bool:
     return name.startswith("[") and name.endswith("]")
 
 
+def is_type_name(name: str) -> bool:
+    """Types start with a capital letter (`Text`, `Ticket`); variants with a lowercase one (`urgent`)."""
+    return name[:1].isupper()
+
+
 @dataclass
 class Var:
     type: Optional[frozenset]          # None = unknown
     mutable: bool = False
+    decl: Optional[list] = None        # the declared type as written (list[Variant]), with its limits, if any
 
 
 class Checker:
@@ -118,15 +133,18 @@ class Checker:
         self.generic: dict = {}
         self.diags: list = []
         self.types: dict = {}
+        self.tenv = TypeEnv(self.types)  # limits and aliases, shared with run-time validation
         self.capsets: dict = {}
         self.callables: dict = {}      # tools, agents and flows share one namespace
         self.variants: set = set()
         self.payloads: dict = {}
+        self.variant_payload: dict = {}  # variant declared in a `type` -> its payload type, or None (E003)
         self.known: set = set(PRIMITIVES)
         self.flow: Optional[N.FlowDecl] = None
         self.grants: list = []
         self.ret: frozenset = frozenset()
         self.list_elems: dict = {}     # canonical list type name, e.g. "[routine | urgent]" -> its element set
+        self.loops = 0                 # how many `loop`/`for` bodies enclose the statement being checked
 
     # ---------- reporting ----------
     @staticmethod
@@ -145,6 +163,18 @@ class Checker:
     def run(self) -> list:
         self.collect()
         for d in self.program.decls:
+            if isinstance(d, N.TypeDecl):                  # names (E002) and limits (E078, E079) in its body
+                for f in d.duplicate_fields:
+                    self.err("E003", f"type `{d.name}` declares the field `{f.name}` twice", f.pos, len(f.name),
+                             help="remove one, or rename it")
+                for vs in [d.variants or []] + list((d.fields or {}).values()):
+                    self.check_type(vs, d.pos)
+                    for v in vs:
+                        if v.payload is not None and is_type_name(v.name):
+                            self.err("E002", f"`{v.name}` starts with a capital letter, so it names a type, "
+                                             f"but a variant with a payload is declared here", d.pos, len(d.name),
+                                     help=f"variants start with a lowercase letter: "
+                                          f"`{v.name[:1].lower() + v.name[1:]}({v.payload})`")
             if isinstance(d, N.CapsDecl):
                 self.resolve(d.spec, seen=(d.name,))
             elif isinstance(d, N.ToolDecl):
@@ -155,6 +185,7 @@ class Checker:
             if isinstance(d, N.FlowDecl):
                 self.check_flow(d)
         self.check_recursion()
+        self.check_type_cycles()
         seen, out = set(), []
         for d in sorted(self.diags, key=lambda d: (d.pos.file, d.pos.line, d.pos.col, d.code)):
             key = (d.code, d.pos, d.message)
@@ -175,13 +206,20 @@ class Checker:
                     self.err("E003", "`Error` is built in and cannot be declared", d.pos, len(d.name),
                              help="choose another name; `Error` is what `try` gives back when a call fails")
                     continue
+                if d.name in PRIMITIVES:
+                    self.err("E003", f"`{d.name}` is a built-in type and cannot be declared", d.pos, len(d.name),
+                             help="choose another name")
+                    continue
+                if not is_type_name(d.name):
+                    self.err("E083", f"type `{d.name}` must start with a capital letter", d.pos, len(d.name),
+                             help=f"write `{d.name[:1].upper() + d.name[1:]}`; lowercase names are variants")
                 self._define(self.types, d, "type")
                 self.known.add(d.name)
                 for v in d.variants or []:
-                    self._add_variant(v)
+                    self._add_variant(v, d.pos)
                 for vs in (d.fields or {}).values():
                     for v in vs:
-                        self._add_variant(v)
+                        self._add_variant(v, d.pos)
             elif isinstance(d, N.CapsDecl):
                 self._define(self.capsets, d, "capability set")
             elif isinstance(d, (N.ToolDecl, N.AgentDecl, N.FlowDecl)):
@@ -190,6 +228,12 @@ class Checker:
                              help="choose another name")
                     continue
                 self._define(self.callables, d, "tool/agent/flow")
+        # `name(x)` builds a variant with a payload, so it must not also call a tool, agent or flow
+        for name, d in self.callables.items():
+            if name in self.payloads:
+                self.err("E003", f"`{name}` is both a variant with a payload and a tool/agent/flow, "
+                                 f"so `{name}(...)` would be ambiguous", d.pos, len(name),
+                         help="rename one of them")
 
     def _define(self, table, d, kind):
         if d.name in table:
@@ -200,12 +244,26 @@ class Checker:
         else:
             table[d.name] = d
 
-    def _add_variant(self, v: N.Variant):
-        self.known.update(leaves(v.name))
-        if not is_list(v.name):
-            self.variants.add(v.name)
-        if v.payload:
-            self.payloads[v.name] = v.payload
+    def _add_variant(self, v: N.Variant, pos: N.Pos = N.NOPOS):
+        # A name starting with a capital letter is a type, never a new variant: `summary: Txet` is a typo of a
+        # type (E002), not a variant called `Txet`. Declared types are known already (see `collect`).
+        bare = [n for n in leaves(v.name) if not is_type_name(n)]
+        self.known.update(bare)
+        self.variants.update(bare)                     # `[low | high]` declares `low` and `high` too
+        if is_list(v.name) or is_type_name(v.name):
+            return
+        # one variant, one payload: `done(Text)` in one type and `done(Int)` or plain `done` in another would
+        # make `done(x)` and a `match` arm's binding ambiguous
+        payload = v.payload
+        if v.name in self.variant_payload and self.variant_payload[v.name] != payload:
+            other = self.variant_payload[v.name]
+            fmt = lambda p: f"`{v.name}({p})`" if p else f"`{v.name}` without a payload"
+            self.err("E003", f"variant `{v.name}` is declared as {fmt(payload)} here and as {fmt(other)} elsewhere",
+                     pos, len(v.name), help="use one payload type for a variant everywhere, or rename one")
+            return
+        self.variant_payload[v.name] = payload
+        if payload:
+            self.payloads[v.name] = payload
 
     # ---------- types ----------
     def expand(self, name: str, seen=()) -> set:
@@ -259,16 +317,203 @@ class Checker:
 
     def check_type(self, variants, pos):
         for v in variants:
-            for n in (v.name, v.payload):
+            # with a payload, `v.name` is a variant being declared, not a type (a capital there is reported apart)
+            for n in (v.payload,) if v.payload is not None else (v.name,):
                 for leaf in leaves(n) if n else []:
                     if leaf not in self.known:
+                        lower = leaf[:1].lower() + leaf[1:]
                         self.err("E002", f"unknown type `{leaf}`", pos, len(leaf),
-                                 help=self.dym(leaf, self.known))
+                                 help=self.dym(leaf, self.known) or (
+                                     f"declare it with `type {leaf} = ...`, or for a variant write `{lower}`: "
+                                     f"variants start with a lowercase letter" if is_type_name(leaf) else None))
+        self.check_limits_decl(variants)
+
+    # ---------- limits ----------
+    def check_limits_decl(self, variants):
+        """E078 for a limit that does not fit its type, E079 for a regex outside the portable subset."""
+        for v in variants:
+            lims = v.limits
+            if not lims:
+                continue
+            is_type = v.name in PRIMITIVES or is_list(v.name) or v.name in self.types
+            if v.payload is not None or not is_type:
+                self.err("E078", f"limits go on a type, but `{v.name}` is a variant", lims.pos, 1,
+                         help="put the limit on its payload type through an alias: "
+                              "`type Reason = Text max 200`, then `rejected(Reason)`")
+                continue
+            base = self.tenv.base(v.name)
+            for word, n in (("max", lims.max), ("min", lims.min)):
+                if n is not None and base != "Text" and not is_list(base):
+                    self.err("E078", f"`{word}` limits a Text or a list, not {base}", lims.pos, 3,
+                             help="for a number, use a range: `Int in 0..10`" if base in ("Int", "Float") else None)
+            if lims.min is not None and lims.max is not None and lims.min > lims.max:
+                self.err("E078", f"`min {lims.min}` is above `max {lims.max}`, so no value fits", lims.pos, 3,
+                         help=f"write `min {lims.max} max {lims.min}`")
+            if lims.range is not None:
+                lo, hi = lims.range
+                if base not in ("Int", "Float"):
+                    self.err("E078", f"`in` limits an Int or a Float, not {base}", lims.pos, 2,
+                             help="for a Text or a list, use `max N`" if base == "Text" or is_list(base) else None)
+                elif (base == "Int") != isinstance(lo, int):
+                    self.err("E078", f"the range of {'an Int' if base == 'Int' else 'a Float'} needs "
+                                     f"{'whole numbers' if base == 'Int' else 'decimal points'} at both ends",
+                             lims.pos, 2,
+                             help=f"write `in {int(lo)}..{int(hi)}`" if base == "Int" else
+                             f"write `in {float(lo)}..{float(hi)}`")
+                elif lo > hi:
+                    self.err("E078", f"the range {lo}..{hi} is empty: its low end is above its high end",
+                             lims.pos, 2, help=f"write `in {hi}..{lo}`")
+            if lims.pattern is not None:
+                if base != "Text":
+                    self.err("E078", f"`matching` limits a Text, not {base}", lims.pos, 8)
+                else:
+                    problem = regex_problem(lims.pattern)
+                    if problem:
+                        self.err("E079", f"the pattern {json.dumps(lims.pattern)}: {problem}", lims.pos, 8,
+                                 help="the model reads it as a JSON Schema pattern and Ganymede checks it "
+                                      "with Python, so only what both read the same way is allowed")
+
+    def limit_chain(self, variants: Optional[list]) -> list:
+        """The limits that apply to a value of a single-alternative type, through aliases:
+        `Short max 10`, with `type Short = Text max 20`, gives both."""
+        out, seen = [], 0
+        while variants and len(variants) == 1 and variants[0].payload is None and seen < 12:
+            v = variants[0]
+            if v.limits:
+                out.append(v.limits)
+            d = self.types.get(v.name)
+            variants = d.variants if d is not None else None
+            seen += 1
+        return out
+
+    def check_literal(self, e, variants: Optional[list], env) -> None:
+        """E080: a literal (a number, text or list written in place) outside the limits it goes into."""
+        if not variants:
+            return
+        value = self.literal_value(e)
+        if value is not None:
+            for lims in self.limit_chain(variants):
+                try:
+                    self.tenv.check_value(lims, value, "the value")
+                except Exception as err:                  # ValidationError: "the value: <why>"
+                    self.err("E080", f"outside the limit of the type it goes into: {str(err).split(': ', 1)[1]}",
+                             e.pos, 1)
+                    return
+        if isinstance(e, N.ListLit) and len(variants) == 1 and is_list(self.tenv.base(variants[0].name)):
+            parts = N.list_parts(self.tenv.base(variants[0].name))
+            if len(parts) == 1:
+                for x in e.items:
+                    self.check_literal(x, [N.Variant(parts[0])], env)
+
+    @staticmethod
+    def literal_value(e):
+        """The value of a literal the checker can see: `5`, `-1.5`, `"abc"`, or a list literal (its length
+        is what a limit checks)."""
+        if isinstance(e, N.Num):
+            return e.value
+        if isinstance(e, N.Neg) and isinstance(e.operand, N.Num):
+            return -e.operand.value
+        if isinstance(e, N.Str):
+            return e.value
+        if isinstance(e, N.ListLit):
+            return list(e.items)
+        return None
+
+    def range_of(self, e, env) -> Optional[tuple]:
+        """The range a value is declared to be in (`score: Float in 0.0..1.0`), if it has one."""
+        variants = None
+        if isinstance(e, N.Ident):
+            root, *path = e.name.split(".")
+            var = env.get(root)
+            if var is None:
+                return None
+            variants = var.decl
+            if path:
+                variants = self.field_decl(var.type, path)
+        elif isinstance(e, N.Field):
+            variants = self.field_decl(self.expr_quiet(e.target, env), e.name.split("."))
+        for lims in self.limit_chain(variants):
+            if lims.range is not None:
+                return lims.range
+        return None
+
+    def field_decl(self, t: Optional[frozenset], path: list) -> Optional[list]:
+        """The declared type of `x.a.b`, as written, given the type of `x`."""
+        variants = None
+        for seg in path:
+            if t is None or len(t) != 1:
+                return None
+            d = self.types.get(next(iter(t)))
+            if d is None or d.fields is None or seg not in d.fields:
+                return None
+            variants = d.fields[seg]
+            t = self.type_set(variants)
+        return variants
+
+    def expr_quiet(self, e, env):
+        """The type of `e` without reporting anything (it has been checked already)."""
+        saved = list(self.diags)
+        try:
+            return self.expr(e, env)
+        finally:
+            self.diags = saved
+
+    def warn_impossible_range(self, op: str, left, right, env, pos) -> None:
+        """W004 when a declared range makes a comparison with a literal impossible: `score > 1.5`."""
+        for var, lit, flip in ((left, right, False), (right, left, True)):
+            value = self.literal_value(lit)
+            if isinstance(value, list) or isinstance(value, str) or value is None:
+                continue
+            rng = self.range_of(var, env)
+            if rng is None:
+                continue
+            lo, hi = rng
+            o = {"<": ">", ">": "<", "<=": ">=", ">=": "<="}.get(op, op) if flip else op
+            never = {"<": value <= lo, "<=": value < lo, ">": value >= hi, ">=": value > hi,
+                     "==": not lo <= value <= hi}.get(o, False)
+            if never:
+                self.warn("W004", f"comparison is never true: the value is declared in {lo}..{hi}", pos, 1,
+                          help="check the limit on its type, or the number compared with")
+            return
 
     def check_sig(self, d):
+        seen = set()
         for p in d.params:
+            if p.name in seen:
+                self.err("E003", f"`{d.name}` has two parameters called `{p.name}`", p.pos, len(p.name),
+                         help="rename one of them")
+            seen.add(p.name)
             self.check_type(p.type, p.pos)
         self.check_type(d.ret, d.pos)
+
+    def check_type_cycles(self) -> None:
+        """E081: a type that contains itself, directly or through other types, has no finite JSON Schema and
+        no value an agent could write out."""
+        graph = {}
+        for name, d in self.types.items():
+            refs = set()
+            for vs in [d.variants or []] + list((d.fields or {}).values()):
+                for v in vs:
+                    for n in (v.name, v.payload):
+                        if n:
+                            refs.update(x for x in leaves(n) if x in self.types)
+            graph[name] = refs
+        reported: set = set()
+        for start in graph:
+            stack, seen = [(start, (start,))], set()
+            while stack:
+                n, path = stack.pop()
+                for m in sorted(graph.get(n, ())):
+                    if m == start:
+                        if not reported & set(path):
+                            d = self.types[start]
+                            self.err("E081", f"type `{start}` contains itself: {' -> '.join(path + (start,))}",
+                                     d.pos, len(start),
+                                     help="recursive types are not supported; use a list or an id field instead")
+                            reported.update(path)
+                    elif m not in seen:
+                        seen.add(m)
+                        stack.append((m, path + (m,)))
 
     # ---------- capabilities ----------
     def resolve(self, spec: Optional[N.CapSpec], seen=()) -> list:
@@ -355,16 +600,21 @@ class Checker:
                      a.pos, len(a.name),
                      help=f"give it a prompt `{{ \"...\" }}`, or declare host code as a `tool` and call that")
         if a.prompt is not None:
-            params = {p.name for p in a.params}
+            params = {p.name: p for p in a.params}
             for m in INTERP.finditer(a.prompt):
-                if m.group(1).split(".")[0] not in params:
-                    pp = a.prompt_pos if a.prompt_pos.line else a.pos
-                    # +1 skips the opening quote; exact unless the prompt has escapes before the match
-                    at = N.Pos(pp.line, pp.col + 1 + m.start())
-                    self.err("E050",
-                             f"prompt of `{a.name}` uses unknown variable `{m.group(1)}`",
-                             at, len(m.group(0)),
-                             help=f"parameters in scope: {', '.join(sorted(params)) or '(none)'}")
+                root, *path = m.group(1).split(".")
+                pp = a.prompt_pos if a.prompt_pos.line else a.pos
+                # +1 skips the opening quote; exact unless the prompt has escapes before the match
+                at = N.Pos(pp.line, pp.col + 1 + m.start(), pp.file)
+                if root in params:
+                    t = self.type_set(params[root].type)
+                    for seg in path:                      # `{ticket.titel}`: E018, as in a flow
+                        t = self.field_type(t, seg, N.Ident(m.group(0), at))
+                    continue
+                self.err("E050",
+                         f"prompt of `{a.name}` uses unknown variable `{m.group(1)}`",
+                         at, len(m.group(0)),
+                         help=f"parameters in scope: {', '.join(sorted(params)) or '(none)'}")
 
     def check_scopable(self, held: list, tool: N.ToolDecl, pos, length, holder: str):
         """A scope is enforced against the tool's `path` argument; no `path`, no enforcement."""
@@ -386,7 +636,8 @@ class Checker:
         self.flow = f
         self.grants = self.resolve(f.grants)
         self.ret = self.type_set(f.ret)
-        env = {p.name: Var(self.type_set(p.type)) for p in f.params}
+        env = {p.name: Var(self.type_set(p.type), decl=p.type) for p in f.params}
+        self.loops = 0
         self.block(f.body, env)
         if self.ret != frozenset({"Unit"}) and not self.ends(f.body):
             self.err("E068", f"flow `{f.name}` can reach its end without `return` or `fail`",
@@ -420,9 +671,9 @@ class Checker:
         elif isinstance(node, N.Call):
             out.add(node.name)
             self._calls_in(node.args, out)
-        elif isinstance(node, (N.Eq, N.BoolOp, N.Compare)):
+        elif isinstance(node, (N.Eq, N.BoolOp, N.Compare, N.Arith)):
             self._calls_in([node.left, node.right], out)
-        elif isinstance(node, N.Not):
+        elif isinstance(node, (N.Not, N.Neg)):
             self._calls_in(node.operand, out)
         elif isinstance(node, N.Try):
             self._calls_in(node.call, out)
@@ -446,6 +697,8 @@ class Checker:
             self._calls_in([node.target, node.index], out)
         elif isinstance(node, N.Field):
             self._calls_in(node.target, out)
+        elif isinstance(node, N.RecordLit):
+            self._calls_in([node.base] + [f.value for f in node.fields], out)
         elif isinstance(node, N.Par):
             self._calls_in(node.lets, out)
         elif isinstance(node, N.Within):
@@ -479,10 +732,13 @@ class Checker:
 
     def stmt(self, s, env):
         if isinstance(s, N.Let):
-            env[s.name] = Var(self.let_type(s, env), s.mut)
+            env[s.name] = Var(self.let_type(s, env), s.mut, s.type)
         elif isinstance(s, N.Assign):
-            t = self.expr(s.value, env)
             v = env.get(s.name)
+            s.checked_type = v.type if v is not None else None
+            s.checked_decl = v.decl if v is not None else None
+            t = self.expr(s.value, env, s.checked_type)
+            self.check_literal(s.value, s.checked_decl, env)
             if v is None:
                 self.err("E001", f"unknown variable `{s.name}`", s.pos, len(s.name),
                          help=self.dym(s.name, env))
@@ -502,7 +758,11 @@ class Checker:
         elif isinstance(s, N.Match):
             self.match(s, env)
         elif isinstance(s, N.Loop):
-            self.block(s.body, env)
+            self.loop_body(s.body, env)
+        elif isinstance(s, N.Break):
+            if self.loops == 0:
+                self.err("E077", "`break` is not inside a `loop` or `for`", s.pos, 5,
+                         help="to end the flow here, use `return` or `fail`")
         elif isinstance(s, N.For):
             t = self.expr(s.items, env)
             elem = None
@@ -511,16 +771,23 @@ class Checker:
                     self.err("E012", f"`for` needs a list, but this value may be {fmt_t(t)}", s.pos, 3)
                 else:
                     elem = self.elems(t)
-            self.block(s.body, {**env, s.name: Var(elem)})
+            self.loop_body(s.body, {**env, s.name: Var(elem)})
         elif isinstance(s, N.Par):
-            new = {l.name: Var(self.let_type(l, env), l.mut) for l in s.lets}
+            names = set()
+            for l in s.lets:
+                if l.name in names:
+                    self.err("E003", f"`par` binds `{l.name}` twice", l.pos, len(l.name),
+                             help="the branches run at the same time, so give each its own name")
+                names.add(l.name)
+            new = {l.name: Var(self.let_type(l, env), l.mut, l.type) for l in s.lets}
             env.update(new)
         elif isinstance(s, N.Within):
             self.check_budget(s.budget, s.pos)
             self.block(s.body, env)
             self.block(s.on_exceed or [], env)
         elif isinstance(s, N.Return):
-            t = self.expr(s.value, env)
+            t = self.expr(s.value, env, self.ret)
+            self.check_literal(s.value, self.flow.ret, env)
             if t is not None and not self.fits(t, self.ret):
                 self.err("E012",
                          f"flow `{self.flow.name}` returns {fmt_t(self.ret)}, "
@@ -531,13 +798,21 @@ class Checker:
         elif isinstance(s, N.Block):
             self.block(s.body, env)
 
+    def loop_body(self, stmts, env):
+        self.loops += 1
+        try:
+            self.block(stmts, env)
+        finally:
+            self.loops -= 1
+
     def let_type(self, s: N.Let, env) -> Optional[frozenset]:
         """The binding's type: what `let x: T` declares (the value must fit it), or else the value's own."""
-        t = self.expr(s.value, env)
         if s.type is None:
-            return t
+            return self.expr(s.value, env)
         self.check_type(s.type, s.pos)
         declared = self.type_set(s.type)
+        t = self.expr(s.value, env, declared)
+        self.check_literal(s.value, s.type, env)
         if t is not None and not self.fits(t, declared):
             self.err("E012", f"`{s.name}` is declared {fmt_t(declared)}, but is given {fmt_t(t)}",
                      s.pos, len(s.name))
@@ -549,6 +824,10 @@ class Checker:
         covered, wildcard = set(), False
         for arm in m.arms:
             inner = dict(env)
+            if wildcard or arm.pattern in covered:
+                self.warn("W005", f"this arm never runs: "
+                                  f"{'`_` above matches everything' if wildcard else f'`{arm.pattern}` is matched above'}",
+                          arm.pos, len(arm.pattern), help="remove it, or move it above the arm that takes its values")
             if arm.pattern == "_":
                 wildcard = True
             else:
@@ -557,7 +836,14 @@ class Checker:
                     self.err("E017", f"`{arm.pattern}` is not a variant of {fmt_t(st)}",
                              arm.pos, len(arm.pattern), help=self.dym(arm.pattern, names))
             if arm.binding:
-                inner[arm.binding] = Var(self.payload_type(arm.pattern, st))
+                pt = self.payload_type(arm.pattern, st)
+                if pt is None and (arm.pattern == "_" or (
+                        not is_type_name(arm.pattern) and (names is None or arm.pattern in names)
+                        and arm.pattern in self.variants)):
+                    what = "`_`" if arm.pattern == "_" else f"variant `{arm.pattern}`"
+                    self.err("E082", f"{what} has no payload, so there is nothing to bind to `{arm.binding}`",
+                             arm.pos, len(arm.pattern), help=f"write `{arm.pattern} =>`")
+                inner[arm.binding] = Var(pt)
             self.stmt(arm.body, inner)
         if names is not None and not wildcard:
             missing = names - covered
@@ -572,18 +858,27 @@ class Checker:
         if from_subject:
             return frozenset().union(*from_subject)
         payload = self.payloads.get(pattern)
-        return self.type_set([N.Variant(payload)]) if payload else None
+        if payload:
+            return self.type_set([N.Variant(payload)])
+        d = self.types.get(pattern)                   # `Diff(d)`: a record member of a union binds the record
+        return frozenset({pattern}) if d is not None and d.fields is not None else None
 
     # ---------- expressions ----------
-    def expr(self, e, env) -> Optional[frozenset]:
+    def expr(self, e, env, expected: Optional[frozenset] = None) -> Optional[frozenset]:
+        """The type of `e`. `expected` is the type the value is going into, when known (a declared `let`, a
+        parameter, a `return`, a record field); only record literals use it, to pick between record types
+        that have the same fields."""
         if isinstance(e, N.Str):
             return frozenset({"Text"})
         if isinstance(e, N.Num):
             return frozenset({"Float" if e.is_float else "Int"})
         if isinstance(e, N.BoolLit):
             return frozenset({"Bool"})
+        if isinstance(e, N.RecordLit):
+            return self.record(e, env, expected)
         if isinstance(e, N.ListLit):
-            items = [self.expr(x, env) for x in e.items]
+            inner = self.elems(expected) if expected and any(map(is_list, expected)) else None
+            items = [self.expr(x, env, inner) for x in e.items]
             if any(t is None for t in items):
                 return None
             return frozenset({self.list_of(frozenset().union(*items))})
@@ -609,6 +904,14 @@ class Checker:
             return BOOL
         if isinstance(e, N.Compare):
             return self.compare(e, env)
+        if isinstance(e, N.Arith):
+            return self.arith(e, env)
+        if isinstance(e, N.Neg):
+            t = self.expr(e.operand, env)
+            if t is not None and t not in (INT, FLOAT):
+                self.err("E076", f"`-` negates an Int or a Float, not {fmt_t(t)}", e.pos, 1)
+                return None
+            return t
         if isinstance(e, N.Try):
             return self.try_(e, env)
         return None
@@ -625,7 +928,27 @@ class Checker:
                      e.pos, len(e.op),
                      help="write a Float literal with a decimal point (`0.8`) to compare with a Float"
                      if {lt, rt} == {INT, FLOAT} else None)
+        else:
+            self.warn_impossible_range(e.op, e.left, e.right, env, e.pos)
         return BOOL
+
+    def arith(self, e: N.Arith, env) -> Optional[frozenset]:
+        """`+ - * / %` on two Ints or two Floats, never mixed; `+` also joins two Texts."""
+        lt, rt = self.expr(e.left, env), self.expr(e.right, env)
+        if lt is None or rt is None:
+            return None
+        ok = (INT, FLOAT, TEXT) if e.op == "+" else (INT, FLOAT)
+        if lt == rt and lt in ok:
+            return lt
+        takes = "two Ints, two Floats or two Texts" if e.op == "+" else "two Ints or two Floats"
+        if {lt, rt} == {INT, FLOAT}:
+            hint = "write a Float literal with a decimal point (`2.0`) to use it with a Float"
+        elif TEXT in (lt, rt) and e.op == "+":
+            hint = "turn the other side into Text first with `text.of(...)`"
+        else:
+            hint = None
+        self.err("E076", f"`{e.op}` takes {takes}, not {fmt_t(lt)} and {fmt_t(rt)}", e.pos, 1, help=hint)
+        return None
 
     def try_(self, e: N.Try, env):
         c = e.call
@@ -633,8 +956,10 @@ class Checker:
             c.name in self.callables and c.name not in self.builtins))
         t = self.expr(c, env)
         if not catchable:
-            if isinstance(c, N.Call) and (c.name in self.builtins):
-                self.err("E071", f"`try` has nothing to catch in `{c.name}`, which never fails",
+            if isinstance(c, N.Call) and (c.name in self.builtins or c.name in self.payloads):
+                what = f"`{c.name}`, which never fails" if c.name in self.builtins else \
+                    f"building the variant `{c.name}`, which never fails"
+                self.err("E071", f"`try` has nothing to catch in {what}",
                          e.pos, 3, help="`try` catches failures of agents, tools, flows and `human.approve`")
             return None                     # an unknown name is already E001
         if c.name == "human.approve":
@@ -642,6 +967,74 @@ class Checker:
         if t is None:
             return None
         return frozenset({self.gen("ok", t), self.gen("failed", frozenset({"Error"}))})
+
+    # ---------- records ----------
+    def record(self, e: N.RecordLit, env, expected: Optional[frozenset]) -> Optional[frozenset]:
+        """`{ a: x, b: y }` is the one declared record type with exactly those fields (if several have them,
+        the type it goes into picks one); `{ r with a: x }` has the type of the record `r`."""
+        seen = set()
+        for f in e.fields:
+            if f.name in seen:
+                self.err("E075", f"field `{f.name}` is given twice", f.pos, len(f.name), help="keep one of them")
+            seen.add(f.name)
+        if e.base is not None:
+            return self.record_with(e, env)
+        records = {n: d for n, d in self.types.items() if d.fields is not None}
+        found = sorted(n for n, d in records.items() if set(d.fields) == seen)
+        if len(found) > 1 and expected:
+            found = [n for n in found if n in expected] or found
+        if len(found) == 1:
+            return self.record_fields(e, env, found[0])
+        for f in e.fields:
+            self.expr(f.value, env)
+        if found:
+            self.err("E074", f"these fields match several record types: {', '.join(found)}", e.pos, 1,
+                     help=f"say which one, e.g. `let x: {found[0]} = {{ ... }}`")
+            return None
+        closest = sorted(records, key=lambda n: (n not in (expected or ()),
+                                                 -len(seen & set(records[n].fields)), n))
+        notes = []
+        if closest and seen & set(records[closest[0]].fields):
+            fields = set(records[closest[0]].fields)
+            missing, extra = sorted(fields - seen), sorted(seen - fields)
+            notes.append(f"closest is `{closest[0]}`"
+                         + (f", which also needs {', '.join(f'`{f}`' for f in missing)}" if missing else "")
+                         + (f", and has no {', '.join(f'`{f}`' for f in extra)}" if extra else ""))
+        self.err("E074", f"no record type has exactly the fields {', '.join(sorted(seen))}", e.pos, 1,
+                 notes=notes, help="give every field of a declared record type, and no others; "
+                                   "or declare the type with `type Name = { ... }`")
+        return None
+
+    def record_fields(self, e: N.RecordLit, env, name: str) -> frozenset:
+        """Check each field's value against the record type `name`, and remember the type for run time."""
+        d = self.types[name]
+        e.type_name = name
+        for f in e.fields:
+            if f.name not in d.fields:
+                self.err("E018", f"type `{name}` has no field `{f.name}`", f.pos, len(f.name),
+                         help=f"fields: {', '.join(d.fields)}")
+                self.expr(f.value, env)
+                continue
+            ft = self.type_set(d.fields[f.name])
+            t = self.expr(f.value, env, ft)
+            if t is not None and not self.fits(t, ft):
+                self.err("E012", f"field `{f.name}` of `{name}` is {fmt_t(ft)}, but is given {fmt_t(t)}",
+                         f.pos, len(f.name))
+            self.check_literal(f.value, d.fields[f.name], env)
+        return frozenset({name})
+
+    def record_with(self, e: N.RecordLit, env) -> Optional[frozenset]:
+        t = self.expr(e.base, env)
+        if t is not None and len(t) == 1:
+            (n,) = tuple(t)
+            if n in self.types and self.types[n].fields is not None:
+                return self.record_fields(e, env, n)
+        for f in e.fields:
+            self.expr(f.value, env)
+        if t is not None:
+            self.err("E012", f"`with` copies a record, but this value may be {fmt_t(t)}", e.pos, 1,
+                     help="`match` it first to get the record out")
+        return None
 
     def ident(self, e: N.Ident, env):
         root, *path = e.name.split(".")
@@ -695,19 +1088,27 @@ class Checker:
             if lt is not None and rt is not None and not self.overlaps(lt, rt):
                 self.warn("W004", f"comparison is never true: {fmt_t(lt)} vs {fmt_t(rt)}",
                           e.pos, 1)
+            elif not e.negate:
+                self.warn_impossible_range("==", e.left, r, env, e.pos)
         return frozenset({"Bool"})
 
     def call(self, c: N.Call, env):
-        arg_types = [self.expr(a, env) for a in c.args]
+        d = self.callables.get(c.name)
+        if d is None and c.name in self.payloads and c.name not in self.builtins:
+            return self.variant_call(c, env)
+        params = d.params if d is not None and len(d.params) == len(c.args) else None
+        arg_types = [self.expr(a, env, self.type_set(params[i].type) if params else None)
+                     for i, a in enumerate(c.args)]
         if c.name in LIST_BUILTINS:
             return self.list_call(c, arg_types)
         if c.name == "human.review":
             if len(arg_types) != 1:
                 self.err("E014", f"`human.review` takes 1 argument(s), got {len(arg_types)}", c.pos, len(c.name))
             return frozenset({"approved", self.gen("rejected", frozenset({"Text"}))})
+        if c.name == "text.of":
+            return self.text_of(c, arg_types)
         if c.name in self.builtins:
             return None
-        d = self.callables.get(c.name)
         if d is None:
             self.err("E001", f"unknown function `{c.name}`", c.pos, len(c.name),
                      help=self.dym(c.name, list(self.callables) + sorted(self.builtins)))
@@ -716,6 +1117,8 @@ class Checker:
             self.err("E014", f"`{c.name}` takes {len(d.params)} argument(s), got {len(c.args)}",
                      c.pos, len(c.name))
             return self.type_set(d.ret)
+        for p, a in zip(d.params, c.args):
+            self.check_literal(a, p.type, env)
         for p, at in zip(d.params, arg_types):
             pt = self.type_set(p.type)
             if at is not None and not self.fits(at, pt):
@@ -727,6 +1130,36 @@ class Checker:
                          help=f"handle {', '.join(extra)} with a `match` before this call")
         self.check_call_caps(c, d)
         return self.type_set(d.ret)
+
+    def text_of(self, c: N.Call, arg_types: list) -> frozenset:
+        """`text.of(x)`: an Int, Float, Bool or variant without a payload, as Text."""
+        if len(arg_types) != 1:
+            self.err("E014", f"`text.of` takes 1 argument(s), got {len(arg_types)}", c.pos, len(c.name))
+            return TEXT
+        t = arg_types[0]
+        if t is None:
+            return TEXT
+        bad = sorted(x for x in t if x not in ("Int", "Float", "Bool") and (
+            x not in self.variants or x in self.payloads or x in self.types or x in self.generic))
+        if bad:
+            self.err("E012", f"`text.of` takes an Int, Float, Bool or a variant without a payload, "
+                             f"but the argument may be {fmt_t(t)}", c.pos, len(c.name),
+                     help="Text needs no conversion" if t == TEXT else
+                     "`match` it first, or pass a field: `text.of(x.count)`")
+        return TEXT
+
+    def variant_call(self, c: N.Call, env) -> frozenset:
+        """`rejected("too long")`: a declared variant with its payload."""
+        pt = self.type_set([N.Variant(self.payloads[c.name])])
+        arg_types = [self.expr(a, env, pt) for a in c.args]
+        if len(arg_types) != 1:
+            self.err("E014", f"variant `{c.name}` takes 1 payload, got {len(arg_types)}", c.pos, len(c.name))
+        else:
+            if arg_types[0] is not None and not self.fits(arg_types[0], pt):
+                self.err("E012", f"variant `{c.name}` carries {fmt_t(pt)}, but is given {fmt_t(arg_types[0])}",
+                         c.pos, len(c.name))
+            self.check_literal(c.args[0], [N.Variant(self.payloads[c.name])], env)
+        return frozenset({c.name})
 
     def list_call(self, c: N.Call, arg_types: list) -> Optional[frozenset]:
         """`list.len(xs)`, `list.append(xs, x)`, `list.contains(xs, x)`. (An item is `xs[i]`: see `index`.)"""

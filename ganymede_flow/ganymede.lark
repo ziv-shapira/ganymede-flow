@@ -12,12 +12,20 @@ start: decl*
 import_decl: "import" ESCAPED_STRING
 
 // ---------- types ----------
-type_decl: "type" NAME "=" type_body
+// A text after a type or a record field describes it; it is sent to the model in the JSON Schema.
+type_decl: "type" NAME "=" type_body ESCAPED_STRING?
 ?type_body: record_type | union_type
 record_type: "{" field ("," field)* "}"
-field: NAME ":" union_type
+field: NAME ":" union_type ESCAPED_STRING?
 union_type: variant ("|" variant)*
-variant: type_ref ("(" type_ref ")")?
+variant: type_ref limit* ("(" type_ref ")")?
+// Limits on the values a type takes: `Text min 1 max 280`, `Int in 1..5`, `Text matching "^[A-Z]+$"`, `[T] max 5`
+limit: "max" NUMBER -> lim_max
+     | "min" NUMBER -> lim_min
+     | "in" bound ".." bound -> lim_range
+     | "matching" ESCAPED_STRING -> lim_matching
+bound: NUMBER
+     | "-" NUMBER -> neg_bound
 type_ref: NAME -> tname
         | "[" type_ref ("|" type_ref)* "]" -> tlist     // `[low | high]`: a list whose items are either
 
@@ -53,7 +61,7 @@ budget_item: NAME ":" (QUANTITY | NUMBER)
 block: "{" stmt* "}"
 
 ?stmt: let_stmt | assign_stmt | if_stmt | match_stmt | loop_stmt | for_stmt | par_stmt
-     | within_stmt | return_stmt | fail_stmt | block | expr_stmt
+     | within_stmt | return_stmt | fail_stmt | break_stmt | block | expr_stmt
 
 let_stmt: "let" MUT? NAME let_type? "=" expr
 let_type: ":" union_type
@@ -68,12 +76,13 @@ par_stmt: "par" "{" let_stmt* "}"
 within_stmt: "within" budget block ("on_exceed" block)?
 return_stmt: "return" expr
 fail_stmt: "fail" ESCAPED_STRING
+break_stmt: "break"                           // leaves the innermost `loop` or `for`
 // Only a call can stand alone as a statement (nothing else has an effect). This also keeps `xs[0]` unambiguous:
 // a line starting with `[` can never be a statement of its own.
 expr_stmt: call | await_call
 
 // ---------- expressions ----------
-// Loosest to tightest: `or`, `and`, `not`, then comparisons, then field and index access.
+// Loosest to tightest: `or`, `and`, `not`, comparisons, `+ -`, `* / %`, unary `-`, then field and index access.
 ?expr: or_expr
 ?or_expr: and_expr
         | or_expr "or" and_expr -> or_
@@ -81,13 +90,22 @@ expr_stmt: call | await_call
          | and_expr "and" not_expr -> and_
 ?not_expr: cmp
          | "not" not_expr -> not_
-?cmp: atom
-    | cmp "==" atom -> eq
-    | cmp "!=" atom -> neq
-    | cmp "<" atom -> lt
-    | cmp "<=" atom -> le
-    | cmp ">" atom -> gt
-    | cmp ">=" atom -> ge
+?cmp: sum
+    | cmp "==" sum -> eq
+    | cmp "!=" sum -> neq
+    | cmp "<" sum -> lt
+    | cmp "<=" sum -> le
+    | cmp ">" sum -> gt
+    | cmp ">=" sum -> ge
+?sum: product
+    | sum "+" product -> add                   // numbers, or two Texts joined
+    | sum "-" product -> sub
+?product: unary
+        | product "*" unary -> mul
+        | product "/" unary -> div             // Int / Int rounds toward zero
+        | product "%" unary -> mod
+?unary: atom
+      | "-" unary -> neg
 
 ?atom: primary
      | atom "[" expr "]" -> index              // `xs[0]`: the first item; out of range fails the run
@@ -103,6 +121,13 @@ expr_stmt: call | await_call
      | "[" (expr ("," expr)*)? "]" -> list_lit
      | "try" (call | await_call) -> try_call   // the call's failure becomes `ok(T) | failed(Error)`
      | "(" expr ")"                             // grouping: `(a or b) and c`
+     // A record: `{ summary: s, urgency: urgent }`, or a copy with some fields replaced: `{ t with summary: s }`.
+     // Never ambiguous with a block: a block can only appear where a statement can, and no statement
+     // starts with `name:`.
+     | "{" record_field ("," record_field)* "}" -> record_lit
+     | "{" expr "with" record_field ("," record_field)* "}" -> record_with
+
+record_field: NAME ":" expr
 
 call: NAME "(" (expr ("," expr)*)? ")"
 await_call: ("await" | "effect") call

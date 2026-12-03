@@ -1,4 +1,4 @@
-# Ganymede
+# ganymede-flow
 
 [![PyPI](https://img.shields.io/pypi/v/ganymede-flow-cli.svg)](https://pypi.org/project/ganymede-flow-cli/)
 [![Python versions](https://img.shields.io/pypi/pyversions/ganymede-flow.svg)](https://pypi.org/project/ganymede-flow/)
@@ -7,7 +7,7 @@
 
 **Typed agent workflows you can put into production.**
 
-You write workflows in Ganymede's own small language (`.gmd` files). Agents have typed signatures, control
+You write workflows in ganymede-flow's own small language (`.gmd` files). Agents have typed signatures, control
 flow is ordinary code, capabilities are declared and checked before anything runs, budgets are hard limits, and
 every run is journaled, so it can pause for a person and resume later (even after a crash) without redoing
 finished work.
@@ -54,13 +54,13 @@ flow triage(message: Text) -> Text
 
 ## Installation
 
-Ganymede needs Python 3.12 or newer.
+ganymede-flow needs Python 3.12 or newer.
 
 ```sh
 pip install ganymede-flow-cli
 ```
 
-This installs the `gmd` command and the engine. To use Ganymede only as a library from Python, without the
+This installs the `gmd` command and the engine. To use ganymede-flow only as a library from Python, without the
 command line, install `ganymede-flow` instead.
 
 | Package | Import | What it is |
@@ -103,7 +103,7 @@ If the run stops at `human.approve`, answer at the console, or later with `gmd r
 | `gmd serve` | Serve a project over HTTP. |
 | `gmd lsp` | Run the language server (used by editors). |
 
-## Using Ganymede from Python
+## Using ganymede-flow from Python
 
 ```python
 import ganymede_flow
@@ -137,10 +137,11 @@ journal format; everything else is internal.
 ## Editor support
 
 The VS Code extension is attached to each
-[GitHub release](https://github.com/ziv-shapira/ganymede-flow/releases) as a `.vsix` file:
+[GitHub release](https://github.com/ziv-shapira/ganymede-flow/releases) as a `.vsix` file. Download it, then
+install it with the file's name (`ganymede-vscode-VERSION.vsix`):
 
 ```sh
-code --install-extension ganymede-vscode-0.8.1.vsix
+code --install-extension ganymede-vscode-VERSION.vsix
 ```
 
 It uses `gmd lsp`, so `gmd` must be installed. Any editor with a language-server client can use `gmd lsp`
@@ -155,5 +156,5 @@ development environment, run the tests and open a pull request. Report bugs and 
 
 ## License
 
-Ganymede is released under the
+ganymede-flow is released under the
 [MIT License](https://github.com/ziv-shapira/ganymede-flow/blob/main/LICENSE).

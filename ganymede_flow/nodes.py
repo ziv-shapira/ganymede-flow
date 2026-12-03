@@ -29,10 +29,24 @@ def list_parts(name: str) -> list:
 
 
 @dataclass
+class Limits:
+    """What values a type takes, beyond its shape: `Text max 280`, `Int in 1..5`, `Text matching "..."`."""
+    max: Optional[int] = None          # Text: characters; a list: items
+    range: Optional[tuple] = None      # (low, high), both included; ints for Int, floats for Float
+    pattern: Optional[str] = None      # Text: a regex the value must contain a match of (JSON Schema `pattern`)
+    pos: Pos = NOPOS
+    min: Optional[int] = None          # Text: characters; a list: items
+
+    def __bool__(self) -> bool:
+        return any(x is not None for x in (self.max, self.min, self.range, self.pattern))
+
+
+@dataclass
 class Variant:
     """One alternative of a union type. `name` may be a list type like "[Step]" or "[low | high]"."""
     name: str
     payload: Optional[str] = None
+    limits: Optional[Limits] = None    # only on a type name: `Text max 280`, `[Step] max 5`
 
 
 @dataclass
@@ -41,6 +55,9 @@ class TypeDecl:
     variants: Optional[list] = None   # union or alias: list[Variant]
     fields: Optional[dict] = None     # record: field name -> list[Variant]
     pos: Pos = NOPOS
+    doc: Optional[str] = None         # `type T = ... "description"`
+    field_docs: dict = field(default_factory=dict)    # field name -> its description
+    duplicate_fields: list = field(default_factory=list)   # [RecordField] declared a second time (E003)
 
 
 # ---------- capabilities ----------
@@ -207,6 +224,36 @@ class Compare:
 
 
 @dataclass
+class Arith:
+    op: str                            # "+" | "-" | "*" | "/" | "%"; "+" also joins two Texts
+    left: object
+    right: object
+    pos: Pos = NOPOS
+
+
+@dataclass
+class Neg:
+    operand: object                    # an Int or a Float
+    pos: Pos = NOPOS
+
+
+@dataclass
+class RecordField:
+    name: str
+    value: object
+    pos: Pos = NOPOS
+
+
+@dataclass
+class RecordLit:
+    """`{ a: e, b: e }`, or `{ base with a: e }` (a copy of the record `base` with those fields replaced)."""
+    fields: list                       # list[RecordField], in the order written
+    base: object = None                # the `with` form's record, or None
+    pos: Pos = NOPOS
+    type_name: Optional[str] = None    # the record type the checker found for it (set by the checker)
+
+
+@dataclass
 class Try:
     call: object                       # the Call whose failure becomes a value: ok(T) | failed(Error)
     pos: Pos = NOPOS
@@ -227,6 +274,8 @@ class Assign:
     name: str
     value: object
     pos: Pos = NOPOS
+    checked_type: Optional[frozenset] = None   # the binding's type, set by the checker for run time
+    checked_decl: Optional[list] = None        # the binding's declared type as written (with limits), likewise
 
 
 @dataclass
@@ -292,6 +341,11 @@ class Return:
 class Fail:
     message: str
     pos: Pos = NOPOS
+
+
+@dataclass
+class Break:
+    pos: Pos = NOPOS                   # leaves the innermost `loop` or `for`
 
 
 @dataclass

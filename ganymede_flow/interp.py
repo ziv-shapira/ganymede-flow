@@ -5,6 +5,8 @@ It only does control flow and data. Anything with side effects or nondeterminism
 """
 from __future__ import annotations
 
+import json
+import math
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional
@@ -14,6 +16,7 @@ import operator
 
 from .errors import BudgetExceeded, FlowFail, RuntimeFlowError, failure_of
 from .trace import Tracer
+from .typeops import ValidationError
 from .values import Variant
 
 _COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
@@ -22,6 +25,13 @@ _COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operato
 class _Return(Exception):
     def __init__(self, value):
         self.value = value
+
+
+class _Break(Exception):
+    """`break`: caught by the innermost `loop` or `for` (the checker, E077, makes sure there is one)."""
+
+
+INT_MIN, INT_MAX = -(2 ** 63), 2 ** 63 - 1          # Int is signed 64-bit; a result outside fails the run
 
 
 class Scope:
@@ -59,6 +69,8 @@ class Interpreter:
         self.fx = effects
         self.tracer = tracer
         self.variants = checker.variants
+        self._has_limits: dict = {}            # id(declared type) -> whether it has limits to check
+        self._payload_types: dict = {}         # variant name -> its payload type, kept so its id stays stable
         self._tl = threading.local()           # the flow stack is per thread (parallel `par` branches)
 
     @property
@@ -95,9 +107,15 @@ class Interpreter:
 
     def exec_stmt(self, s, scope: Scope) -> None:
         if isinstance(s, N.Let):
-            scope.define(s.name, self.eval(s.value, scope))
+            v = self.eval(s.value, scope)
+            if s.type:
+                v = self.conform(v, self.chk.type_set(s.type))
+                self.check_limits(s.type, v, f"`{s.name}`", s.pos)
+            scope.define(s.name, v)
         elif isinstance(s, N.Assign):
-            scope.assign(s.name, self.eval(s.value, scope))
+            v = self.conform(self.eval(s.value, scope), s.checked_type)
+            self.check_limits(s.checked_decl, v, f"`{s.name}`", s.pos)
+            scope.assign(s.name, v)
         elif isinstance(s, N.If):
             cond = self.eval(s.cond, scope)
             if not isinstance(cond, bool):             # the checker (E069) makes this unreachable
@@ -109,7 +127,10 @@ class Interpreter:
         elif isinstance(s, N.Loop):
             for i in range(s.max):
                 self.tracer.note(f"↻ loop {i + 1}/{s.max}")
-                self.exec_block(s.body, scope)
+                try:
+                    self.exec_block(s.body, scope)
+                except _Break:
+                    break
         elif isinstance(s, N.For):
             items = self.eval(s.items, scope)
             if not isinstance(items, list):
@@ -121,15 +142,23 @@ class Interpreter:
                 self.tracer.note(f"↻ {s.name} {i + 1}/{len(items)}")
                 inner = Scope(scope)
                 inner.define(s.name, item)
-                self.exec_block(s.body, inner)
+                try:
+                    self.exec_block(s.body, inner)
+                except _Break:
+                    break
         elif isinstance(s, N.Par):
             self.exec_par(s, scope)
         elif isinstance(s, N.Within):
             self.exec_within(s, scope)
         elif isinstance(s, N.Return):
-            raise _Return(self.eval(s.value, scope))
+            flow = self.flow_stack[-1]
+            v = self.conform(self.eval(s.value, scope), self.chk.type_set(flow.ret))
+            self.check_limits(flow.ret, v, f"the value `{flow.name}` returns", s.pos)
+            raise _Return(v)
         elif isinstance(s, N.Fail):
             raise FlowFail(s.message)
+        elif isinstance(s, N.Break):
+            raise _Break()
         elif isinstance(s, N.ExprStmt):
             self.eval(s.expr, scope)
         elif isinstance(s, N.Block):
@@ -217,11 +246,13 @@ class Interpreter:
         if isinstance(e, N.Str):
             return e.value
         if isinstance(e, N.Num):
-            return float(e.value) if e.is_float else int(e.value)
+            return float(e.value) if e.is_float else self._number(int(e.value), e)
         if isinstance(e, N.BoolLit):
             return e.value
         if isinstance(e, N.ListLit):
             return [self.eval(x, scope) for x in e.items]
+        if isinstance(e, N.RecordLit):
+            return self.eval_record(e, scope)
         if isinstance(e, N.Index):
             xs, i = self.eval(e.target, scope), self.eval(e.index, scope)
             if not isinstance(xs, list):
@@ -259,7 +290,111 @@ class Interpreter:
             return _COMPARE[e.op](a, b)
         if isinstance(e, N.Try):
             return self.eval_try(e, scope)
+        if isinstance(e, N.Arith):
+            return self.eval_arith(e, self.eval(e.left, scope), self.eval(e.right, scope))
+        if isinstance(e, N.Neg):
+            v = self.eval(e.operand, scope)
+            return self._number(-v, e) if self._is_number(v) else self._bad("-", v, v, e)
         raise RuntimeFlowError(f"unsupported expression {type(e).__name__}")
+
+    # ---------- arithmetic ----------
+    @staticmethod
+    def _is_number(v) -> bool:
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    @staticmethod
+    def _bad(op, a, b, e):                         # the checker (E076) makes this unreachable
+        raise RuntimeFlowError(f"line {e.pos.line}: `{op}` cannot take {a!r} and {b!r}")
+
+    @staticmethod
+    def _number(v, e):
+        """A result must be an Int within signed 64 bits, or a finite Float (JSON has no infinity)."""
+        if isinstance(v, int) and not INT_MIN <= v <= INT_MAX:
+            raise RuntimeFlowError(f"line {e.pos.line}: the result is too large for an Int "
+                                   f"(it must be between {INT_MIN} and {INT_MAX})")
+        if isinstance(v, float) and not math.isfinite(v):
+            raise RuntimeFlowError(f"line {e.pos.line}: the result is too large for a Float")
+        return v
+
+    def eval_arith(self, e: N.Arith, a, b):
+        if e.op == "+" and isinstance(a, str) and isinstance(b, str):
+            return a + b
+        if not (self._is_number(a) and self._is_number(b) and type(a) is type(b)):
+            self._bad(e.op, a, b, e)
+        if e.op in ("/", "%") and b == 0:
+            raise RuntimeFlowError(f"line {e.pos.line}: division by zero")
+        if e.op == "+":
+            return self._number(a + b, e)
+        if e.op == "-":
+            return self._number(a - b, e)
+        if e.op == "*":
+            return self._number(a * b, e)
+        if isinstance(a, float):
+            return self._number(a / b if e.op == "/" else math.fmod(a, b), e)
+        q = abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1)     # Int / Int rounds toward zero
+        return self._number(q if e.op == "/" else a - b * q, e)    # and % keeps the sign of `a`
+
+    # ---------- records and variants ----------
+    def eval_record(self, e: N.RecordLit, scope: Scope) -> dict:
+        """A new record: the literal's fields in the order its type declares them, or a copy of `base` with
+        some fields replaced. Field values are evaluated in the order they are written."""
+        out = {}
+        if e.base is not None:
+            base = self.eval(e.base, scope)
+            if not isinstance(base, dict):             # the checker (E012) makes this unreachable
+                raise RuntimeFlowError(f"line {e.pos.line}: `with` needs a record, got {base!r}")
+            out = dict(base)
+        fields = self.chk.types[e.type_name].fields
+        for f in e.fields:
+            out[f.name] = self.conform(self.eval(f.value, scope), self.chk.type_set(fields[f.name]))
+            self.check_limits(fields[f.name], out[f.name], f"field `{f.name}`", f.pos)
+        return {f: out[f] for f in fields}
+
+    def check_limits(self, variants: Optional[list], value: Any, what: str, pos: N.Pos) -> None:
+        """Fail the run if `value` breaks a limit of its declared type (`Text max 280`, `Int in 1..5`). Only
+        types with limits somewhere inside them are looked at, so other programs pay nothing for this."""
+        if not variants:
+            return
+        key = id(variants)
+        has = self._has_limits.get(key)
+        if has is None:
+            has = self._has_limits[key] = self.chk.tenv.has_limits(variants)
+        if not has:
+            return
+        try:
+            self.chk.tenv.check_limits(variants, value)
+        except ValidationError as e:
+            where = str(e).split(": ", 1)
+            inside = "" if where[0] == "$" else f" (at {where[0].replace('$', 'it', 1)})"
+            raise RuntimeFlowError(f"line {pos.line}: {what} is outside the limits of its type{inside}: "
+                                   f"{where[-1]}") from None
+
+    def conform(self, v: Any, t: Optional[frozenset]) -> Any:
+        """Give a value the run-time form of the type it goes into. A record on its own is a plain dict, but
+        inside a union with other members (`Diff | Abort`) it is tagged with its type's name, as an agent's
+        answer of that union would be. Lists, record fields and payloads are conformed in turn."""
+        if not t:
+            return v
+        types = self.chk.types
+        if isinstance(v, dict):
+            recs = [n for n in sorted(t) if n in types and types[n].fields is not None]
+            match = [n for n in recs if set(types[n].fields) == set(v)]
+            if not match:
+                return v
+            inner = {k: self.conform(x, self.chk.type_set(types[match[0]].fields[k])) for k, x in v.items()}
+            return inner if len(t) == 1 else Variant(match[0], inner)
+        if isinstance(v, Variant) and v.payload is not None:
+            d = types.get(v.name)
+            if d is not None and d.fields is not None and len(t) == 1 and v.name in t:
+                return self.conform(v.payload, t)              # a tagged record going where only it fits
+            if v.name in self.chk.payloads:
+                return Variant(v.name, self.conform(v.payload,
+                                                    self.chk.type_set([N.Variant(self.chk.payloads[v.name])])))
+            return v
+        if isinstance(v, list) and any(n.startswith("[") for n in t):
+            elems = self.chk.elems(t)
+            return [self.conform(x, elems) for x in v]
+        return v
 
     @staticmethod
     def _bool(v, e) -> bool:
@@ -303,6 +438,15 @@ class Interpreter:
             return args[1] in xs
         raise RuntimeFlowError(f"unknown built-in `{c.name}`")
 
+    @staticmethod
+    def text_of(v) -> str:
+        """`text.of`: `true`/`false` as Ganymede writes them, numbers as JSON does (`2`, `1.5`), a variant by name."""
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        if isinstance(v, Variant):
+            return v.name
+        return json.dumps(v)
+
     def eval_ident(self, e: N.Ident, scope: Scope) -> Any:
         root, *path = e.name.split(".")
         if scope.lookup(root) is not None:
@@ -326,10 +470,19 @@ class Interpreter:
             return Variant("approved") if approved else Variant("rejected", reason or "")
         if c.name.startswith("list."):
             return self.list_call(c, args)
+        if c.name == "text.of":
+            return self.text_of(args[0])
         decl = self.chk.callables.get(c.name)
+        if decl is None and c.name in self.chk.payloads:       # `rejected("reason")`: a variant, not a call
+            payload = self._payload_types.setdefault(c.name, [N.Variant(self.chk.payloads[c.name])])
+            self.check_limits(payload, args[0], f"the payload of `{c.name}`", c.pos)
+            return self.conform(Variant(c.name, args[0]), frozenset({c.name}))
         if decl is None:
             raise RuntimeFlowError(f"unknown function `{c.name}`")
-        named = {p.name: v for p, v in zip(decl.params, args)}
+        named = {}
+        for p, v in zip(decl.params, args):
+            named[p.name] = self.conform(v, self.chk.type_set(p.type))
+            self.check_limits(p.type, named[p.name], f"argument `{p.name}` of `{c.name}`", c.pos)
         if isinstance(decl, N.AgentDecl):
             return self.fx.call_agent(decl, named)
         if isinstance(decl, N.ToolDecl):

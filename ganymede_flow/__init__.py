@@ -8,7 +8,7 @@ pause and resume.
 The public Python API is exactly the names in __all__, documented in docs/python-api.md. Every submodule
 (ganymede_flow.parser, .journal, ...) is internal and may change in any release.
 """
-__version__ = "0.9.0"
+__version__ = "0.10.0"
 
 _API = ("load", "run", "Project", "RunResult", "GanymedeError", "GanymedeCheckError", "GanymedeUsageError",
         "RunFailed")

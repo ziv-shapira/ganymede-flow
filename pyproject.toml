@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ganymede-flow"
-version = "0.9.0"
+version = "0.10.0"
 description = "Ganymede: typed agent workflows, written in their own small language, that can pause for a human and resume after a crash."
 readme = "README.md"
 license = "MIT"

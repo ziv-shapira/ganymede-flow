@@ -5,7 +5,7 @@
 | **Status** | Living document — source of truth for *what* Ganymede is and *why* |
 | **Current release** | 0.9.0 (2026-12-02) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
-| **Last updated** | 2026-12-02 |
+| **Last updated** | 2026-12-03 |
 
 ## How to use this document
 
@@ -116,7 +116,15 @@ the tool*, not left to discipline:
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
 | R-LANG-13 | `human.review(value)` returns `approved \| rejected(Text)`; a rejection, with the person's reason, is a value rather than a failure. | Shipped 0.9.0 |
-
+| R-LANG-14 | Record literals `{ field: value, ... }` take the one declared record type with exactly those fields; when several have them, the destination (declared `let`, assigned variable, parameter, `return`, enclosing field) picks. `{ r with field: value }` copies a record with fields replaced. `with` is a keyword. | Built |
+| R-LANG-15 | `name(value)` builds a declared variant with a payload. | Built |
+| R-LANG-16 | A record going into a union with other members (`Diff \| Abort`) takes the union's tagged form at run time, whether it came from a literal or an agent, so a caller's `match` works on it. | Built |
+| R-LANG-17 | `+ - * / %` and unary `-` on two `Int`s or two `Float`s, never mixed. `Int / Int` rounds toward zero and `%` keeps the left side's sign. Dividing by zero, an `Int` outside signed 64 bits and a non-finite `Float` fail the run; `try` does not catch them. | Built |
+| R-LANG-18 | `+` joins two `Text`s; `text.of(x)` turns an `Int`, `Float`, `Bool` or variant without a payload into `Text`. No implicit conversion. | Built |
+| R-LANG-19 | `break` leaves the innermost `loop` or `for`. `break` is a keyword. | Built |
+| R-LANG-20 | Limits on types, anywhere a type is written: `Text max N`, `[T] max N`, `Text min N`, `[T] min N`, `Int in A..B`, `Float in A..B`, `Text matching "re"`, combinable; an alias's own limits also hold. `matching` and `min` are keywords. Regexes are limited to a subset JSON Schema and Python read the same way. | Built |
+| R-LANG-21 | A text after a type or a record field's type describes it; it is sent as the JSON Schema `description`. Not on single variants. | Built |
+| R-LANG-22 | Limits are checked at run time wherever a value enters a limited type: agent answers (invalid answer, retried), tool arguments and results (tool error), flow inputs (refused), and inside a flow at sub-flow arguments, `return`, typed `let`, assignment, record fields and payloads (the run fails; `try` does not catch it). Types without limits are not checked again. | Built |
 ### 5.2 Checker — spec: [language.md § Diagnostic codes](../docs/language.md#diagnostic-codes)
 
 | ID | Requirement | Status |
@@ -127,6 +135,14 @@ the tool*, not left to discipline:
 | R-CHK-4 | Warn on least-privilege violations (W001) and impossible comparisons (W004). | Shipped 0.8.0 |
 | R-CHK-5 | Warn when a flow's worst case can exceed its budget (B001) or a cost budget lacks prices (B002). | Shipped 0.8.0 |
 | R-CHK-6 | `match` on a `try` or `human.review` value must cover both outcomes (E013); `try` with nothing to catch is E071; non-Bool operands of `and`/`or`/`not` are E072; mismatched ordering comparisons are E073. | Shipped 0.9.0 |
+| R-CHK-7 | A record literal matching no record type, or several with nothing to pick one, is E074; a field given twice is E075; a tool, agent or flow named like a payload variant is E003; `try` on building a variant is E071. | Built |
+| R-CHK-8 | Arithmetic on values the operator does not take is E076; `break` outside a loop is E077. | Built |
+| R-CHK-9 | A limit that does not fit its type is E078; a regex outside the portable subset is E079; a literal outside a limit is E080; a comparison a declared range makes impossible is W004. | Built |
+| R-CHK-10 | Names in `type` bodies are checked like other types: a capitalized name must be a declared or built-in type (E002), and only lowercase names declare variants. | Built |
+| R-CHK-11 | Names are declared once where they share a scope: a record field, a parameter, a `par` binding (E003); a variant has one payload type across the program (E003); built-in types cannot be declared again (E003); type names start with a capital letter (E083). `let` may shadow. | Built |
+| R-CHK-12 | A type that contains itself, directly or through other types, is E081. | Built |
+| R-CHK-13 | A `match` arm that binds a payload its variant lacks is E082; an arm after `_` or for a variant already matched is W005; `Record(r)` binds a record member of a union with its record type. | Built |
+| R-CHK-14 | A prompt's `{param.field}` is checked against the parameter's record type (E018). | Built |
 
 ### 5.3 Agents and models
 
@@ -238,8 +254,6 @@ Summarised from [security.md § Limits](../docs/security.md#limits-to-know-about
 - Body-only webhook signatures can be replayed.
 - The journal stores everything in plain text.
 - No TLS, rate limiting or CORS in `gmd serve`.
-- There is still no arithmetic, no string concatenation and no `break`; a loop can only be left with `return`
-  or `fail`.
 
 ## 9. Roadmap and open questions
 
@@ -250,7 +264,9 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 |---|---|---|
 | ~~P-1~~ Recoverable outcomes: `human.review` and `try` | Shipped 0.9.0 | Retired; see §5 and the decisions below. |
 | ~~P-2~~ Boolean and ordering operators | Shipped 0.9.0 | Retired; see §5 and the decisions below. |
-| Arithmetic, string concatenation, `break` | Proposed | The remaining expression gaps (§8). |
+| ~~P-3~~ Record and payload-variant literals | Built | Retired; see §5 (R-LANG-14 to R-LANG-16, R-CHK-7) and the decisions below. |
+| ~~P-4~~ Arithmetic, text concatenation and `break` | Built | Retired; see §5 (R-LANG-17 to R-LANG-19, R-CHK-8) and the decisions below. |
+| ~~P-5~~ Limits and descriptions on types | Built | Retired; see §5 (R-LANG-20 to R-LANG-22, R-CHK-9) and the decisions below. |
 | `par for` fan-out over a list | Proposed | Deferred: complicates budget estimates and deterministic replay. |
 | Multi-turn agent memory | Proposed | Deferred: needs a journal and replay design. |
 | Run-time enforcement for capability kinds beyond `fs`, `net`, `shell` | Proposed | Security review finding 8. |
@@ -258,6 +274,52 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | Publish the VS Code extension to the Marketplace | Proposed | Currently only attached to GitHub releases. |
 | Host-code agents (E067) | Proposed | Reserved in language 1; would need a design and likely a new language version. |
 | Journal encryption at rest | Proposed | Addresses limit "journal is plain text". |
+
+### Decisions taken for P-3 (retired; now R-LANG-14 to R-LANG-16, R-CHK-7)
+
+- **A literal takes a declared record type, inferred from its fields.** Record types match by name in the
+  checker, so a literal is the one record type with exactly its fields. When several have them, the place the
+  value goes picks one; otherwise E074. Rejected: always writing the type (`Ticket { ... }`).
+- **A variant with a payload cannot share its name with a tool, agent or flow (E003)**, so `name(x)` is
+  never ambiguous. This, and making `with` a keyword, could reject a program that checked clean before. As
+  in 0.9.0, the break is taken in language version 1 because Ganymede has no users yet, and is noted in the
+  CHANGELOG.
+- **The copy form `{ r with field: value }` ships with literals**, rather than later.
+- **Records conform to the type they go into at run time.** Building literals showed that a record value
+  (a plain object) returned into a union like `Diff | Abort` was never tagged, so a caller's `match` failed.
+  This also affected agent answers. It is fixed for both (R-LANG-16), with no journal format change.
+
+### Decisions taken for P-4 (retired; now R-LANG-17 to R-LANG-19, R-CHK-8)
+
+- **`+` joins text**, rather than a separate `++`. Both sides must be `Text`; numbers go through
+  `text.of(x)`, so there is no implicit conversion.
+- **`Int` is signed 64-bit; a result outside fails the run**, rather than unbounded integers, so values stay
+  exact when they reach TypeScript tools and other JSON readers. Int literals are now parsed exactly (they
+  went through a `Float` before, which rounded above 2^53).
+- **`break` ships with P-4**, rather than later. Making it a keyword could reject a program that used `break`
+  as a name; as for `with`, the break is taken in language version 1 and noted in the CHANGELOG.
+- `Int / Int` rounds toward zero and `%` keeps the left side's sign, as in most languages. Arithmetic errors
+  are run-time errors that `try` does not catch, like an index out of range.
+- Text literals in flows did **not** gain `{name}` interpolation: `"{x}"` already means those characters,
+  so interpolation would change the meaning of valid programs.
+
+### Decisions taken for P-5 (retired; now R-LANG-20 to R-LANG-22, R-CHK-9)
+
+- **Regexes are a portable subset**, checked by `gmd check` (E079): no inline flags, named groups,
+  lookbehind, atomic groups or possessive quantifiers, no `{,n}` or `[]`, and only escapes both dialects
+  share. Python matches with `\d`/`\w` as ASCII and `$` as the end of the text, as JSON Schema does.
+- **Descriptions go on record fields and whole types**, not on single variants: a JSON enum has no per-value
+  descriptions, so that would change the schema's shape.
+- **Limits are checked at every typed boundary at run time**, including values built inside a flow, so a
+  declared limit always holds. Only types with limits are checked, so programs without them behave as before.
+- **`min N` was added** for `Text` and lists (`minLength`, `minItems`), so a field can say it is never empty;
+  `min` became a keyword like `matching`. A `min` above its `max` is E078.
+- **`for` still needs its own `max`** over a limited list. Relaxing that later would not break anything.
+- Limits go on a type name. To limit a list's items or a variant's payload, name a limited type first
+  (`type Tag = Text max 20`, then `[Tag]`). `matching` became a keyword; as for `with` and `break`, the break is
+  taken in language version 1 and noted in the CHANGELOG.
+- Building this showed that record-literal fields (P-3) lost their file position in multi-file projects, so
+  errors inside them pointed at the wrong file. That is fixed.
 
 
 ### Decisions taken for P-1 and P-2 (retired; now R-LANG-10 to R-LANG-13, R-CHK-6, R-RUN-7, R-SRV-7, R-PY-5)
@@ -285,3 +347,10 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-02 | Initial PRD, reflecting release 0.8.2. |
 | 2026-12-02 | Added proposals P-1 (recoverable outcomes) and P-2 (boolean and ordering operators); listed the matching gaps in §8. |
 | 2026-12-02 | Released 0.9.0 with P-1 and P-2 added to language version 1 (no users yet, so no new version): new requirements in §5, marked Shipped; §8 updated; P-1/P-2 retired with the decisions taken; current release updated. |
+| 2026-12-03 | Added proposals P-3 (record and payload-variant literals), P-4 (arithmetic and text concatenation) and P-5 (limits and descriptions on types), with sketches in §9; `break` split into its own row. |
+| 2026-12-03 | Built P-3: R-LANG-14 to R-LANG-16 and R-CHK-7 added as Built; P-3 retired with the decisions taken. |
+| 2026-12-03 | Built P-4 with `break`: R-LANG-17 to R-LANG-19 and R-CHK-8 added as Built; P-4 and the `break` row retired with the decisions taken; §8's "no arithmetic" limit removed. |
+| 2026-12-03 | Built P-5: R-LANG-20 to R-LANG-22 and R-CHK-9 added as Built; P-5 retired with the decisions taken. |
+| 2026-12-03 | Added the `min N` limit to R-LANG-20. |
+| 2026-12-03 | Added R-CHK-10: capitalized names in `type` bodies are types, so typos are E002 instead of new variants (a break taken in language version 1 while there are no users). |
+| 2026-12-03 | Review of the spec against the code and tests: added R-CHK-11 to R-CHK-14 (duplicates, recursive types, `match` bindings and unreachable arms, prompt fields), all Built. |

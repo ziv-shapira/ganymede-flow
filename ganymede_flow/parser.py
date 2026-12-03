@@ -78,8 +78,32 @@ def _tref(t: Tree) -> str:
 
 
 def _variant(t: Tree) -> N.Variant:
-    payload = _tref(t.children[1]) if len(t.children) > 1 else None
-    return N.Variant(_tref(t.children[0]), payload)
+    refs = [c for c in t.children if c.data in ("tname", "tlist")]
+    lims = [c for c in t.children if c.data.startswith("lim_")]
+    payload = _tref(refs[1]) if len(refs) > 1 else None
+    return N.Variant(_tref(refs[0]), payload, _limits(lims) if lims else None)
+
+
+def _limits(trees: list) -> N.Limits:
+    """`min N`, `max N`, `in A..B` and `matching "re"`, in any order. Giving one twice is a syntax error (E000)."""
+    out = N.Limits(pos=_pos(trees[0]))
+    for t in trees:
+        key = {"lim_max": "max", "lim_min": "min", "lim_range": "range", "lim_matching": "pattern"}[str(t.data)]
+        if getattr(out, key) is not None:
+            raise GanymedeSyntaxError(Diagnostic("error", "E000", f"`{_LIMIT_WORD[key]}` is given twice",
+                                                 _pos(t), len(_LIMIT_WORD[key])))
+        if key in ("max", "min"):
+            setattr(out, key, int(float(str(t.children[0]))))
+        elif key == "range":
+            lo, hi = (("-" if b.data == "neg_bound" else "") + str(b.children[0]) for b in t.children)
+            num = float if "." in lo or "." in hi else int
+            out.range = (num(lo), num(hi))
+        else:
+            out.pattern = _unquote(t.children[0])
+    return out
+
+
+_LIMIT_WORD = {"max": "max", "min": "min", "range": "in", "pattern": "matching"}
 
 
 def _union(t: Tree) -> list:
@@ -112,11 +136,19 @@ def _capspec(t: Tree) -> N.CapSpec:
 def _decl(t: Tree):
     k, c = str(t.data), t.children
     if k == "type_decl":
-        body = c[1]
+        body, doc = c[1], (_unquote(c[2]) if len(c) > 2 else None)
         if body.data == "record_type":
-            fields = {str(f.children[0]): _union(f.children[1]) for f in body.children}
-            return N.TypeDecl(str(c[0]), None, fields, _pos(c[0]))
-        return N.TypeDecl(str(c[0]), _union(body), None, _pos(c[0]))
+            fields, docs, dups = {}, {}, []
+            for f in body.children:
+                name = str(f.children[0])
+                if name in fields:
+                    dups.append(N.RecordField(name, None, _pos(f.children[0])))
+                    continue
+                fields[name] = _union(f.children[1])
+                if len(f.children) > 2:
+                    docs[name] = _unquote(f.children[2])
+            return N.TypeDecl(str(c[0]), None, fields, _pos(c[0]), doc, docs, dups)
+        return N.TypeDecl(str(c[0]), _union(body), None, _pos(c[0]), doc)
     if k == "import_decl":
         return N.ImportDecl(_unquote(c[0]), _pos(c[0]))
     if k == "caps_decl":
@@ -191,6 +223,8 @@ def _stmt(t: Tree):
         return N.Return(_expr(c[0]), p)
     if k == "fail_stmt":
         return N.Fail(_unquote(c[0]), p)
+    if k == "break_stmt":
+        return N.Break(p)
     if k == "block":
         return N.Block(_block(t), p)
     if k == "expr_stmt":
@@ -212,7 +246,8 @@ def _expr(t: Tree):
     if k == "string":
         return N.Str(_unquote(c[0]), p)
     if k == "number":
-        return N.Num(float(str(c[0])), p, is_float="." in str(c[0]))
+        text = str(c[0])                       # an Int literal stays exact: float() would round above 2**53
+        return N.Num(float(text) if "." in text else int(text), p, is_float="." in text)
     if k in ("true", "false"):
         return N.BoolLit(k == "true", p)
     if k == "list_lit":
@@ -235,12 +270,26 @@ def _expr(t: Tree):
         return N.Not(_expr(c[0]), p)
     if k in _COMPARE:
         return N.Compare(_COMPARE[k], _expr(c[0]), _expr(c[1]), p)
+    if k in _ARITH:
+        return N.Arith(_ARITH[k], _expr(c[0]), _expr(c[1]), p)
+    if k == "neg":
+        return N.Neg(_expr(c[0]), p)
     if k == "try_call":
         return N.Try(_expr(c[0]), p)
+    if k == "record_lit":
+        return N.RecordLit([_record_field(x) for x in c], None, p)
+    if k == "record_with":
+        return N.RecordLit([_record_field(x) for x in c[1:]], _expr(c[0]), p)
     raise ValueError(f"unexpected expression node: {k}")
 
 
+def _record_field(t: Tree) -> N.RecordField:
+    name, value = t.children
+    return N.RecordField(str(name), _expr(value), _pos(name))
+
+
 _COMPARE = {"lt": "<", "le": "<=", "gt": ">", "ge": ">="}
+_ARITH = {"add": "+", "sub": "-", "mul": "*", "div": "/", "mod": "%"}
 
 
 # ---------- entry point ----------
