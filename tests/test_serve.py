@@ -317,7 +317,8 @@ def test_webhooks_reject_bad_signatures_before_doing_anything():
                         signed(b"different body"),
                         {"x-ganymede-timestamp": now, "x-ganymede-signature": "é"},
                         {"x-ganymede-timestamp": now, "x-ganymede-signature": Service.sign(SECRET, body)},   # body only
-                        {**signed(body), "x-ganymede-timestamp": str(int(now) + 1)}):                    # re-stamped
+                        # re-stamped; signed at `now` explicitly, or a second ticking over could make them equal
+                        {**signed(body, timestamp=int(now)), "x-ganymede-timestamp": str(int(now) + 1)}):
             assert raises_service(401, lambda: fx.service.trigger_hook("ticket", body, headers)).code == "bad_signature"
         for headers in ({}, {"x-ganymede-signature": Service.sign(SECRET, body)},
                         {"x-ganymede-timestamp": "soon", "x-ganymede-signature": "x"}):
