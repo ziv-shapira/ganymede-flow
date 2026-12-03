@@ -15,8 +15,14 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 
 ## 0.11.0 - unreleased
 
-New language feature, added to language version 1. The journal format (1), the HTTP API (1) and the Python API
-are unchanged.
+New language features, added to language version 1. `memory` is now a keyword, so a `.gmd` file that uses it as
+a name must rename it. The journal format (1), the HTTP API (1) and the Python API are unchanged.
+
+- **Agents that remember**: `agent tutor(q: Text) -> Text memory 10 { "..." }` makes every call of `tutor` in
+  a run continue one conversation, so the model sees its last 10 questions and answers. Only finished calls
+  are remembered, as the question and the final answer; tool calls and retried answers are not. A resumed run
+  rebuilds the memory from the journal. A memory agent cannot be called inside `par` or `par for` (E084), and
+  `memory 0` is E085. `gmd estimate` counts the extra input.
 
 - **`par for`**: `let summaries = par for t in tickets max 20 { summarize(t) }` runs the body once per item of a
   list, in parallel, and gives back the list of results in the list's order. The body is one expression; for

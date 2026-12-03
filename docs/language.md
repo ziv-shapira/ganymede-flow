@@ -61,7 +61,7 @@ What a version promises:
   (`30s`, `5min`, `60k`).
 - **Keywords**: `import type caps tool agent flow needs idempotent uses tools model within grants let mut if else
   match loop for in max par on_exceed return fail break await effect true false and or not try with
-  matching min`. Keywords cannot be
+  matching min memory`. Keywords cannot be
   used as names.
 
 ## Declarations
@@ -165,11 +165,25 @@ agent coder(plan: Plan) -> Diff
   - `uses CAPS`: the authority the agent holds.
   - `tools [a, b]`: the tools the model may call.
   - `model NAME`: a model alias (`fast`, `large`, `default`, or any alias in `[models]`) or a model id.
+  - `memory N`: the agent remembers its last `N` questions and answers in this run (see below).
   - `within { ... }`: a budget.
 - `= python "module:function"` in place of the prompt is reserved for agents written in host code, which
   language 1 does not have (E067). Put host code in a `tool` and call that instead.
 - The model's answer must match the return type. Invalid answers are retried (`[run] max_retries`) and then
   fail the run.
+- **Memory.** Without `memory`, every call starts a new conversation. With `memory N`, every call of the agent
+  in the same run, from any flow, continues one conversation: the model sees the agent's last `N` questions
+  (its prompt, filled in) and answers before the new question. Only finished calls are remembered, as the
+  question and the final answer (a structured answer as JSON). Tool calls, tool results and invalid answers
+  that were retried are not. `N` must be at least 1 (E085). Each run starts with empty memory, and a resumed
+  run rebuilds it from the calls it replays. Calls running at the same time would race to add to one
+  conversation, so a memory agent cannot be called inside `par` or `par for`, even through a flow (E084).
+
+  ```
+  agent tutor(question: Text) -> Text
+    memory 10
+    { "Answer the student's question: {question}" }
+  ```
 
 ### `flow`
 
@@ -542,6 +556,8 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E081 | A type that contains itself, directly or through other types. |
 | E082 | A `match` arm binds a payload (`low(x)`, `_(x)`) that the variant does not have. |
 | E083 | A type name that does not start with a capital letter. |
+| E084 | An agent with `memory` called inside `par` or `par for`, directly or through a flow. |
+| E085 | `memory 0`: an agent must remember at least 1 exchange. |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true, because of the types or a declared range (`priority > 5` with `priority: Int in 1..5`). |
 | W005 | A `match` arm that never runs: it comes after `_`, or names a variant an earlier arm matches. |

@@ -568,6 +568,9 @@ class Checker:
     def check_agent(self, a: N.AgentDecl):
         self.check_sig(a)
         self.check_budget(a.budget, a.pos)
+        if a.memory is not None and a.memory < 1:
+            self.err("E085", f"agent `{a.name}` has `memory {a.memory}`; it must remember at least 1 exchange",
+                     a.pos, len(a.name), help="write `memory 1` or more, or leave `memory` out")
         uses = self.resolve(a.uses)
         needs_all = []
         for tname in a.tools:
@@ -704,6 +707,29 @@ class Checker:
         elif isinstance(node, N.Within):
             self._calls_in([node.body, node.on_exceed or []], out)
 
+    def memory_agent_in(self, node) -> Optional[str]:
+        """A memory agent that `node` may call, directly or through the flows it calls, or None."""
+        todo, seen = set(), set()
+        self._calls_in(node, todo)
+        while todo:
+            name = todo.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            d = self.callables.get(name)
+            if isinstance(d, N.AgentDecl) and d.memory:
+                return name
+            if isinstance(d, N.FlowDecl):
+                self._calls_in(d.body, todo)
+        return None
+
+    def check_parallel_memory(self, node, what: str, pos) -> None:
+        """E084: parallel calls would race to add to one conversation, so what each saw would depend on timing."""
+        name = self.memory_agent_in(node)
+        if name is not None:
+            self.err("E084", f"agent `{name}` has `memory`, so it cannot be called inside {what}", pos, 3,
+                     help="call it before or after, or drop `memory` from it")
+
     def check_recursion(self) -> None:
         flows = {n: d for n, d in self.callables.items() if isinstance(d, N.FlowDecl)}
         graph = {}
@@ -779,7 +805,8 @@ class Checker:
                     self.err("E003", f"`par` binds `{l.name}` twice", l.pos, len(l.name),
                              help="the branches run at the same time, so give each its own name")
                 names.add(l.name)
-            new = {l.name: Var(self.let_type(l, env), l.mut, l.type) for l in s.lets}
+            self.check_parallel_memory([l.value for l in s.lets], "`par`", s.pos)
+            new ={l.name: Var(self.let_type(l, env), l.mut, l.type) for l in s.lets}
             env.update(new)
         elif isinstance(s, N.Within):
             self.check_budget(s.budget, s.pos)
@@ -929,6 +956,7 @@ class Checker:
                 elem = self.elems(t)
         inner = self.elems(expected) if expected and any(map(is_list, expected)) else None
         body = self.expr(e.body, {**env, e.name: Var(elem)}, inner)
+        self.check_parallel_memory(e.body, "`par for`", e.pos)
         return None if body is None else frozenset({self.list_of(body)})
 
     def need_bool(self, t, what, which, pos):

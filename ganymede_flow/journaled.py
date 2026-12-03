@@ -186,7 +186,9 @@ class JournaledEffects(Effects):
         if p["caught"]:
             self._raise_caught(p)
         if p["done"]:
-            return self._replay(p)
+            value = self._replay(p)
+            self.inner.remember(agent, args, value)      # `memory N`: rebuilt exactly as the live call kept it
+            return value
         return self._run(p, lambda: self.inner.call_agent(agent, args))
 
     def call_tool(self, tool, args: dict, held=None, holder: str = "flow") -> Any:

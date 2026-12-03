@@ -153,6 +153,7 @@ the tool*, not left to discipline:
 | R-AGT-2 | Model selection by alias (`fast`, `large`, `default`, or `[models]` aliases) or by id. | Shipped 0.8.0 |
 | R-AGT-3 | Agents may call declared tools (`tools [...]`) within their `uses` authority. | Shipped 0.8.0 |
 | R-AGT-4 | Mock mode: replay a recorded model script (`--mock mock.json`) so flows run with no API key. | Shipped 0.8.0 |
+| R-AGT-5 | `memory N` on an agent: every call of it in a run continues one conversation that holds its last N questions and final answers. Resume rebuilds it from replayed steps, with no journal format change. `memory` is a keyword; N ≥ 1 (E085); a memory agent cannot be called inside `par` or `par for` (E084). | Built |
 
 ### 5.4 Tools and sandbox — spec: [security.md](../docs/security.md)
 
@@ -270,7 +271,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~P-4~~ Arithmetic, text concatenation and `break` | Built | Retired; see §5 (R-LANG-17 to R-LANG-19, R-CHK-8) and the decisions below. |
 | ~~P-5~~ Limits and descriptions on types | Built | Retired; see §5 (R-LANG-20 to R-LANG-22, R-CHK-9) and the decisions below. |
 | ~~`par for` fan-out over a list~~ | Built | Moved to §5 (R-LANG-23, R-RUN-8); see the decisions below. |
-| Multi-turn agent memory | Proposed | Deferred: needs a journal and replay design. |
+| ~~Multi-turn agent memory~~ | Built | Moved to §5 (R-AGT-5); see the decisions below. |
 | Run-time enforcement for capability kinds beyond `fs`, `net`, `shell` | Proposed | Security review finding 8. |
 | Network scoping for TypeScript tools | Proposed | Depends on Node's permission model (finding 9). |
 | Publish the VS Code extension to the Marketplace | Proposed | Currently only attached to GitHub releases. |
@@ -304,6 +305,20 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
   are run-time errors that `try` does not catch, like an index out of range.
 - Text literals in flows did **not** gain `{name}` interpolation: `"{x}"` already means those characters,
   so interpolation would change the meaning of valid programs.
+
+### Decisions taken for agent memory (now R-AGT-5)
+
+- **Memory belongs to an agent within one run**, declared with `memory N`, rather than a conversation value
+  passed between calls (that needs calls returning two values) or memory reset per flow call. Sub-flows share
+  it.
+- **The last N exchanges are kept**, and N is required, so `gmd estimate` can bound the extra input
+  (N × (input_tokens + max_tokens) per model call).
+- **Only the question and the final answer are remembered**, not tool calls or retried answers. Both come
+  from the step's journaled input and output, so a resumed run rebuilds memory from replayed steps and the
+  journal format is unchanged. A failed call, caught by `try` or not, adds nothing.
+- **A memory agent inside `par` or `par for` is E084**, even through a called flow, because parallel calls
+  would make what each saw depend on timing.
+- `memory` became a keyword; as before, the break is taken in language version 1 and noted in the CHANGELOG.
 
 ### Decisions taken for `par for` (now R-LANG-23, R-RUN-8)
 
@@ -371,3 +386,4 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Added R-CHK-10: capitalized names in `type` bodies are types, so typos are E002 instead of new variants (a break taken in language version 1 while there are no users). |
 | 2026-12-03 | Review of the spec against the code and tests: added R-CHK-11 to R-CHK-14 (duplicates, recursive types, `match` bindings and unreachable arms, prompt fields), all Built. |
 | 2026-12-03 | Built `par for`: R-LANG-23 and R-RUN-8 added as Built, the §9 row retired with the decisions taken. |
+| 2026-12-03 | Built agent memory: R-AGT-5 added as Built, the §9 row retired with the decisions taken. |

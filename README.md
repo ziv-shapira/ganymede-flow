@@ -36,6 +36,14 @@ flow triage(message: Text) -> Text
 
 - **Typed agents.** Each agent declares its inputs and its output type. Answers are validated against that type
   (and the type is sent to the model as a JSON Schema); invalid answers are retried.
+- **Precise types.** Limits such as `Text max 280`, `Int in 1..5` or `Text matching "^[A-Z]+$"`, and
+  descriptions on fields, go to the model with the schema and are checked at run time.
+- **Agents that remember.** `memory 10` lets an agent see its last 10 questions and answers in a run;
+  without it, every call starts fresh.
+- **Fan out in parallel.** `par for t in tickets max 20 { summarize(t) }` runs an agent over a list in parallel
+  and keeps the results in order, with `[run] max_parallel` to stay within rate limits.
+- **A small, real language.** Records and variants built in flows (`{ t with summary: s }`), arithmetic, text
+  joining, `for`, `break`, `match` and imports, so flows rarely need a tool just to shuffle data.
 - **Checked before it runs.** Unknown names, type mismatches, unhandled `match` arms, unbounded loops, missing
   `return`s and capability violations are reported with stable error codes, like a compiler.
 - **Capabilities, enforced.** Tools are ordinary Python or TypeScript functions. Each runs in its own worker

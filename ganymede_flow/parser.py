@@ -169,6 +169,8 @@ def _decl(t: Tree):
                 a.tools = [str(n) for n in x.children]
             elif d == "model_clause":
                 a.model = str(x.children[0])
+            elif d == "memory_clause":
+                a.memory = int(float(str(x.children[0])))
             elif d == "within_clause":
                 a.budget = _budget(x.children[0])
             elif d == "prompt_body":

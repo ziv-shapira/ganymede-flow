@@ -15,6 +15,7 @@ How statements combine
     within { ... }    the body is capped by its own budget (a hard cap), then the on_exceed handler is added
     sub-flow          its body, capped by its own budget if it has one
     human.approve     free (and waiting for a person is not counted as running time)
+    memory N          each model call of that agent also carries N earlier questions and answers as input
 """
 from __future__ import annotations
 
@@ -124,7 +125,8 @@ class Estimator:
         else:
             calls = min(c.max_rounds, 1 + c.max_retries)
         growth = c.max_tokens + (c.tool_result_tokens * c.tools_per_round if a.tools else 0)
-        tin = sum(c.input_tokens + k * growth for k in range(calls))
+        remembered = (a.memory or 0) * (c.input_tokens + c.max_tokens)   # `memory N`: N earlier exchanges
+        tin = sum(c.input_tokens + remembered + k * growth for k in range(calls))
         tout = calls * c.max_tokens
         ms = calls * c.model_seconds * 1000 + (calls * c.tools_per_round * c.tool_seconds * 1000 if a.tools else 0)
         model = self.model_of(a)

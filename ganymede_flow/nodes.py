@@ -114,6 +114,7 @@ class AgentDecl:
     prompt_pos: Pos = NOPOS
     host: Optional[tuple] = None
     pos: Pos = NOPOS
+    memory: Optional[int] = None       # `memory N`: earlier questions and answers in this run it sees, at most N
 
 
 @dataclass

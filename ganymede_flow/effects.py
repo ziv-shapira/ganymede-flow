@@ -115,6 +115,26 @@ class LiveEffects(Effects):
         self._tl = threading.local()    # per-thread last_call (parallel `par` branches)
         self.interactive = sys.stdin.isatty() if interactive is None else interactive
         self.tool_alias = {_alias(n): d for n, d in checker.callables.items() if hasattr(d, "needs")}
+        self.memory: dict = {}          # agent name -> its last `memory N` (question, answer) pairs in this run
+
+    # ------------------------------------------------------------------ memory
+    def history(self, agent) -> list:
+        """The messages an agent with `memory N` sees before its question: earlier questions and answers."""
+        out = []
+        for question, answer in self.memory.get(agent.name, []):
+            out += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
+        return out
+
+    def remember(self, agent, args: dict, value: Any) -> None:
+        """Keep a finished call's question and answer. Called for live calls and for calls replayed from the
+        journal alike, so a resumed run rebuilds the same memory. Both are derived from the step's input and
+        output, which is why the journal needs nothing more."""
+        if not getattr(agent, "memory", None):
+            return
+        answer = "(done)" if value is None else value if isinstance(value, str) else render(value)
+        pairs = self.memory.setdefault(agent.name, [])
+        pairs.append((self._render_prompt(agent, args), answer))
+        del pairs[:-agent.memory]
 
     # ------------------------------------------------------------------ budgets
     def budget_scope(self, label: str, budget):
@@ -163,7 +183,8 @@ class LiveEffects(Effects):
             messages, rounds = saved["messages"], saved["rounds"]
             sp = saved.get("spent") or {}
         else:
-            messages, rounds, sp = [{"role": "user", "content": self._render_prompt(agent, args)}], 0, {}
+            messages = self.history(agent) + [{"role": "user", "content": self._render_prompt(agent, args)}]
+            rounds, sp = 0, {}
         model, retries = self._model(agent), 0
         usage = Usage(sp.get("in", 0), sp.get("out", 0))
         cost_acc, ms_acc = sp.get("cost", 0), sp.get("ms", 0)
@@ -248,6 +269,7 @@ class LiveEffects(Effects):
                                   "cost": cost_acc, "ms": ms_acc}
 
         self.tracer.agent(agent.name, time.monotonic() - t0, usage, value, retries)
+        self.remember(agent, args, value)
         return value
 
     def _model(self, agent) -> str:
