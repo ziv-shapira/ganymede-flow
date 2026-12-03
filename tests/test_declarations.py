@@ -1,4 +1,4 @@
-"""Checks on declarations and `match` found missing in the 0.9.1 review: duplicates (E003), recursive types (E081),
+"""Checks on declarations and `match` found missing in the 0.10.0 review: duplicates (E003), recursive types (E081),
 bindings on bare variants (E082), lowercase type names (E083), unreachable arms (W005), and nested unions at
 run time."""
 import sys
