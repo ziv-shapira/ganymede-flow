@@ -41,7 +41,7 @@ from typing import Optional
 from . import nodes as N
 from .budget import parse_budget
 from .diagnostics import Diagnostic
-from .typeops import TypeEnv, regex_problem
+from .typeops import TypeEnv, regex_problem, variants_to_json
 
 PRIMITIVES = {"Text", "Int", "Float", "Bool", "Unit"}
 BOOL, INT, FLOAT = frozenset({"Bool"}), frozenset({"Int"}), frozenset({"Float"})
@@ -1147,7 +1147,11 @@ class Checker:
         if c.name == "human.review":
             if len(arg_types) != 1:
                 self.err("E014", f"`human.review` takes 1 argument(s), got {len(arg_types)}", c.pos, len(c.name))
-            return frozenset({"approved", self.gen("rejected", frozenset({"Text"}))})
+                return None
+            t = arg_types[0]
+            c.review_type = self.review_type(c.args[0], t, env)
+            out = {"approved", self.gen("rejected", frozenset({"Text"}))}
+            return frozenset(out | {self.gen("edited", t)}) if t is not None else None
         if c.name == "text.of":
             return self.text_of(c, arg_types)
         if c.name in self.builtins:
@@ -1173,6 +1177,22 @@ class Checker:
                          help=f"handle {', '.join(extra)} with a `match` before this call")
         self.check_call_caps(c, d)
         return self.type_set(d.ret)
+
+    def review_type(self, arg, t: Optional[frozenset], env) -> Optional[list]:
+        """The type a reviewer's edit of `arg` must fit, as JSON for the journal (see typeops.variants_to_json):
+        the declared type when `arg` names a typed binding or field, so its limits hold too; otherwise the
+        value's type. None when it cannot be written down (unknown, or `ok(T)`-style variants)."""
+        decl = None
+        if isinstance(arg, N.Ident):
+            root, *path = arg.name.split(".")
+            v = env.get(root)
+            if v is not None:
+                decl = v.decl if not path else self.field_decl(v.type, path)
+        if decl:
+            return variants_to_json(decl)
+        if t is None or not t or any(x in self.generic for x in t):
+            return None
+        return variants_to_json([N.Variant(n) for n in sorted(t)])
 
     def text_of(self, c: N.Call, arg_types: list) -> frozenset:
         """`text.of(x)`: an Int, Float, Bool or variant without a payload, as Text."""

@@ -9,6 +9,7 @@ Encoding of union types in JSON:
 from __future__ import annotations
 
 import functools
+import json
 import re
 from typing import Any, Optional
 
@@ -379,3 +380,55 @@ class TypeEnv:
                 out[f] = self.validate(tx, raw[f], f"{path}.{f}", depth + 1)
             return out
         return self.validate(d.variants, raw, path, depth + 1)
+
+
+# ---------- a reviewer's edit (`human.review`) ----------
+def variants_to_json(tx: list) -> list:
+    """A declared type (list[Variant], with limits) as plain JSON, so the journal can keep the type a
+    `human.review` edit must fit, for checking it before the run continues."""
+    out = []
+    for v in tx:
+        d = {"name": v.name}
+        if v.payload:
+            d["payload"] = v.payload
+        lim = v.limits
+        if lim:
+            d["limits"] = {k: (list(x) if isinstance(x, tuple) else x)
+                           for k, x in (("max", lim.max), ("min", lim.min), ("range", lim.range),
+                                        ("pattern", lim.pattern)) if x is not None}
+        out.append(d)
+    return out
+
+
+def variants_from_json(data: list) -> list:
+    out = []
+    for d in data:
+        lim = d.get("limits")
+        limits = None
+        if lim:
+            limits = N.Limits(max=lim.get("max"), min=lim.get("min"), pattern=lim.get("pattern"),
+                              range=tuple(lim["range"]) if lim.get("range") is not None else None)
+        out.append(N.Variant(d["name"], d.get("payload"), limits))
+    return out
+
+
+class EditType:
+    """What a reviewer may send back in place of the value they reviewed: a value of the same type."""
+
+    def __init__(self, tenv: TypeEnv, spec: list):
+        self.tenv, self.spec, self.tx = tenv, spec, variants_from_json(spec)
+        self.plain = tenv.is_text(self.tx)          # a Text edit may be written as the text itself
+
+    def from_text(self, text: str) -> Any:
+        """An edit typed at the console or given to `gmd resume --edit`: the text itself for a Text value,
+        JSON for anything else."""
+        if self.plain:
+            return text
+        try:
+            return json.loads(text)
+        except ValueError as e:
+            raise ValidationError(f"not valid JSON ({e}); give the new value as JSON") from None
+
+    def check(self, raw: Any) -> Any:
+        """The edit as a run-time value, or ValidationError if it does not fit the type (limits included)."""
+        return self.tenv.validate(self.tx, raw)

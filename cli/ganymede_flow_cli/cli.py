@@ -15,6 +15,7 @@ from . import __version__
 from ganymede_flow import __version__ as ENGINE_VERSION
 from ganymede_flow import nodes as N
 from ganymede_flow.budget import fmt_cost
+from ganymede_flow.errors import InvalidEdit
 from ganymede_flow.doctor import (FAIL, Check, check_api_key, check_flow_file, check_host_mode, check_journal, check_lark, check_manifest,
                      check_models, check_python, flow_files, format_checks)
 from ganymede_flow.host import HostSettings, settings_for
@@ -272,7 +273,8 @@ def _report(outcome, tracer: Tracer, journaled: bool) -> int:
         print(f"\n⏸ suspended: {o.message}", file=sys.stderr)
         print(f"  asking about: {short(o.value, 100)}", file=sys.stderr)
         if journaled:
-            print(f"  resume with:  {p} resume {o.run_id} --approve    (or --reject \"reason\")", file=sys.stderr)
+            print(f"  resume with:  {p} resume {o.run_id} --approve    (or --reject \"reason\"; "
+                  f"a human.review also takes --edit VALUE)", file=sys.stderr)
         else:
             print("  journaling is off, so this run cannot be resumed; rerun with --yes or without --no-journal",
                   file=sys.stderr)
@@ -359,9 +361,20 @@ def cmd_resume(args) -> int:
 
     decision = True if args.approve else False if args.reject is not None else None
     reason = args.reject or None                    # `--reject "why"`; `human.review` hands it to the flow
-    opts = _run_options(args, manifest, Path.cwd(), rerun=args.rerun, decision=decision, reason=reason)
+    edit = {}                                       # `--edit` / `--edit-file`: a reviewer's changed value
+    if args.edit is not None:
+        edit = {"edit": args.edit, "edit_is_text": True}
+    elif args.edit_file is not None:
+        try:
+            edit = {"edit": Path(args.edit_file).read_text(encoding="utf-8-sig").rstrip("\r\n"), "edit_is_text": True}
+        except OSError as e:
+            raise SystemExit(f"cannot read {args.edit_file}: {e}")
+    opts = _run_options(args, manifest, Path.cwd(), rerun=args.rerun, decision=decision, reason=reason, **edit)
     tracer = Tracer(enabled=not args.quiet)
-    outcome = resume_run(journal, args.run_id, loader, _provider(args), tracer, opts)
+    try:
+        outcome = resume_run(journal, args.run_id, loader, _provider(args), tracer, opts)
+    except InvalidEdit as e:
+        raise SystemExit(f"edit refused, the run is still waiting: {e}")
     return _report(outcome, tracer, journaled=True)
 
 
@@ -584,6 +597,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--approve", action="store_true", help="answer a pending human.approve / human.review with yes")
     g.add_argument("--reject", nargs="?", const="", default=None, metavar="REASON",
                    help="answer it with no, optionally saying why (human.review hands the reason to the flow)")
+    g.add_argument("--edit", metavar="VALUE",
+                   help="answer a pending human.review with a changed value: the text itself for a Text value, "
+                        "JSON for anything else (the flow gets `edited(value)`)")
+    g.add_argument("--edit-file", metavar="FILE", help="like --edit, with the value read from FILE")
     s.add_argument("--rerun", action="store_true",
                    help="re-execute a tool call that may already have run (its side effects may repeat)")
     s.add_argument("--mock", metavar="FILE", help="scripted responses (replayed steps are skipped automatically)")

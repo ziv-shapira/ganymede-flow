@@ -29,11 +29,13 @@ from typing import Any, Callable, Optional
 from ganymede_flow import nodes as N
 from ganymede_flow.checker import Checker
 from ganymede_flow.doctor import flow_files
+from ganymede_flow.effects import NO_EDIT
+from ganymede_flow.errors import InvalidEdit
 from ganymede_flow.estimate import missing_prices
 from ganymede_flow.journal import Journal, loads, new_run_id
 from ganymede_flow.modules import Unit, compile_file, compile_stored
 from ganymede_flow.project import Manifest, ServeConfig
-from ganymede_flow.runner import RunOptions, execute_run, resume_run
+from ganymede_flow.runner import RunOptions, check_edit, execute_run, resume_run
 from ganymede_flow.trace import Tracer
 from ganymede_flow.typeops import TypeEnv, ValidationError
 from ganymede_flow.values import to_jsonable
@@ -218,10 +220,10 @@ class Service:
                                + "; ".join(d.message for d in unit.errors))
         return unit.chk
 
-    def _run_resume(self, run_id, decision, who, rerun, reason=None) -> None:
+    def _run_resume(self, run_id, decision, who, rerun, reason=None, edit=NO_EDIT) -> None:
         resume_run(self.journal, run_id, self._loader, self.provider_factory(),
                    Tracer(enabled=False),
-                   self._opts(decision=decision, decision_source=who, rerun=rerun, reason=reason))
+                   self._opts(decision=decision, decision_source=who, rerun=rerun, reason=reason, edit=edit))
 
     def _submit(self, run_id: str, fn: Callable) -> None:
         with self._lock:
@@ -275,7 +277,7 @@ class Service:
                 for r in self.journal.list_runs(status, max(1, min(int(limit), 500)))]
 
     # ---------------------------------------------------------------- approvals and resumes
-    def approve(self, run_id: str, approved: bool, who: str, reason: Optional[str] = None) -> dict:
+    def approve(self, run_id: str, approved: bool, who: str, reason: Optional[str] = None, edit=NO_EDIT) -> dict:
         if self.journal.get_run(run_id) is None:
             raise ServiceError(404, "unknown_run", f"no run `{run_id}`")
         with self._lock:
@@ -285,9 +287,14 @@ class Service:
             if run["status"] != "suspended" or self.journal.pending_step(run_id) is None:
                 raise ServiceError(409, "not_awaiting_approval",
                                    f"run `{run_id}` is `{run['status']}`, not waiting for an approval")
+            if edit is not NO_EDIT:         # checked now, so a bad edit is a 400 and the run keeps waiting
+                try:
+                    check_edit(self.journal, run_id, self._loader(run["source"]), edit)
+                except InvalidEdit as e:
+                    raise ServiceError(400, "invalid_edit", str(e)) from None
             self.journal.set_status(run_id, "queued")
             self._submit(run_id, lambda: self._run_resume(run_id, bool(approved), f"http:{who}", False,
-                                                          None if approved else reason))
+                                                          None if approved else reason, edit))
         return self.summary(run_id)
 
     def resume(self, run_id: str, who: str, rerun: bool = False) -> dict:

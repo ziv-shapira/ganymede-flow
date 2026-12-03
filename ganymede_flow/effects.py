@@ -79,8 +79,10 @@ class Effects:
     def human_approve(self, value: Any) -> None:
         raise NotImplementedError
 
-    def human_review(self, value: Any) -> tuple:
-        """A person's decision as a value: (approved, reason). A rejection does not fail the run."""
+    def human_review(self, value: Any, edit=None) -> tuple:
+        """A person's decision as a value: ("approved", None), ("edited", new value) or ("rejected", reason).
+        A rejection does not fail the run. `edit` is the typeops.EditType an edit must fit, or None if the
+        value cannot be edited."""
         raise NotImplementedError
 
     # `par` support: wrappers that need structural step ids (the journal) override these.
@@ -418,44 +420,66 @@ class LiveEffects(Effects):
         if not self.interactive:
             raise FlowFail("human approval required but stdin is not interactive (rerun with --yes)",
                            catchable=False)
-        approved, _ = self._ask_or_fail(value, False, "approval")
+        approved, _, _ = self._ask_or_fail(value, False, "approval")
         if not approved:
             raise FlowFail("human declined", kind="declined")
         self.tracer.note("human.approve → approved")
 
-    def human_review(self, value: Any) -> tuple:
+    def human_review(self, value: Any, edit=None) -> tuple:
         if self.auto_yes:
             self.tracer.note("human.review → auto-approved (--yes)")
-            return True, None
+            return "approved", None
         if not self.interactive:
             raise FlowFail("human review required but stdin is not interactive (rerun with --yes)", catchable=False)
-        approved, reason = self._ask_or_fail(value, True, "review")
-        self.tracer.note("human.review → " + ("approved" if approved else f"rejected: {reason or '(no reason)'}"))
-        return approved, reason
+        approved, reason, edited = self._ask_or_fail(value, True, "review", edit)
+        verdict = review_verdict(approved, reason, edited)
+        self.tracer.note(f"human.review → {verdict[0]}" + (f": {reason or '(no reason)'}" if not approved else ""))
+        return verdict
 
-    def _ask_or_fail(self, value: Any, ask_reason: bool, what: str) -> tuple:
+    def _ask_or_fail(self, value: Any, ask_reason: bool, what: str, edit=None) -> tuple:
         """Without a journal a run cannot wait, so nobody answering ends it (and no `try` may hide that)."""
         try:
-            return self.ask_person(value, ask_reason)
+            return self.ask_person(value, ask_reason, edit)
         except NoOneThere:
             self.interactive = False
             raise FlowFail(f"human {what} required but nobody answered at the console (stdin ended); "
                            f"rerun with --yes, or with the journal on so the run can wait", catchable=False) from None
 
-    def ask_person(self, value: Any, ask_reason: bool) -> tuple:
-        """Ask at the console: (approved, reason). For `human.review`, a rejection is asked why (may be empty).
+    def ask_person(self, value: Any, ask_reason: bool, edit=None) -> tuple:
+        """Ask at the console: (approved, reason, edited). For `human.review`, a rejection is asked why (may be
+        empty), and if `edit` is given the person may send back a changed value instead (`edited` is then that
+        value, checked against `edit`; otherwise NO_EDIT). An edit that does not fit is asked for again.
 
         Raises NoOneThere if stdin ends instead of answering. That happens when stdin only claims to be a console:
         on Windows, stdin redirected from NUL (Task Scheduler, services, CI) reports isatty() == True."""
         print("\nApproval requested:\n" + render(value)[:800], file=sys.stderr)
         try:
-            approved = self.input_fn("Approve? [y/N] ").strip().lower() in ("y", "yes")
+            question = "Approve, edit or reject? [y/e/N] " if edit is not None else "Approve? [y/N] "
+            answer = self.input_fn(question).strip().lower()
+            if edit is not None and answer in ("e", "edit"):
+                form = "the new text" if edit.plain else "the new value as JSON"
+                while True:
+                    try:
+                        return True, None, edit.check(edit.from_text(self.input_fn(f"Edit ({form}): ")))
+                    except ValidationError as e:
+                        print(f"That edit does not fit: {e}", file=sys.stderr)
+            approved = answer in ("y", "yes")
             if approved or not ask_reason:
-                return approved, None
-            return False, self.input_fn("Why not? (the flow sees this; optional) ").strip() or None
+                return approved, None, NO_EDIT
+            return False, self.input_fn("Why not? (the flow sees this; optional) ").strip() or None, NO_EDIT
         except EOFError:
             print(file=sys.stderr)          # end the unanswered prompt's line
             raise NoOneThere() from None
+
+
+NO_EDIT = object()                          # "no edit was given" (an edit may be any value, even null)
+
+
+def review_verdict(approved: bool, reason: Optional[str], edited: Any) -> tuple:
+    """What `human.review` gives the flow: ("approved", None), ("edited", value) or ("rejected", reason)."""
+    if not approved:
+        return "rejected", reason
+    return ("approved", None) if edited is NO_EDIT else ("edited", edited)
 
 
 class NoOneThere(Exception):

@@ -16,7 +16,16 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 ## 0.11.0 - unreleased
 
 New language features, added to language version 1. `memory` is now a keyword, so a `.gmd` file that uses it as
-a name must rename it. The journal format (1), the HTTP API (1) and the Python API are unchanged.
+a name must rename it, and a `match` on `human.review(...)` without a `_` arm must add an `edited(x)` arm (E013).
+The journal format (1) and the HTTP API (1) are unchanged; their additions are optional. The Python API gains
+an optional `edit=` on `resume`.
+
+- **Reviewers can edit**: `human.review(draft)` now returns `approved | edited(T) | rejected(Text)`, so a
+  person can approve their own changed version and the flow gets `edited(value)`. Edit at the console (`e`),
+  with `gmd resume RUN --edit "new text"` (JSON for non-`Text` values, or `--edit-file FILE`),
+  `{"approved": true, "value": ...}` on `POST /runs/RUN/approve`, or `resume(..., edit=value)`. The edit must
+  fit the reviewed value's type and limits; one that does not is refused and the run keeps waiting (HTTP 400
+  `invalid_edit`).
 
 - **Agents that remember**: `agent tutor(q: Text) -> Text memory 10 { "..." }` makes every call of `tutor` in
   a run continue one conversation, so the model sees its last 10 questions and answers. Only finished calls

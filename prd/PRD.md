@@ -116,6 +116,7 @@ the tool*, not left to discipline:
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
 | R-LANG-13 | `human.review(value)` returns `approved \| rejected(Text)`; a rejection, with the person's reason, is a value rather than a failure. | Shipped 0.9.0 |
+| R-LANG-24 | `human.review(value: T)` returns `approved \| edited(T) \| rejected(Text)`: the reviewer may approve a changed value. The edit must fit `T`, limits included (the declared type of a typed binding or field); one that does not is refused before the run continues, which keeps waiting. Edits come from the console (`e`), `gmd resume --edit` / `--edit-file` (plain text for `Text`, JSON otherwise), `POST /runs/{id}/approve {"approved": true, "value": ...}` (400 `invalid_edit`) and `Project.resume(..., edit=...)`. Additive for the HTTP API and the journal format. | Built |
 | R-LANG-14 | Record literals `{ field: value, ... }` take the one declared record type with exactly those fields; when several have them, the destination (declared `let`, assigned variable, parameter, `return`, enclosing field) picks. `{ r with field: value }` copies a record with fields replaced. `with` is a keyword. | Built |
 | R-LANG-15 | `name(value)` builds a declared variant with a payload. | Built |
 | R-LANG-16 | A record going into a union with other members (`Diff \| Abort`) takes the union's tagged form at run time, whether it came from a literal or an agent, so a caller's `match` works on it. | Built |
@@ -369,7 +370,21 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
   change (a `gmd` older than 0.9.0 cannot parse `try`, so it never resumes such a run).
 - **`human.review` asks for a reason at the console** on rejection; `human.approve` does not, so its
   console behaviour is unchanged.
-- Still open: should `human.review` allow an edited value back (`approved(T)`)?
+- ~~Still open: should `human.review` allow an edited value back (`approved(T)`)?~~ Answered in 0.11.0; see the
+  decisions for review edits below (R-LANG-24).
+
+### Decisions taken for review edits (now R-LANG-24)
+
+- **A third variant, `edited(T)`**, rather than `approved(T)` on every approval or a separate built-in. A
+  `match` must handle it (E013), so an edit is never silently dropped; matches without `_` had to add the arm,
+  a break taken in language version 1 and noted in the CHANGELOG.
+- **A `Text` edit is the text itself; anything else is JSON**, on the CLI and at the console. The HTTP API
+  and Python take the value as JSON / a Python value.
+- **The console offers approve / edit / reject**, and asks again when an edit does not fit.
+- **A bad edit is refused and the run keeps waiting** (CLI error, HTTP 400 `invalid_edit`,
+  `GanymedeUsageError`), rather than failing the run. To check it before the run continues, the review step's
+  journaled input keeps the type an edit must fit; an edit applies only to the review step it was checked
+  against.
 
 ## 10. Change log of this document
 
@@ -387,3 +402,4 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Review of the spec against the code and tests: added R-CHK-11 to R-CHK-14 (duplicates, recursive types, `match` bindings and unreachable arms, prompt fields), all Built. |
 | 2026-12-03 | Built `par for`: R-LANG-23 and R-RUN-8 added as Built, the §9 row retired with the decisions taken. |
 | 2026-12-03 | Built agent memory: R-AGT-5 added as Built, the §9 row retired with the decisions taken. |
+| 2026-12-03 | Built review edits: R-LANG-24 added as Built, answering the question left open for P-1, with the decisions taken. |

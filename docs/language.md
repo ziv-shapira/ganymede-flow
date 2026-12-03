@@ -252,7 +252,7 @@ hides the old one from there on (shadowing).
 | `( e )` | the type of `e`. For grouping: `(a or b) and c`. |
 | `try f(...)` | `ok(T) \| failed(Error)`, where `T` is what `f` returns. See [below](#recoverable-failures-and-reviews). |
 | `par for x in xs max N { e }` | a list of the type of `e`: `e` once per item of the list `xs`, in parallel, in the list's order. `max N` is required (E020). See [Run-time behaviour](#run-time-behaviour). |
-| `human.review(value)` | `approved \| rejected(Text)` |
+| `human.review(value)` | `approved \| edited(T) \| rejected(Text)`, where `T` is the type of `value` |
 
 **Precedence**, loosest first: `or`, then `and`, then `not`, then the comparisons (`==` `!=` `<`
 `<=` `>` `>=`), then `+` `-`, then `*` `/` `%`, then unary `-`, then field access and indexing. Operators
@@ -393,8 +393,9 @@ handle these as values instead, and `match` makes sure it handles every case.
 ### `human.review`
 
 ```
-match await human.review(draft) {           // approved | rejected(Text)
+match await human.review(draft) {           // approved | edited(Text) | rejected(Text)
   approved       => return draft
+  edited(better) => return better            // the person changed it and approved their version
   rejected(note) => feedback = note          // the person's reason, or "" if they gave none
 }
 ```
@@ -403,6 +404,15 @@ match await human.review(draft) {           // approved | rejected(Text)
 - A rejection does **not** fail the run: the flow gets `rejected(reason)`. A reason is given with
   `gmd resume RUN --reject "reason"`, `POST /runs/RUN/approve {"approved": false, "reason": "..."}`,
   `Project.resume(run, approve=False, reason="...")`, or typed at the console prompt.
+- The person may instead **approve a changed value**: the flow gets `edited(value)`, where `value` has the
+  type of the value under review, so a `match` must handle it (E013). An edit is given with
+  `gmd resume RUN --edit VALUE` (or `--edit-file FILE`), `POST /runs/RUN/approve {"approved": true, "value": ...}`,
+  `Project.resume(run, edit=...)`, or by answering `e` at the console prompt. For a `Text` value the edit is the
+  text itself; for anything else it is JSON, as an agent would answer.
+- An edit must fit the reviewed value's type, including its limits: the declared type when the value is a
+  typed binding or field (`let d: Draft = ...`), else the value's own type. An edit that does not fit is refused
+  before the run continues, and the run keeps waiting; the console asks again. Only `human.review` takes an
+  edit.
 - `human.approve` keeps its meaning: a rejection fails the run (or, inside `try`, is caught as `declined`).
 
 ### `try`

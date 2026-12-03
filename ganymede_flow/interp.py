@@ -16,7 +16,7 @@ import operator
 
 from .errors import BudgetExceeded, FlowFail, RuntimeFlowError, Suspended, failure_of
 from .trace import Tracer
-from .typeops import ValidationError
+from .typeops import EditType, ValidationError
 from .values import Variant
 
 _COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
@@ -500,8 +500,11 @@ class Interpreter:
             self.fx.human_approve(args[0] if args else None)
             return None
         if c.name == "human.review":
-            approved, reason = self.fx.human_review(args[0] if args else None)
-            return Variant("approved") if approved else Variant("rejected", reason or "")
+            edit = EditType(self.chk.tenv, c.review_type) if c.review_type else None
+            verdict, payload = self.fx.human_review(args[0] if args else None, edit)
+            if verdict == "approved":
+                return Variant("approved")
+            return Variant("edited", payload) if verdict == "edited" else Variant("rejected", payload or "")
         if c.name.startswith("list."):
             return self.list_call(c, args)
         if c.name == "text.of":

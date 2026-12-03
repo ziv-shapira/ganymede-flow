@@ -38,10 +38,12 @@ BUILTIN_DOCS = {
     "human.approve": "```flow\nhuman.approve(value)\n```\nPauses the run until a person approves or rejects. "
                      "With nobody at a console the run suspends; answer with `gmd resume RUN --approve` or "
                      "`POST /runs/RUN/approve`.",
-    "human.review": "```flow\nhuman.review(value) -> approved | rejected(Text)\n```\nLike "
+    "human.review": "```flow\nhuman.review(value: T) -> approved | edited(T) | rejected(Text)\n```\nLike "
                     "`human.approve`, but a rejection does not fail the run: the flow gets `rejected(reason)` and "
-                    "can act on it. Answer with `gmd resume RUN --reject \"reason\"` or "
-                    "`POST /runs/RUN/approve {\"approved\": false, \"reason\": \"...\"}`.",
+                    "can act on it, and the reviewer may approve a changed value instead: `edited(value)`. Answer "
+                    "with `gmd resume RUN --reject \"reason\"` or `--edit VALUE`, or "
+                    "`POST /runs/RUN/approve {\"approved\": false, \"reason\": \"...\"}` "
+                    "(`{\"approved\": true, \"value\": ...}` to edit).",
 }
 BUDGET_KEYS = ["cost", "time", "calls", "tokens"]
 

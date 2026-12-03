@@ -110,3 +110,8 @@ def failure_of(e: BaseException):
     if isinstance(e, FlowFail):
         return (e.kind, e.message) if e.catchable else None
     return None
+
+
+class InvalidEdit(GanymedeError):
+    """A reviewer's edit (`human.review`) was refused before the run continued: it does not fit the value's
+    type, or the run is not waiting for a review. The run is left as it was, still waiting."""

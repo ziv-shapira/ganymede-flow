@@ -30,7 +30,8 @@ from . import nodes as N
 from .checker import Checker
 from .diagnostics import Diagnostic, render
 from .doctor import flow_files
-from .errors import GanymedeError
+from .effects import NO_EDIT
+from .errors import GanymedeError, InvalidEdit
 from .estimate import EstimateConfig, Estimator, missing_prices
 from .host import settings_for
 from .journal import Journal, loads
@@ -276,14 +277,20 @@ class Project:
         return self._result(outcome)
 
     def resume(self, run_id: str, *, approve: Optional[bool] = None, rerun: bool = False,
-               by: str = "python", reason: Optional[str] = None) -> RunResult:
+               by: str = "python", reason: Optional[str] = None, edit: Any = NO_EDIT) -> RunResult:
         """Continue a run: answer its pending approval (approve=True/False, with an optional `reason` for a
-        rejection, which `human.review` hands to the flow), or retry one that errored."""
+        rejection, which `human.review` hands to the flow), or retry one that errored.
+
+        `edit=value` answers a pending `human.review` with a changed value (the flow gets `edited(value)`). The
+        value is JSON-shaped (dicts, lists, str, int, float, bool, None) and must fit the reviewed value's type;
+        if it does not, GanymedeUsageError is raised and the run keeps waiting."""
         run = self.journal.get_run(run_id)
         if run is None:
             raise GanymedeUsageError(f"no run `{run_id}` in {self.journal.path}")
         if reason is not None and not isinstance(reason, str):
             raise GanymedeUsageError("reason must be a str")
+        if edit is not NO_EDIT and approve is False:
+            raise GanymedeUsageError("edit= approves the review with a changed value; it cannot go with approve=False")
 
         def loader(source: str) -> Checker:
             unit = compile_stored(source, run["file_path"] or None, parse=_parse)
@@ -291,8 +298,12 @@ class Project:
                 raise GanymedeCheckError(Path(unit.path or "stored source"), unit.source, unit.errors, unit)
             return unit.chk
 
-        outcome = resume_run(self.journal, run_id, loader, self._provider_now(), self._tracer(),
-                             self._opts(decision=approve, decision_source=f"api:{by}", rerun=rerun, reason=reason))
+        try:
+            outcome = resume_run(self.journal, run_id, loader, self._provider_now(), self._tracer(),
+                                 self._opts(decision=approve, decision_source=f"api:{by}", rerun=rerun, reason=reason,
+                                            edit=to_jsonable(edit) if edit is not NO_EDIT else NO_EDIT))
+        except InvalidEdit as e:
+            raise GanymedeUsageError(str(e)) from None
         return self._result(outcome)
 
     def get(self, run_id: str) -> RunResult:

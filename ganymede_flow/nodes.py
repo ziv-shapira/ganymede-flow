@@ -191,6 +191,7 @@ class Call:
     args: list = field(default_factory=list)
     awaited: bool = False
     pos: Pos = NOPOS
+    review_type: Optional[list] = None  # `human.review(x)`: the type an edit must fit, as JSON (set by the checker)
 
 
 @dataclass

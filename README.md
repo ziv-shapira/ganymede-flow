@@ -52,7 +52,7 @@ flow triage(message: Text) -> Text
   an optional `on_exceed` fallback. `gmd estimate` shows the worst case before you spend anything.
 - **Failures and feedback as values.** `try` turns a failed agent, tool or sub-flow into
   `ok(value) | failed(Error)`, and `human.review` hands a person's rejection reason back to the flow, so it can
-  revise instead of stopping. `match` makes sure every outcome is handled.
+  revise instead of stopping, or lets them approve their own edited version. `match` makes sure every outcome is handled.
 - **Durable runs.** Every model call, tool call and human decision is recorded in SQLite, so a run can wait days
   for approval, survive a crash, and resume by replaying finished steps instead of re-running them.
 - **Serve it.** `gmd serve` exposes an HTTP API to start runs, approve or reject paused ones (with an approver

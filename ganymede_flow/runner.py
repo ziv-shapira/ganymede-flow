@@ -5,15 +5,17 @@ the .gmd file mid-run can never corrupt a replay.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from .budget import BudgetMeter
-from .effects import LiveEffects
+from .effects import NO_EDIT, LiveEffects
 from .host import HostSettings, make_bridge
-from .errors import (AmbiguousEffect, BudgetConfigError, BudgetExceeded, GanymedeError, FlowFail, ProviderError,
-                     ReplayMismatch, Suspended, ValidationFailure)
+from .errors import (AmbiguousEffect, BudgetConfigError, BudgetExceeded, GanymedeError, FlowFail, InvalidEdit,
+                     ProviderError, ReplayMismatch, Suspended, ValidationFailure)
+from .typeops import EditType, ValidationError
 from .interp import Interpreter
 from .journal import Journal, loads, new_run_id
 from .project import LANGUAGE_DEFAULT, LANGUAGE_VERSIONS
@@ -33,6 +35,9 @@ class RunOptions:
     decision: Optional[bool] = None     # resume --approve (True) / --reject (False)
     decision_source: Optional[str] = None   # who made that decision, recorded in the journal
     reason: Optional[str] = None        # why, for a rejection: `human.review` hands it to the flow
+    edit: Any = NO_EDIT                 # a reviewer's changed value for a pending `human.review` (approves it)
+    edit_is_text: bool = False          # `edit` is text as typed (`gmd resume --edit`): plain for Text, else JSON
+    edit_step: Optional[str] = None     # the review step the edit was checked against (set by resume_run)
     models: Optional[dict] = None       # model aliases from ganymede.toml
     prices: Optional[dict] = None       # model id -> Price, from ganymede.toml [prices]
     max_tokens: Optional[int] = None    # from ganymede.toml [run]; None = built-in default
@@ -85,6 +90,9 @@ def resume_run(journal: Journal, run_id: str, loader: Callable, provider, tracer
                                f"{', '.join(LANGUAGE_VERSIONS)}). Resume it with a ganymede-flow that supports "
                                f"language version {language}.")
     chk = loader(run["source"])
+    if opts.edit is not NO_EDIT:            # refused here, before anything runs, so the run keeps waiting
+        edit, step = check_edit(journal, run_id, chk, opts.edit, opts.edit_is_text)
+        opts = dataclasses.replace(opts, edit=edit, edit_is_text=False, edit_step=step, decision=True)
     tracer.header(f"▷ {run_id} (resuming)")
     flow = chk.callables[run["flow"]]
     args = loads(run["args"])
@@ -93,6 +101,31 @@ def resume_run(journal: Journal, run_id: str, loader: Callable, provider, tracer
             if row["sub"] == 0 and row["kind"] == "agent":
                 provider.skip(row["name"], row["rounds"] or 0)
     return execute_run(journal, run_id, chk, flow, args, provider, tracer, json.loads(run["base_dirs"]), opts)
+
+
+def check_edit(journal: Journal, run_id: str, chk, edit: Any, as_text: bool = False) -> tuple:
+    """A reviewer's edit for the `human.review` a suspended run is waiting on, as JSON (or as typed, with
+    `as_text`): (the edit as JSON, the review step) if it fits the reviewed value's type, limits included. Otherwise
+    InvalidEdit, and nothing about the run changes."""
+    run = journal.get_run(run_id)
+    # `gmd serve` marks the run "queued" between accepting the answer and resuming it
+    pending = journal.pending_step(run_id) if run is not None and run["status"] in ("suspended", "queued") else None
+    if pending is None:
+        raise InvalidEdit(f"run `{run_id}` is not waiting for a review, so there is nothing to edit")
+    if pending["name"] != "human.review":
+        raise InvalidEdit(f"run `{run_id}` is waiting on `{pending['name']}`, which takes yes or no; only "
+                          f"`human.review` accepts an edited value")
+    spec = (loads(pending["input"]) or {}).get("type")
+    if not spec:
+        raise InvalidEdit("the value under review cannot be edited: its type is not known before run time "
+                          "(review a value with a declared type, e.g. `let d: Draft = ...`)")
+    et = EditType(chk.tenv, spec)
+    try:
+        raw = et.from_text(edit) if as_text else edit
+        et.check(raw)
+    except ValidationError as e:
+        raise InvalidEdit(f"the edit does not fit the reviewed value's type: {e}") from None
+    return raw, pending["step"]
 
 
 def execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, opts) -> Outcome:
@@ -106,7 +139,8 @@ def execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, o
                         model=opts.model, interactive=opts.interactive, input_fn=opts.input_fn,
                         models=opts.models, meter=meter, host=make_bridge(opts.host, base_dirs), **limits)
     fx = JournaledEffects(inner, journal, run_id, tracer, rerun=opts.rerun, decision=opts.decision,
-                          decision_source=opts.decision_source or "resume flag", reason=opts.reason)
+                          decision_source=opts.decision_source or "resume flag", reason=opts.reason,
+                          edit=opts.edit, edit_step=opts.edit_step)
     interp = Interpreter(chk, fx, tracer, **({"max_parallel": opts.max_parallel} if opts.max_parallel else {}))
     fx.interp = interp
     journal.set_status(run_id, "running")

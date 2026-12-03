@@ -133,6 +133,17 @@ Answers the approval or review a `suspended` run is waiting for, and continues i
 `approved` must be a boolean. `reason` is optional and must be a string; it is recorded with a rejection, and a
 `human.review` hands it to the flow. Who answered (admin or approver) is recorded in the journal.
 
+To approve a review with a changed value, send it as `value` (JSON, any type) with `"approved": true`:
+
+```json
+{"approved": true, "value": {"title": "Refund policy, v2", "words": 180}}
+```
+
+The flow gets `edited(value)`. The value is checked against the reviewed value's type, limits included,
+before the run continues: if it does not fit, or the run is waiting on `human.approve` (which takes no edit),
+the answer is `400 invalid_edit` and the run keeps waiting. `value` with `"approved": false` is `400
+bad_request`.
+
 ### `POST /runs/{run_id}/resume`
 
 ```json
@@ -218,6 +229,7 @@ Every error is JSON with a stable `code`:
 | Status | Code | Meaning |
 |---|---|---|
 | 400 | `bad_request` | A required field is missing or has the wrong type. |
+| 400 | `invalid_edit` | `approve` with a `value` that does not fit the reviewed value's type, or for a run waiting on `human.approve`. The run keeps waiting. |
 | 400 | `bad_json` | The body is not a JSON object. |
 | 400 | `bad_length` | `Content-Length` is missing or invalid. |
 | 400 | `bad_query` | A query parameter is malformed (e.g. `limit`). |
