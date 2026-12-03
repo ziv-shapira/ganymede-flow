@@ -263,6 +263,21 @@ class Service:
                                    "asking": to_jsonable((loads(pending["input"]) or {}).get("value"))}
         return out
 
+    def approver_view(self, run_id: str, *, waiting: bool = True) -> dict:
+        """What the approver token may see of a run: its flow, status and times, and the value it is waiting on,
+        but not its arguments, result, error or steps. With `waiting`, only a run waiting for an approval is
+        shown at all, and any other run, existing or not, is the same 404."""
+        run = self.journal.get_run(run_id)
+        if run is None:
+            raise ServiceError(404, "unknown_run", f"no run `{run_id}` is waiting for an approval")
+        full = self.summary(run_id)
+        out = {k: full[k] for k in ("run_id", "flow", "status", "created", "updated")}
+        if "awaiting" in full:
+            out["awaiting"] = full["awaiting"]
+        elif waiting:
+            raise ServiceError(404, "unknown_run", f"no run `{run_id}` is waiting for an approval")
+        return out
+
     def get_run(self, run_id: str) -> dict:
         out = self.summary(run_id)
         out["steps"] = [{"step": r["step"], "kind": r["kind"], "name": r["name"], "status": r["status"],
@@ -327,15 +342,16 @@ class Service:
         timestamped (default): the signature covers the timestamp and the body, so a captured delivery cannot be
             replayed later (the timestamp must be within SIGNATURE_TOLERANCE) and cannot be replayed now either:
             the signature itself is the idempotency key, so a resend returns the run it already started.
-        body: GitHub-style, the body alone is signed. A resend can start a second run unless the sender's
-            delivery id, which is not signed, matches."""
+        body: GitHub-style, the body alone is signed, so nothing signed says when it was sent. The signature is
+            the idempotency key here too, for good: a body is run once, however often it is resent and whatever
+            delivery id comes with it (those headers are not signed). Senders that send the same body twice on
+            purpose should sign with the timestamp instead."""
         if hook.signature == "body":
             given = headers.get("x-ganymede-signature") or headers.get("x-hub-signature-256") or ""
-            if not hmac.compare_digest(given.encode("utf-8"), self.sign(secret, body).encode("utf-8")):
+            expected = self.sign(secret, body)
+            if not hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8")):
                 raise ServiceError(401, "bad_signature", "missing or invalid signature")
-            key = (headers.get("idempotency-key") or headers.get("x-delivery-id") or headers.get("x-request-id")
-                   or headers.get("x-github-delivery"))
-            return f"hook:{hook.name}:{key}" if key else None
+            return f"hook:{hook.name}:body:{expected[7:]}"
         stamp = (headers.get("x-ganymede-timestamp") or "").strip()
         if not stamp.isdigit() or len(stamp) > 12:
             raise ServiceError(401, "bad_timestamp", "send X-Ganymede-Timestamp (Unix seconds) and sign "

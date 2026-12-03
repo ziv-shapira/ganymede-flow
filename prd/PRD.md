@@ -215,6 +215,8 @@ the tool*, not left to discipline:
 | R-SRV-5 | Loopback by default; `--no-auth` only on loopback, with loopback `Host` and JSON-only POSTs. | Shipped 0.8.0 |
 | R-SRV-6 | Socket timeouts, bounded bodies, bounded concurrent runs; no tracebacks in 500s. | Shipped 0.8.0 |
 | R-SRV-7 | `POST /runs/{id}/approve` takes an optional `reason`; a suspended run's `awaiting.kind` says `approval` or `review`. Additive: HTTP API stays version 1. `gmd resume RUN --reject "reason"` does the same from the CLI. | Shipped 0.9.0 |
+| R-SRV-8 | The approver token sees a run only while it waits for an approval, and then only its id, flow, status, times and `awaiting` (never arguments, result, error, file or steps); to it any other run, in `GET` and `approve` alike, is the same `404 unknown_run` as one that does not exist. Narrows R-SRV-2. HTTP API stays version 1 (no users yet). | Built |
+| R-SRV-9 | A `signature = "body"` hook uses its signature as the idempotency key, with no time limit, so a body is run once whatever unsigned delivery id comes with it; senders that mean to send one body twice use `timestamped`. Replaces the delivery-id keys of R-SRV-3's body-only mode. | Built |
 
 ### 5.9 Python API — spec: [python-api.md](../docs/python-api.md)
 
@@ -266,9 +268,11 @@ Summarised from [security.md § Limits](../docs/security.md#limits-to-know-about
 - Capability kinds a project makes up are enforced only through what `[capabilities]` maps them to (files,
   hosts, processes); a finer scope like a table name is checked statically only, and an unmapped kind is
   static-only (W006).
-- Body-only webhook signatures can be replayed.
-- The journal is plain text unless a journal key is set; with one, run ids, flows, statuses and times still
-  are. Changing the key (`gmd journal rekey`) needs everything using the journal stopped, and copies made
+- Body-only webhook signatures cover no timestamp, so such hooks run each body once: two identical bodies are
+  one run.
+- The approver token sees the value it is asked to approve, and can approve any waiting run whose id it learns.
+- The journal is plain text unless a journal key is set; with one, run ids, flows, statuses, times, step and
+  tool names, file paths, token counts and costs still are. Changing the key (`gmd journal rekey`) needs everything using the journal stopped, and copies made
   before it still open with the old key.
 - No TLS, rate limiting or CORS in `gmd serve`.
 
@@ -480,3 +484,4 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Released 0.13.0: R-TOOL-6 and R-RUN-10, and their §9 rows, marked Shipped 0.13.0; current release updated. |
 | 2026-12-03 | Security review of 2026-12-03: its fixes (findings 10–16) added to §9 as Proposed. |
 | 2026-12-03 | Built the review's fixes: R-TOOL-7 and R-RUN-11 added as Built, the §9 row retired. |
+| 2026-12-03 | Narrowed security limits 5 and 7: R-SRV-8 (approver view) and R-SRV-9 (body-signed hooks run a body once) added as Built; §8 updated. |

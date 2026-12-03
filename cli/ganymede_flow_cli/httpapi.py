@@ -5,7 +5,7 @@
     GET  /runs?status=&limit=       admin
     POST /runs                      admin     {"flow": "triage", "args": [...] | {...}, "file": "src/x.gmd"?}
                                               header Idempotency-Key: dedupes client retries
-    GET  /runs/{id}                 admin or approver   (includes the journal's steps)
+    GET  /runs/{id}                 admin or approver   (admin: with the journal's steps; approver: see approver_view)
     POST /runs/{id}/approve         admin or approver   {"approved": true | false, "reason": "..." (optional),
                                                          "value": <a changed value for a human.review> (optional)}
     POST /runs/{id}/resume          admin               {"rerun": false}
@@ -13,8 +13,9 @@
                                               X-Ganymede-Signature: sha256=<hex of HMAC("<timestamp>." + body)>
                                               (or the body alone, for hooks with signature = "body")
 
-Two bearer tokens, two roles. The approver token can read a run and answer its pending approval, and nothing
-else: it cannot start runs or resume them. There is no CORS and no TLS here; bind to loopback and put a
+Two bearer tokens, two roles. The approver token sees a run waiting for an approval (only what it needs to
+decide: Service.approver_view) and answers it, and nothing else: it cannot start, list or resume runs, and to
+it any other run is the same 404 as one that does not exist. There is no CORS and no TLS here; bind to loopback and put a
 reverse proxy in front of anything you expose.
 
 This is a public contract, documented in docs/http-api.md; tests/test_public_api.py keeps the two in step.
@@ -261,10 +262,15 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
                 if edit is not NO_EDIT and not body["approved"]:
                     raise ServiceError(400, "bad_request", '`value` approves a review with a changed value, so it '
                                                            'needs "approved": true')
-                return 202, service.approve(run_id, body["approved"], role, reason or None, edit)
+                if role != ADMIN:
+                    service.approver_view(run_id)          # a run not waiting is a 404, saying nothing of its status
+                run = service.approve(run_id, body["approved"], role, reason or None, edit)
+                return 202, run if role == ADMIN else service.approver_view(run_id, waiting=False)
             if path.endswith("/resume"):
                 body = self._json_body()
                 return 202, service.resume(run_id, role, bool(body.get("rerun", False)))
+            if role != ADMIN:                              # the approver sees only what it is asked to approve
+                return 200, service.approver_view(run_id)
             return 200, service.get_run(run_id)
 
         def do_GET(self):

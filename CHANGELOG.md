@@ -15,7 +15,9 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 
 ## 0.14.0 - unreleased
 
-Security fixes. The language version (1), the journal format (1), the Python API and the HTTP API are unchanged.
+Security fixes. The language version (1), the journal format (1) and the Python API are unchanged. The HTTP
+API keeps version 1 but shows the approver token less, and changes how body-signed webhooks are deduplicated
+(both below).
 
 - **A new security review** is in [docs/security.md](docs/security.md#review-of-2026-12-03). It covers the
   capability map, the network checks and journal encryption. It found seven issues, all fixed in this release:
@@ -33,6 +35,16 @@ Security fixes. The language version (1), the journal format (1), the Python API
   journal file by someone without the key is no longer replayed. If you started runs before setting the key,
   run `gmd journal encrypt` before resuming or approving them. Until then, `gmd resume` and `gmd serve` refuse
   those runs with a message saying so.
+- **The approver token sees only what it needs in order to decide.** `GET /runs/{id}` shows it a run only
+  while the run waits for an approval. It then gets the run's flow, status, times and the value to approve,
+  but no arguments, result or steps. The answer to `approve` is trimmed the same way. To the approver, any
+  other run, waiting or not, is the same `404 unknown_run` as one that does not exist. If an approver client
+  read more than `awaiting` from a run, it needs the admin token for that now.
+- **A webhook with `signature = "body"` runs each body once.** Before, a captured delivery could be resent
+  with a new delivery id to start another run. Now the signature is the deduplication key, and a resend
+  returns the first run with `"duplicate": true`, however long after and whatever delivery id it carries.
+  GitHub redeliveries behave as before. A sender that sends the same body twice on purpose and wants two runs
+  should switch to the default `timestamped` signature.
 
 ## 0.13.0 - 2026-12-03
 

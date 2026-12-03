@@ -358,6 +358,22 @@ def test_body_signed_hooks_accept_github_style_deliveries():
         fx.wait()
 
 
+def test_body_signed_hooks_run_a_body_once_whatever_delivery_id_comes_with_it():
+    # The delivery id is not signed: someone who captured a delivery could resend it with a new one, or none,
+    # and start another run (limit 5 before 0.14.0). The signature is the idempotency key now.
+    with Env(TICKET_SECRET=SECRET), hook_fixture(signature="body") as fx:
+        body = b"push event"
+        signature = Service.sign(SECRET, body)
+        first = fx.service.trigger_hook("ticket", body, {"x-hub-signature-256": signature, "x-github-delivery": "d-1"})
+        for replay in ({"x-github-delivery": "d-2"}, {"x-delivery-id": "forged"}, {}):
+            again = fx.service.trigger_hook("ticket", body, {"x-hub-signature-256": signature, **replay})
+            assert again["run_id"] == first["run_id"] and again["duplicate"] is True
+        other = fx.service.trigger_hook("ticket", b"another event",
+                                        {"x-hub-signature-256": Service.sign(SECRET, b"another event")})
+        assert other["run_id"] != first["run_id"]
+        fx.wait()
+
+
 def test_a_hook_with_no_secret_configured_on_the_server_refuses_everything():
     saved = os.environ.pop("TICKET_SECRET", None)
     try:
@@ -528,19 +544,29 @@ def test_http_full_flow_with_separate_admin_and_approver_roles():
         status, run, _ = api.request("POST", "/runs", {"flow": "triage", "args": ["charged twice"]}, token=ADMIN)
         assert status == 202 and run["run_id"].startswith("run_")
         run_id = run["run_id"]
-        view = poll(lambda: (lambda r: r if r["status"] == "suspended" else None)(
-            api.request("GET", f"/runs/{run_id}", token=APPROVER)[1]))
-        assert view["awaiting"]["asking"]["urgency"] == "urgent" and len(view["steps"]) == 2
+        poll(lambda: (lambda r: r if r["status"] == "suspended" else None)(
+            api.request("GET", f"/runs/{run_id}", token=ADMIN)[1]))
+        view = api.request("GET", f"/runs/{run_id}", token=APPROVER)[1]
+        assert view["awaiting"]["asking"]["urgency"] == "urgent"
+        assert not {"args", "result", "error", "steps", "file", "trigger"} & set(view)   # only what to decide on
 
         # the approver can read and decide, nothing more
         assert api.request("GET", "/runs", token=APPROVER)[0] == 403
         assert api.request("POST", "/runs", {"flow": "triage", "args": ["x"]}, token=APPROVER)[0] == 403
         assert api.request("POST", f"/runs/{run_id}/resume", {}, token=APPROVER)[0] == 403
         assert api.request("POST", f"/runs/{run_id}/approve", {"approved": "yes"}, token=APPROVER)[0] == 400
-        assert api.request("POST", f"/runs/{run_id}/approve", {"approved": True}, token=APPROVER)[0] == 202
+        status, answer, _ = api.request("POST", f"/runs/{run_id}/approve", {"approved": True}, token=APPROVER)
+        assert status == 202 and "args" not in answer
         done = poll(lambda: (lambda r: r if r["status"] == "done" else None)(
             api.request("GET", f"/runs/{run_id}", token=ADMIN)[1]))
         assert done["result"].startswith("Hi there")
+        # once decided, the run is out of the approver's sight: the same 404 as a run that never existed
+        for path, body in ((f"/runs/{run_id}", None), (f"/runs/{run_id}/approve", {"approved": True})):
+            status, error, _ = api.request("GET" if body is None else "POST", path, body, token=APPROVER)
+            never = api.request("GET" if body is None else "POST", path.replace(run_id, "run_00000000"), body,
+                                token=APPROVER)
+            assert (status, error) == (never[0], {"error": {**never[1]["error"], "message": never[1]["error"][
+                "message"].replace("run_00000000", run_id)}})
         assert api.request("POST", f"/runs/{run_id}/approve", {"approved": True}, token=ADMIN)[0] == 409   # not twice
         listed = api.request("GET", "/runs?status=done&limit=5", token=ADMIN)[1]["runs"]
         assert [r["run_id"] for r in listed] == [run_id]

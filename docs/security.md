@@ -11,7 +11,7 @@ What Ganymede protects, what it does not, and what the last review found. Read t
 | A flow granting more than it should | The checker proves, before anything runs, that authority only shrinks from flow to agent to tool (E031–E034) | Static and complete |
 | Tools reading the user's secrets from the environment | Workers start with a clean environment; only `[host] env` variables pass through | Good |
 | Strangers calling `gmd serve` | Bearer tokens (compared in constant time), separate admin and approver roles, loopback by default | Good, given TLS in front of anything exposed |
-| Forged or replayed webhooks | HMAC-SHA256 over a timestamp and the raw body, checked before the body is parsed; a 5-minute window; the signature doubles as the idempotency key; hooks are never unsigned | Good. Hooks set to `signature = "body"` (GitHub-style) can be replayed; see below |
+| Forged or replayed webhooks | HMAC-SHA256 over a timestamp and the raw body, checked before the body is parsed; a 5-minute window; the signature doubles as the idempotency key; hooks are never unsigned | Good. Hooks set to `signature = "body"` (GitHub-style) run each body once, with no time limit; see below |
 | Web pages attacking a `--no-auth` server on localhost | Loopback `Host` header and `application/json` POSTs required | Good |
 | Slow or silent clients holding server threads | 30-second socket timeout; bounded request bodies; bounded concurrent runs | Basic; no rate limiting |
 
@@ -52,10 +52,12 @@ what it says. But each is a place where a stronger guarantee could be wrongly as
    A tool that declares the kind, called by someone who holds it, then runs with exactly those grants. A scope
    on the kind itself (`db.write("orders")`) is still checked only before the run. A kind with no entry is
    checked only before the run too, and `gmd check` says so (W006).
-5. **Webhooks set to `signature = "body"` can be replayed.** That mode exists for senders like GitHub, which
-   sign the body alone. The signature covers no timestamp, and the redelivery headers are not signed, so
-   someone who captures one delivery can resend it, with a new `X-Delivery-Id`, to start another run. Use it
-   only behind TLS. The default mode, `timestamped`, is not affected.
+5. **Webhooks set to `signature = "body"` run each body only once.** That mode exists for senders like
+   GitHub, which sign the body alone. The signature covers no timestamp, so since 0.14.0 it is the idempotency
+   key with no time limit: a captured delivery resent later returns the run it started, whatever unsigned
+   delivery id comes with it. The price is that two identical bodies are one run; a sender that means to send
+   the same body twice should use the default `timestamped` mode. Someone who captures a delivery can still
+   read it, so use this mode behind TLS.
 6. **The journal holds everything a run handled**: arguments, results, model conversations and tool inputs.
    Unless you set a journal key, that is plain text, created with your default file permissions. With
    `GANYMEDE_JOURNAL_KEY` set it is encrypted ([journal.md § Encryption](journal.md#encryption)). Still
@@ -63,8 +65,11 @@ what it says. But each is a place where a stronger guarantee could be wrongly as
    paths, token counts and costs. The key protects a journal file that is copied or stolen, not one read by a
    process that has the key. Someone who can write the file but has no key can still delete runs, though no
    longer slip in values a resume would replay. Either way, treat `.ganymede/` as sensitive.
-7. **The approver token can read any run whose id it knows**, including its arguments and result. It cannot
-   list runs. Run ids are 32 random bits, so they should not be treated as secrets either.
+7. **The approver token sees the value it is asked to approve.** Since 0.14.0 that is all it sees: a run
+   waiting for an approval shows its flow, status, times and that value, never its arguments, result or
+   steps, and any other run is the same `404` as one that does not exist. The token cannot list runs. It can
+   still approve any waiting run whose id it learns, and run ids are 32 random bits, so do not treat them as
+   secrets.
 8. **A generated admin token is printed to stderr** when `GANYMEDE_SERVE_TOKEN` is not set. Set the variable
    when stderr is collected into logs.
 9. **There is no TLS, rate limiting or CORS.** Use a reverse proxy for anything exposed.
@@ -89,6 +94,12 @@ regression test in `tests/test_security_review_2026_12_03.py`, and the Unix-only
 | 14 | An encrypted journal accepts plain values in place of sealed ones, and plain `sha256:` hashes in place of keyed ones. Someone who can write the journal file can replace a recorded tool result or step output, and a resume will replay the forgery as if it were genuine. The key protects what the journal holds from being read; it does not show whether the file was changed. | Low | **Fixed in 0.14.0**: with a key, a run is resumed or approved only when every value in it is sealed and every replay hash is keyed. Runs from before the key resume after `gmd journal encrypt`. |
 | 15 | A scoped `net` grant lets a tool listen on any address and port, in both languages. A tool limited to `net("db.internal")` can accept connections from any host that can reach the machine. | Low | **Fixed in 0.14.0**: accepting connections needs unscoped `net` in both languages. A UDP socket may still take a port the system picks, which clients need in order to get replies. |
 | 16 | Limit 6 lists what stays readable in an encrypted journal (run ids, flow names, statuses and times), but step names, tool and agent names, file paths, token counts and costs stay readable too. | Low | **Fixed in 0.14.0**: limit 6 lists everything that stays readable. |
+
+Also in 0.14.0, two limits narrowed:
+- **Limit 5.** Body-signed webhooks now run each body once, whatever delivery id comes with it.
+- **Limit 7.** The approver token now sees only what it needs to decide on a run waiting for it.
+
+Tests are in `tests/test_serve.py`.
 
 Checked and found sound:
 - A made-up kind adds only its mapped grants, and a broader `fs` or `net` held by the caller never widens them.
@@ -118,7 +129,7 @@ test in `tests/test_security.py`.
 | 4 | With `--no-auth`, any web page open in the user's browser could start and resume runs on the local server, using a plain `text/plain` POST, which needs no CORS preflight. | High | **Fixed**: without tokens, POSTs must be `application/json`. |
 | 5 | With `--no-auth`, DNS rebinding let a web page read the API (runs, results), because the `Host` header was not checked. | High | **Fixed**: without tokens, the `Host` header must be loopback. |
 | 6 | The server set no socket timeout, so a client that connected and sent nothing held a thread forever. Enough of them would exhaust the server. | Medium | **Fixed**: 30-second timeout. Fixing it exposed a crash in logging a request that timed out before its first line, which is fixed too. |
-| 7 | Signed webhooks could be replayed: the signature covered the body only, and the redelivery headers that deduplicate runs are not signed. | Medium | **Fixed**: hooks now sign `"<timestamp>." + body` by default. Timestamps must be within 5 minutes, and the signature is the idempotency key. A GitHub-compatible `signature = "body"` mode remains, documented as replayable (limit 5). |
+| 7 | Signed webhooks could be replayed: the signature covered the body only, and the redelivery headers that deduplicate runs are not signed. | Medium | **Fixed**: hooks now sign `"<timestamp>." + body` by default. Timestamps must be within 5 minutes, and the signature is the idempotency key. A GitHub-compatible `signature = "body"` mode remains (limit 5); since 0.14.0 it runs each body once. |
 | 8 | Capability kinds beyond `fs`, `net`, `shell` not enforced at run time (limit 4). | Medium | **Fixed in 0.12.0**: `[capabilities]` in `ganymede.toml` maps each kind to the `fs`, `net` and `shell` grants it gets, enforced by the workers; an unmapped kind is warning W006. Tests in `tests/test_capability_map.py`. |
 | 9 | Node cannot scope the network (limit 2). | Medium | **Fixed in 0.13.0**: the Node worker checks every connection and DNS lookup against the call's `net` grant, also on Node 22. The same release closes a gap in the Python worker, which let a scoped grant connect to any IP address typed in directly. Tests in `tests/test_net_scope.py`. |
 
