@@ -455,6 +455,9 @@ A capability is a dotted name with an optional scope: `fs`, `fs.write`, `fs.writ
 - **Names nest by prefix**: `fs` covers `fs.read` and `fs.write`.
 - **Scopes** are glob patterns on the tool's `path` argument. An unscoped grant covers any scope. A scoped
   grant covers only scopes that match its pattern, and never an unscoped need.
+- **`net` scopes are host patterns**, checked while the tool runs: `net("*.example.com")` reaches those
+  names, and an address only when the pattern matches it (`net("10.0.0.*")`) or a lookup of an allowed name
+  returned it. A local socket needs unscoped `net`.
 - **Scopes belong on grants, not on tools.** A tool says `needs [fs.write]`; its caller narrows it with
   `uses [fs.write("src/**")]` (E062).
 - **A scope needs something to check against**: granting a scoped capability to a tool with no `path`

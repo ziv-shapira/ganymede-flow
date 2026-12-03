@@ -2,7 +2,7 @@
   "name": "ganymede-flow",
   "displayName": "Ganymede",
   "description": "Ganymede language support: diagnostics, hover, go to definition, outline and completion via `gmd lsp`.",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "publisher": "ganymede-flow",
   "license": "MIT",
   "repository": {

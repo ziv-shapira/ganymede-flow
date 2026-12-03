@@ -149,7 +149,9 @@ def node_sandbox_flags(policy: dict, *, version: tuple, cwd: Path, code: list, w
     """The Node command-line flags that enforce one call policy (see ganymede_flow/sandbox.py for its shape).
 
     Node cannot tell deleting from writing, so fs.delete scopes are granted as write access and a tool holding
-    fs.write may also delete inside its write scope. On a Node without --allow-net the network is not limited."""
+    fs.write may also delete inside its write scope. --allow-net (absent on Node 22) can only switch the whole
+    network on or off; which hosts a call may reach is checked by worker_node.mjs, which gets the `net` grant
+    in its init message."""
     flag = node_permission_flag(version)
     if flag is None:
         raise HostError("startup", f"Node {'.'.join(map(str, version))} has no permission model, so TypeScript "
@@ -269,8 +271,11 @@ class _Worker:
             raise HostError("protocol", f"the {self.lang} worker speaks protocol v{hello.get('v')}, but this "
                                         f"runtime speaks v{PROTOCOL}: the worker and runtime are out of sync")
         self.info = hello
-        reply = self.request({"op": "init", "paths": self.paths, "cwd": str(self.s.cwd) if self.s.cwd else None},
-                             self.s.startup_timeout)
+        init = {"op": "init", "paths": self.paths, "cwd": str(self.s.cwd) if self.s.cwd else None}
+        if self.policy is not None:
+            # Node's --allow-net is all or nothing (and missing on Node 22): the worker checks hosts itself
+            init["net"] = self.policy.get("net")
+        reply = self.request(init, self.s.startup_timeout)
         if not reply.get("ok"):
             self.kill()
             raise HostError("startup", f"the {self.lang} worker failed to initialise: {reply.get('error')}")

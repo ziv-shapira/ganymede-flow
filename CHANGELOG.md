@@ -13,6 +13,21 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 0.13.0 - unreleased
+
+Security work. The language version (1), the journal format (1), the Python API and the HTTP API are unchanged.
+
+- **TypeScript tools are held to their network scopes.** A tool granted `net("api.example.com")` can now reach
+  only that host. Before, Node let any `net` grant reach every host, and on Node 22 the network was not
+  restricted at all. The Node worker now checks every connection (`fetch`, HTTP, TLS, WebSocket, raw TCP and
+  UDP) and every DNS lookup against the call's grant, including on Node 22. This fixes finding 9 of the
+  security review ([docs/security.md](docs/security.md)).
+- **A scoped `net` grant no longer lets a tool connect to an IP address typed in directly**, in Python or
+  TypeScript. An address is allowed when the scope matches it (`net("10.0.0.*")`) or when a lookup of an
+  allowed name returned it. A tool that connects to a fixed IP under a name-only scope now gets a
+  `PermissionError`: add the address to the scope. Connecting to a local socket (a Unix socket or Windows
+  named pipe) now needs unscoped `net`.
+
 ## 0.12.1 - 2026-12-03
 
 Nothing changes for people using Ganymede: the language, the journal format, the Python API, the HTTP API and the
