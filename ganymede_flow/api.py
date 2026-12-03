@@ -35,6 +35,7 @@ from .errors import GanymedeError, InvalidEdit
 from .estimate import EstimateConfig, Estimator, missing_prices
 from .host import settings_for
 from .journal import Journal, loads
+from .journal_crypto import DEFAULT_KEY_ENV
 from .modules import Unit, compile_file, compile_stored
 from .parser import parse
 
@@ -127,7 +128,8 @@ class Project:
                   else self.root / DEFAULT_JOURNAL)
         else:
             jp = journal if str(journal) == ":memory:" else Path(journal)
-        self.journal = Journal(jp)
+        env = self.manifest.journal_key_env if self.manifest else DEFAULT_KEY_ENV
+        self.journal = Journal(jp, os.environ.get(env) or None, env)    # encrypted when that variable is set
         self._files: dict = {}
 
     # ---------------------------------------------------------------- lifecycle
@@ -252,7 +254,7 @@ class Project:
         m = self.manifest
         return RunOptions(interactive=False, model=self._model, models=m.models if m else None,
                           prices=m.prices if m else None, host=settings_for(m, self.root),
-                          language=m.language if m else "1",
+                          language=m.language if m else "1", capabilities=m.capabilities if m else None,
                           **(m.run_limits if m else {}), **extra)
 
     def _result(self, outcome) -> RunResult:

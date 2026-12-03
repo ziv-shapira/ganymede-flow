@@ -145,6 +145,7 @@ the tool*, not left to discipline:
 | R-CHK-12 | A type that contains itself, directly or through other types, is E081. | Built |
 | R-CHK-13 | A `match` arm that binds a payload its variant lacks is E082; an arm after `_` or for a variant already matched is W005; `Record(r)` binds a record member of a union with its record type. | Built |
 | R-CHK-14 | A prompt's `{param.field}` is checked against the parameter's record type (E018). | Built |
+| R-CHK-15 | A tool needing a capability kind other than `fs`, `net` or `shell` that `ganymede.toml` `[capabilities]` does not map is W006, once per kind, with the line to add. | Built |
 
 ### 5.3 Agents and models
 
@@ -164,6 +165,7 @@ the tool*, not left to discipline:
 | R-TOOL-2 | Each tool runs in its own worker process with a clean environment; only `[host] env` variables pass through. | Shipped 0.8.0 |
 | R-TOOL-3 | At run time each call is limited to (declared needs ∩ caller's authority); `fs.*` scopes are checked against the actual `path` argument. Enforced kinds: `fs.*`, `net`, `shell`. | Shipped 0.8.0 |
 | R-TOOL-4 | `idempotent` tools may be re-run on resume after an interrupted call; others require explicit `--rerun`. | Shipped 0.8.0 |
+| R-TOOL-5 | `ganymede.toml` `[capabilities]` maps a capability kind a project makes up (`db.write`) to `fs`/`net`/`shell` grants, or `[]` for none. When a tool declares the kind and its caller holds it, the call gets exactly those grants, enforced like any other; the caller's other grants never widen them. Bad entries are manifest errors. | Built |
 
 ### 5.5 Budgets
 
@@ -187,6 +189,7 @@ the tool*, not left to discipline:
 | R-RUN-6 | `par` is deterministic in outcome: with several failures, the lowest-numbered branch's error is reported. | Shipped 0.8.0 |
 | R-RUN-8 | `par` branches and `par for` items run at most `[run] max_parallel` (default 8) at a time, starting in order. Once one fails, those not started are skipped; R-RUN-6 still holds. Each item's steps are journaled under the `par for`, so resume replays them. | Built |
 | R-RUN-7 | A failure caught by `try` is journaled as the step's outcome (`caught`) and replayed on resume, so the flow takes the same path. A rejection's reason is journaled with the decision. Neither changes the journal format. | Shipped 0.9.0 |
+| R-RUN-9 | With a journal key in the environment (`GANYMEDE_JOURNAL_KEY`, or the variable `[run] journal_key_env` names), every content value the journal writes is encrypted with AES-256-GCM, bound to its run, step and column, and replay hashes are keyed. Run ids, flows, statuses and times stay readable. Runs written before stay readable; `gmd journal encrypt` encrypts them; `gmd journal keygen` makes a key. A missing, short or wrong key, or a missing `cryptography` package (`ganymede-flow[encrypt]`), is a clear error. No journal format change. | Built |
 
 ### 5.7 Command line (`gmd`)
 
@@ -195,6 +198,7 @@ the tool*, not left to discipline:
 | R-CLI-1 | Commands: `new`, `doctor`, `check`, `estimate`, `run`, `resume`, `runs`, `show`, `serve`, `lsp`. | Shipped 0.8.0 |
 | R-CLI-2 | `gmd doctor` reports what is set up, what is missing and how to fix it (Python, API key, models, journal, every `.gmd` file and its tools). | Shipped 0.8.0 |
 | R-CLI-3 | `python -m ganymede_flow_cli` works as an alternative to `gmd`. | Shipped 0.8.0 |
+| R-CLI-4 | `gmd journal keygen` prints a new journal key; `gmd journal encrypt` encrypts the runs a journal still holds in plain text (R-RUN-9). | Built |
 
 ### 5.8 HTTP server (`gmd serve`) — spec: [http-api.md](../docs/http-api.md)
 
@@ -254,9 +258,12 @@ Summarised from [security.md § Limits](../docs/security.md#limits-to-know-about
 - The Python sandbox is not a boundary against malicious code.
 - Node cannot scope the network; on Node 22 the network is unrestricted.
 - `shell` is all-or-nothing.
-- Only `fs.*`, `net` and `shell` are enforced at run time; other capability kinds are static-only.
+- Capability kinds a project makes up are enforced only through what `[capabilities]` maps them to (files,
+  hosts, processes); a finer scope like a table name is checked statically only, and an unmapped kind is
+  static-only (W006).
 - Body-only webhook signatures can be replayed.
-- The journal stores everything in plain text.
+- The journal is plain text unless a journal key is set; with one, run ids, flows, statuses and times still
+  are, and there is no key rotation.
 - No TLS, rate limiting or CORS in `gmd serve`.
 
 ## 9. Roadmap and open questions
@@ -273,11 +280,12 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~P-5~~ Limits and descriptions on types | Built | Retired; see §5 (R-LANG-20 to R-LANG-22, R-CHK-9) and the decisions below. |
 | ~~`par for` fan-out over a list~~ | Built | Moved to §5 (R-LANG-23, R-RUN-8); see the decisions below. |
 | ~~Multi-turn agent memory~~ | Built | Moved to §5 (R-AGT-5); see the decisions below. |
-| Run-time enforcement for capability kinds beyond `fs`, `net`, `shell` | Proposed | Security review finding 8. |
+| ~~Run-time enforcement for capability kinds beyond `fs`, `net`, `shell`~~ | Built | Moved to §5 (R-TOOL-5, R-CHK-15); see the decisions below. Security review finding 8. |
 | Network scoping for TypeScript tools | Proposed | Depends on Node's permission model (finding 9). |
 | Publish the VS Code extension to the Marketplace | Proposed | Currently only attached to GitHub releases. |
 | Host-code agents (E067) | Proposed | Reserved in language 1; would need a design and likely a new language version. |
-| Journal encryption at rest | Proposed | Addresses limit "journal is plain text". |
+| ~~Journal encryption at rest~~ | Built | Moved to §5 (R-RUN-9); see the decisions below. |
+| Journal key rotation | Proposed | Re-encrypt a journal under a new key; not part of R-RUN-9. |
 
 ### Decisions taken for P-3 (retired; now R-LANG-14 to R-LANG-16, R-CHK-7)
 
@@ -386,6 +394,33 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
   journaled input keeps the type an edit must fit; an edit applies only to the review step it was checked
   against.
 
+### Decisions taken for made-up capability kinds (now R-TOOL-5, R-CHK-15)
+
+- **A made-up kind is enforced as the `fs`/`net`/`shell` grants `ganymede.toml` maps it to**, e.g.
+  `"db.write" = ['net("db.internal")']`, rather than handing the tool its capabilities to check itself, which
+  would protect only cooperative tools. The worker sandboxes already enforce those grants.
+- **The mapped grants stand on their own**: a caller holding unscoped `net` or `fs` does not widen them, and
+  a tool that does not declare the kind gets none of them. An entry covers narrower kinds (`db` covers
+  `db.write`); every covering entry applies.
+- **An unmapped kind is W006, a warning**, so projects using made-up kinds still run. Mapping it to `[]` says
+  it needs no file, network or process access, and silences the warning.
+- Entries map to `fs`, `net` and `shell` only, never to another made-up kind, and a `net` scope is a host
+  pattern without a port (ports are not checked).
+
+### Decisions taken for journal encryption (now R-RUN-9)
+
+- **The key comes from an environment variable**, like the serve tokens and hook secrets, rather than a key
+  file next to the journal or the OS keychain (awkward on servers). It works the same for `gmd`, `gmd serve`
+  and the Python API.
+- **Contents are encrypted, metadata is not**, rather than the whole file with SQLCipher (a native build that
+  is hard to install on Windows). `gmd runs` lists runs without the key.
+- **`cryptography` is an optional extra**, `ganymede-flow[encrypt]`, so plain installs stay light; the
+  standard library has no authenticated cipher. CI installs it so the tests run.
+- **On whenever a key is set, for new writes; old runs are not rewritten** until `gmd journal encrypt`.
+  Each value says whether it is encrypted, so a journal can hold both and needs no format change.
+- A value is bound to its place (run, step, sub-step, column) as associated data, and replay hashes become
+  HMACs, so neither copying values around nor guessing short inputs works without the key.
+
 ## 10. Change log of this document
 
 | Date | Change |
@@ -403,3 +438,5 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Built `par for`: R-LANG-23 and R-RUN-8 added as Built, the §9 row retired with the decisions taken. |
 | 2026-12-03 | Built agent memory: R-AGT-5 added as Built, the §9 row retired with the decisions taken. |
 | 2026-12-03 | Built review edits: R-LANG-24 added as Built, answering the question left open for P-1, with the decisions taken. |
+| 2026-12-03 | Built run-time enforcement for made-up capability kinds (security finding 8): R-TOOL-5 and R-CHK-15 added as Built, the §9 row retired with the decisions taken, §8 updated. |
+| 2026-12-03 | Built journal encryption: R-RUN-9 added as Built, the §9 row retired with the decisions taken, key rotation added as Proposed, §8 updated. |

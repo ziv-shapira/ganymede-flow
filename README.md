@@ -108,6 +108,7 @@ If the run stops at `human.approve`, answer at the console, or later with `gmd r
 | `gmd estimate` | Show a flow's worst case before running it. |
 | `gmd run` / `gmd resume` | Start a run; continue one that paused or stopped. |
 | `gmd runs` / `gmd show` | List runs; show one step by step. |
+| `gmd journal keygen` / `gmd journal encrypt` | Make a key for encrypting the journal (`GANYMEDE_JOURNAL_KEY`); encrypt runs written before it was set. |
 | `gmd serve` | Serve a project over HTTP. |
 | `gmd lsp` | Run the language server (used by editors). |
 

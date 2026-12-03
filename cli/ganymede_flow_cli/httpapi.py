@@ -31,6 +31,7 @@ from typing import Optional
 from urllib.parse import parse_qs, urlparse
 
 from ganymede_flow.effects import NO_EDIT
+from ganymede_flow.journal_crypto import JournalKeyError
 
 from . import __version__
 from .serve import Service, ServiceError
@@ -194,6 +195,8 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
                     self._send(status, payload)
                 except ServiceError as e:
                     self._error(e.status, e.code, e.message)
+                except JournalKeyError as e:            # names the variable to set, never the key
+                    self._error(500, "journal_key", str(e))
                 except Exception:  # noqa: BLE001
                     service.log("internal error:\n" + traceback.format_exc())
                     self._error(500, "internal_error", "something went wrong on the server")

@@ -6,6 +6,7 @@
 
     [run]
     journal = ".ganymede/journal.db"        # relative to the manifest's directory
+    journal_key_env = "GANYMEDE_JOURNAL_KEY"  # with this variable set, run contents are encrypted (docs/journal.md)
     max_tokens = 4096                   # output tokens allowed per model call
     max_rounds = 8                      # model calls one agent may make
     max_retries = 2                     # validation retries per agent
@@ -22,6 +23,10 @@
     node = "node"                       # Node 22.6+ for `= ts "module:function"` tools
     timeout_seconds = 60                # a tool call running longer than this is killed
     env = ["MY_TOOL_TOKEN"]             # environment variables workers may see (they get no others)
+
+    [capabilities]                      # what a made-up capability kind may touch, enforced while tools run
+    "db.write" = ['net("db.internal")'] # (kinds with no entry are checked before the run only: W006)
+    "pricing.override" = []             # nothing: pure computation
 
     [prices."claude-sonnet-5-5"]        # USD per million tokens, from your provider's pricing page.
     input = 3.00                        # Needed only if a flow declares a `cost` budget; never guessed.
@@ -71,7 +76,7 @@ RUN_LIMITS = ("max_tokens", "max_rounds", "max_retries", "max_parallel")
 ESTIMATE_KEYS = ("input_tokens", "tool_result_tokens", "tools_per_round", "model_seconds", "tool_seconds")
 SERVE_KEYS = {"host", "port", "max_concurrent_runs", "resume_interrupted", "token_env", "approver_token_env",
               "max_body_bytes", "hooks", "schedules"}
-KNOWN_KEYS = {"project": {"name", "language"}, "run": {"journal", *RUN_LIMITS}, "serve": SERVE_KEYS, "host": {"paths", "mode", "python", "node", "timeout_seconds", "env"},
+KNOWN_KEYS = {"project": {"name", "language"}, "run": {"journal", "journal_key_env", *RUN_LIMITS}, "serve": SERVE_KEYS, "host": {"paths", "mode", "python", "node", "timeout_seconds", "env"},
               "estimate": set(ESTIMATE_KEYS)}
 
 
@@ -120,6 +125,7 @@ class Manifest:
     name: Optional[str] = None
     language: str = LANGUAGE_DEFAULT
     journal: Optional[str] = None
+    journal_key_env: str = "GANYMEDE_JOURNAL_KEY"     # the environment variable holding the journal key, if any
     models: dict = field(default_factory=dict)
     host_paths: list = field(default_factory=list)
     host_mode: Optional[str] = None
@@ -131,6 +137,7 @@ class Manifest:
     prices: dict = field(default_factory=dict)        # model id -> Price
     run_limits: dict = field(default_factory=dict)    # max_tokens / max_rounds / max_retries / max_parallel
     estimate: dict = field(default_factory=dict)      # assumptions for `gmd estimate`
+    capabilities: dict = field(default_factory=dict)  # made-up kind -> [Cap] of fs/net/shell grants (W006)
     warnings: list = field(default_factory=list)
 
     @property
@@ -172,13 +179,16 @@ def load_manifest(path: Path) -> Manifest:
             if k not in keys:
                 m.warnings.append(f"unknown key `{k}` in [{sec}]")
     for k in data:
-        if k not in KNOWN_KEYS and k not in ("models", "prices"):
+        if k not in KNOWN_KEYS and k not in ("models", "prices", "capabilities"):
             m.warnings.append(f"unknown section [{k}]")
 
-    for label, value in (("project.name", proj.get("name")), ("run.journal", run.get("journal"))):
+    for label, value in (("project.name", proj.get("name")), ("run.journal", run.get("journal")),
+                         ("run.journal_key_env", run.get("journal_key_env"))):
         if value is not None and not isinstance(value, str):
             raise ManifestError(f"{path}: {label} must be a string")
     m.name, m.journal = proj.get("name"), run.get("journal")
+    if run.get("journal_key_env"):
+        m.journal_key_env = run["journal_key_env"]
     m.language = _language_version(proj.get("language"), path)
     if not all(isinstance(k, str) and isinstance(v, str) for k, v in models.items()):
         raise ManifestError(f"{path}: every entry in [models] must be a string")
@@ -225,6 +235,7 @@ def load_manifest(path: Path) -> Manifest:
             m.estimate[key] = v
 
     _load_serve(m, section("serve"), path)
+    m.capabilities = _load_capabilities(section("capabilities"), path)
 
     for model, entry in section("prices").items():
         if not isinstance(entry, dict) or set(entry) != {"input", "output"}:
@@ -255,6 +266,44 @@ def _language_version(value, path) -> str:
                             f"and ganymede-flow-cli to run it.")
     raise ManifestError(f"{path}: there is no Ganymede language version {value} "
                         f"(supported: {', '.join(LANGUAGE_VERSIONS)})")
+
+
+_KIND = r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*"    # a capability name, as in .gmd files
+_GRANT = re.compile(rf'^({_KIND})(?:\("([^"\\]*)"\))?$')
+
+
+def _load_capabilities(table: dict, path) -> dict:
+    """[capabilities]: what each made-up capability kind may touch, as fs/net/shell grants the sandbox enforces.
+
+        "db.write" = ['net("db.internal")']
+        "pricing.override" = []                 # nothing: the tool runs fully locked down for it
+    """
+    from .nodes import Cap
+    from .sandbox import is_enforced_kind
+
+    out = {}
+    for kind, grants in table.items():
+        if not re.fullmatch(_KIND, kind):
+            raise ManifestError(f'{path}: capabilities."{kind}" is not a capability name (like `db.write`)')
+        if is_enforced_kind(kind):
+            raise ManifestError(f"{path}: capabilities.\"{kind}\": `{kind.split('.')[0]}` is enforced already; "
+                                f"[capabilities] maps kinds your project makes up, like `db.write`")
+        if not isinstance(grants, list) or not all(isinstance(g, str) for g in grants):
+            raise ManifestError(f"{path}: capabilities.\"{kind}\" must be a list of grants in quotes, "
+                                f"like ['net(\"db.internal\")'], or [] for none")
+        caps = []
+        for g in grants:
+            m = _GRANT.match(g.strip())
+            if not m or not is_enforced_kind(m.group(1)):
+                raise ManifestError(f"{path}: capabilities.\"{kind}\": {g!r} is not an fs, net or shell grant "
+                                    f"(write e.g. 'net(\"db.internal\")', 'fs.write(\"out/**\")' or 'shell')")
+            name, scope = m.group(1), m.group(2)
+            if name.split(".")[0] == "net" and scope is not None and ":" in scope:
+                raise ManifestError(f"{path}: capabilities.\"{kind}\": {g!r}: a net scope is a host name "
+                                    f"pattern, without a port")
+            caps.append(Cap(name, scope))
+        out[kind] = caps
+    return out
 
 
 _NAME = re.compile(r"^[A-Za-z0-9_-]+$")

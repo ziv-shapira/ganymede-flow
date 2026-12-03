@@ -14,6 +14,9 @@ Two tables:
 Run statuses:  queued | running | suspended | done | failed (a `fail` statement) | error (resumable) | interrupted
 Step statuses: started | ok | error | pending (waiting for a human) | breach (a budget stopped it; replayed as the same breach)
 
+Encryption (journal_crypto.py): given a key, the content columns (RUN_CONTENT, STEP_CONTENT) are sealed as they
+are written and opened as they are read, so everything above this class sees plain values either way.
+
 Format versions (docs/journal.md): the file's format number is SQLite's `PRAGMA user_version`. Format 1 is
 the first. Opening a journal brings an older format up to JOURNAL_FORMAT, after copying the file to
 `<name>.format<N>.bak`; a newer format, or an SQLite file with no format number, is refused without touching
@@ -32,9 +35,12 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .errors import GanymedeError
+from .journal_crypto import DEFAULT_KEY_ENV, Sealer, is_sealed, no_key_error
 from .values import decode, encode
 
 JOURNAL_FORMAT = 1                     # bump with a new entry in MIGRATIONS whenever SCHEMA or replay changes
+RUN_CONTENT = ("args", "source", "result", "error")                 # sealed when the journal has a key
+STEP_CONTENT = ("input", "output", "error", "convo", "result")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -119,8 +125,19 @@ def path_key(step) -> tuple:
     return tuple(int(x) for x in str(step).split("."))
 
 
+def _run_at(run_id, column) -> str:
+    return f"run {run_id}|{column}"
+
+
+def _step_at(run_id, step, sub, column) -> str:
+    return f"run {run_id}|{step}|{sub}|{column}"
+
+
 class Journal:
-    def __init__(self, path):
+    def __init__(self, path, key: Optional[str] = None, key_env: str = DEFAULT_KEY_ENV):
+        """`key`: seal what is written from now on (see journal_crypto.py), and open what was sealed before."""
+        self.key_env = key_env
+        self.sealer = Sealer(key, key_env) if key else None     # refused before the file is touched
         path = str(path)
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -198,14 +215,75 @@ class Journal:
         # writing and the file on disk is complete. Uncommitted data would sit in a WAL file, which we never use.
         shutil.copyfile(self.path, target)
 
+    # ---------------- encryption ----------------
+    def _seal(self, text: Optional[str], where: str) -> Optional[str]:
+        return self.sealer.seal(text, where) if self.sealer else text
+
+    def _key_hash(self, h: Optional[str]) -> Optional[str]:
+        return self.sealer.keyed_hash(h) if self.sealer else h
+
+    def same_input(self, stored: Optional[str], h: str) -> bool:
+        """Does a journaled step's input hash match `h` (a plain `sha256:` digest)? Works for keyed hashes too."""
+        return self.sealer.same_hash(stored, h) if self.sealer else stored == h
+
+    def _open(self, row: dict) -> dict:
+        """Open the sealed values of a `runs` or `journal` row (a row of other columns passes through)."""
+        run_id = row.get("run_id")
+        if "step" in row and "sub" in row:
+            columns, where = STEP_CONTENT, lambda c: _step_at(run_id, row["step"], row["sub"], c)
+        else:
+            columns, where = RUN_CONTENT, lambda c: _run_at(run_id, c)
+        for c in columns:
+            if is_sealed(row.get(c)):
+                if self.sealer is None:
+                    raise no_key_error(run_id, self.key_env)
+                row[c] = self.sealer.open(row[c], where(c))
+        return row
+
     def _one(self, sql, params=()):
         with self._lock:
             row = self.db.execute(sql, params).fetchone()
-        return dict(row) if row else None
+        return self._open(dict(row)) if row else None
 
     def _all(self, sql, params=()):
         with self._lock:
-            return [dict(r) for r in self.db.execute(sql, params).fetchall()]
+            return [self._open(dict(r)) for r in self.db.execute(sql, params).fetchall()]
+
+    def encrypted_runs(self) -> int:
+        """How many runs hold at least one sealed value (readable without the key)."""
+        with self._lock:
+            ids = {r[0] for r in self.db.execute(
+                "SELECT run_id FROM runs WHERE " + " OR ".join(f"{c} LIKE 'gmd-enc1:%'" for c in RUN_CONTENT))}
+            ids |= {r[0] for r in self.db.execute(
+                "SELECT run_id FROM journal WHERE " + " OR ".join(f"{c} LIKE 'gmd-enc1:%'" for c in STEP_CONTENT))}
+        return len(ids)
+
+    def encrypt_all(self) -> int:
+        """Seal every plain value and key every plain hash, in one transaction (`gmd journal encrypt`). Returns the
+        number of values sealed. Values sealed already are left as they are."""
+        if self.sealer is None:
+            raise no_key_error("(any)", self.key_env)
+        n = 0
+        with self._lock, self.db:
+            for r in self.db.execute("SELECT * FROM runs").fetchall():
+                r = dict(r)
+                new = {c: self._seal(r[c], _run_at(r["run_id"], c)) for c in RUN_CONTENT}
+                n += sum(1 for c in RUN_CONTENT if r[c] is not None and new[c] != r[c])
+                self.db.execute(f"UPDATE runs SET {', '.join(f'{c}=?' for c in RUN_CONTENT)}, source_hash=? "
+                                f"WHERE run_id=?",
+                                (*new.values(), self._key_hash_source(r["source_hash"]), r["run_id"]))
+            for r in self.db.execute("SELECT * FROM journal").fetchall():
+                r = dict(r)
+                new = {c: self._seal(r[c], _step_at(r["run_id"], r["step"], r["sub"], c)) for c in STEP_CONTENT}
+                n += sum(1 for c in STEP_CONTENT if r[c] is not None and new[c] != r[c])
+                self.db.execute(f"UPDATE journal SET {', '.join(f'{c}=?' for c in STEP_CONTENT)}, input_hash=? "
+                                f"WHERE run_id=? AND step=? AND sub=?",
+                                (*new.values(), self._key_hash(r["input_hash"]), r["run_id"], r["step"], r["sub"]))
+        return n
+
+    def _key_hash_source(self, h: Optional[str]) -> Optional[str]:
+        """`source_hash` is a bare hex digest; keyed, it takes the `hmac-sha256:` form."""
+        return self._key_hash(h if h is None or ":" in h else f"sha256:{h}") if self.sealer else h
 
     def _exec(self, sql, params=()):
         with self._lock, self.db:
@@ -220,7 +298,9 @@ class Journal:
         now = time.time()
         self._exec("INSERT INTO runs (run_id, flow, args, source, source_hash, file_path, base_dirs, status, result,"
                    " error, created, updated, trigger, engine_version, language) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                   (run_id, flow, dumps(args), source, hashlib.sha256(source.encode("utf-8")).hexdigest(),
+                   (run_id, flow, self._seal(dumps(args), _run_at(run_id, "args")),
+                    self._seal(source, _run_at(run_id, "source")),
+                    self._key_hash_source(hashlib.sha256(source.encode("utf-8")).hexdigest()),
                     file_path, json.dumps([str(d) for d in base_dirs]), "running", None, None, now, now, trigger,
                     __version__, language))
 
@@ -229,7 +309,8 @@ class Journal:
 
     def set_status(self, run_id, status, result=None, error=None) -> None:
         self._exec("UPDATE runs SET status=?, result=?, error=?, updated=? WHERE run_id=?",
-                   (status, None if result is None else dumps(result), error, time.time(), run_id))
+                   (status, self._seal(None if result is None else dumps(result), _run_at(run_id, "result")),
+                    self._seal(error, _run_at(run_id, "error")), time.time(), run_id))
 
     def list_runs(self, status: Optional[str] = None, limit: Optional[int] = None) -> list:
         sql = "SELECT run_id, flow, status, created, updated, file_path, trigger FROM runs"
@@ -285,8 +366,10 @@ class Journal:
             self.db.execute(
                 "INSERT OR REPLACE INTO journal (run_id, step, sub, kind, name, flow, input_hash, input, output,"
                 " status, ts) VALUES (?,?,0,?,?,?,?,?,?,?,?)",
-                (run_id, str(step), kind, name, flow, input_hash, dumps(input_value),
-                 None if output is None else dumps(output), status, time.time()))
+                (run_id, str(step), kind, name, flow, self._key_hash(input_hash),
+                 self._seal(dumps(input_value), _step_at(run_id, step, 0, "input")),
+                 self._seal(None if output is None else dumps(output), _step_at(run_id, step, 0, "output")),
+                 status, time.time()))
 
     def begin(self, run_id, step, kind, name, flow, input_hash, input_value) -> None:
         """Start a step from scratch (drops any earlier attempt's sub-rows and checkpoint)."""
@@ -307,15 +390,16 @@ class Journal:
     def finish(self, run_id, step, output, rounds=0, tokens_in=0, tokens_out=0, duration_ms=0, cost=0) -> None:
         self._exec("UPDATE journal SET status='ok', output=?, rounds=?, tokens_in=?, tokens_out=?, duration_ms=?,"
                    " cost=?, error=NULL, ts=? WHERE run_id=? AND step=? AND sub=0",
-                   (dumps(output), rounds, tokens_in, tokens_out, duration_ms, cost, time.time(), run_id, str(step)))
+                   (self._seal(dumps(output), _step_at(run_id, step, 0, "output")), rounds, tokens_in, tokens_out,
+                    duration_ms, cost, time.time(), run_id, str(step)))
 
     def mark_breach(self, run_id, step, record, rounds=0, tokens_in=0, tokens_out=0, duration_ms=0, cost=0) -> None:
         """A budget stopped this step. Recorded as its outcome so replay raises the same breach, whatever
         the timing was (this matters inside `par`), and with the spend it had already caused."""
         self._exec("UPDATE journal SET status='breach', error=?, rounds=?, tokens_in=?, tokens_out=?, duration_ms=?,"
                    " cost=?, ts=? WHERE run_id=? AND step=? AND sub=0",
-                   (json.dumps(record), rounds, tokens_in, tokens_out, duration_ms, cost, time.time(),
-                    run_id, str(step)))
+                   (self._seal(json.dumps(record), _step_at(run_id, step, 0, "error")), rounds, tokens_in,
+                    tokens_out, duration_ms, cost, time.time(), run_id, str(step)))
 
     def mark_caught(self, run_id, step, record, rounds=0, tokens_in=0, tokens_out=0, duration_ms=0, cost=0) -> None:
         """The step failed inside a `try`, which turned the failure into a value. Like a breach,
@@ -323,12 +407,12 @@ class Journal:
         {"kind", "message"}, as the flow saw it."""
         self._exec("UPDATE journal SET status='caught', error=?, rounds=?, tokens_in=?, tokens_out=?, duration_ms=?,"
                    " cost=?, ts=? WHERE run_id=? AND step=? AND sub=0",
-                   (json.dumps(record, ensure_ascii=False), rounds, tokens_in, tokens_out, duration_ms, cost,
-                    time.time(), run_id, str(step)))
+                   (self._seal(json.dumps(record, ensure_ascii=False), _step_at(run_id, step, 0, "error")), rounds,
+                    tokens_in, tokens_out, duration_ms, cost, time.time(), run_id, str(step)))
 
     def mark_error(self, run_id, step, error) -> None:
         self._exec("UPDATE journal SET status='error', error=?, ts=? WHERE run_id=? AND step=? AND sub=0",
-                   (error, time.time(), run_id, str(step)))
+                   (self._seal(error, _step_at(run_id, step, 0, "error")), time.time(), run_id, str(step)))
 
     # ---------------- agent conversation checkpoints ----------------
     def save_checkpoint(self, run_id, step, messages, rounds, spent=None) -> None:
@@ -336,7 +420,8 @@ class Journal:
         s = spent or {}
         self._exec("UPDATE journal SET convo=?, rounds=?, tokens_in=?, tokens_out=?, cost=?, duration_ms=?, ts=?"
                    " WHERE run_id=? AND step=? AND sub=0",
-                   (json.dumps(messages, ensure_ascii=False), rounds, s.get("in", 0), s.get("out", 0),
+                   (self._seal(json.dumps(messages, ensure_ascii=False), _step_at(run_id, step, 0, "convo")),
+                    rounds, s.get("in", 0), s.get("out", 0),
                     s.get("cost", 0), s.get("ms", 0), time.time(), run_id, str(step)))
 
     def load_checkpoint(self, run_id, step) -> Optional[dict]:
@@ -360,11 +445,15 @@ class Journal:
     def add_sub(self, run_id, step, sub, name, call_id, input_value) -> None:
         self._exec("INSERT OR REPLACE INTO journal (run_id, step, sub, kind, name, call_id, input, status, ts)"
                    " VALUES (?,?,?,'tool',?,?,?,'started',?)",
-                   (run_id, str(step), sub, name, call_id, dumps(input_value), time.time()))
+                   (run_id, str(step), sub, name, call_id,
+                    self._seal(dumps(input_value), _step_at(run_id, step, sub, "input")), time.time()))
 
     def finish_sub(self, run_id, step, sub, ok, block, duration_ms) -> None:
         text = block.get("content") if isinstance(block, dict) else str(block)
         self._exec("UPDATE journal SET status=?, output=?, error=?, result=?, duration_ms=?, ts=?"
                    " WHERE run_id=? AND step=? AND sub=?",
-                   ("ok" if ok else "error", dumps(text) if ok else None, None if ok else text,
-                    json.dumps(block, ensure_ascii=False), duration_ms, time.time(), run_id, str(step), sub))
+                   ("ok" if ok else "error",
+                    self._seal(dumps(text) if ok else None, _step_at(run_id, step, sub, "output")),
+                    self._seal(None if ok else text, _step_at(run_id, step, sub, "error")),
+                    self._seal(json.dumps(block, ensure_ascii=False), _step_at(run_id, step, sub, "result")),
+                    duration_ms, time.time(), run_id, str(step), sub))

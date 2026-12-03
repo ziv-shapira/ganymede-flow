@@ -98,7 +98,8 @@ class JournaledEffects(Effects):
         done = row is not None and row["status"] == "ok"
         breach = row is not None and row["status"] == "breach"
         caught = row is not None and row["status"] == "caught"
-        if (done or breach or caught) and (row["kind"], row["name"], row["input_hash"]) != (kind, name, h):
+        if (done or breach or caught) and ((row["kind"], row["name"]) != (kind, name)
+                                           or not self.j.same_input(row["input_hash"], h)):
             raise ReplayMismatch(
                 f"step {step}: the journal recorded {row['kind']} `{row['name']}` with different input than "
                 f"this run now produces for {kind} `{name}`. The flow or a host tool behaved "

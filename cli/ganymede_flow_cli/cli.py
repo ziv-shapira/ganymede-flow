@@ -1,4 +1,4 @@
-"""The `gmd` command line: new, doctor, check, estimate, run, resume, runs, show, serve, lsp."""
+"""The `gmd` command line: new, doctor, check, estimate, run, resume, runs, show, journal, serve, lsp."""
 from __future__ import annotations
 
 import argparse
@@ -22,6 +22,7 @@ from ganymede_flow.host import HostSettings, settings_for
 from .httpapi import Auth, make_server
 from ganymede_flow.estimate import EstimateConfig, Estimator, budget_diagnostics, format_estimate, missing_prices
 from ganymede_flow.journal import Journal, JournalFormatError, loads
+from ganymede_flow.journal_crypto import DEFAULT_KEY_ENV, JournalKeyError, new_key
 from ganymede_flow.modules import compile_file, compile_stored
 from ganymede_flow.parser import MissingDependency, parse
 from ganymede_flow.project import LANGUAGE_DEFAULT, Manifest, ManifestError, ServeConfig, discover
@@ -66,17 +67,24 @@ def _journal_path(args, manifest) -> Path:
 _OPEN_JOURNALS: list = []        # every journal a command opens; main() closes them all, even on errors
 
 
+def _journal_key(manifest) -> tuple:
+    """(the journal key or None, the environment variable it comes from)."""
+    env = manifest.journal_key_env if manifest else DEFAULT_KEY_ENV
+    return os.environ.get(env) or None, env
+
+
 def _open_journal(args, manifest, must_exist: bool = False) -> Journal:
-    if getattr(args, "no_journal", False):
-        journal = Journal(":memory:")
-    else:
-        path = _journal_path(args, manifest)
-        if must_exist and not path.exists():
-            raise SystemExit(f"no journal at {path} (use --journal PATH, or run from your project folder)")
-        try:
-            journal = Journal(path)
-        except JournalFormatError as e:
-            raise SystemExit(f"error: {e}") from None
+    key, env = _journal_key(manifest)
+    try:
+        if getattr(args, "no_journal", False):
+            journal = Journal(":memory:", key, env)
+        else:
+            path = _journal_path(args, manifest)
+            if must_exist and not path.exists():
+                raise SystemExit(f"no journal at {path} (use --journal PATH, or run from your project folder)")
+            journal = Journal(path, key, env)
+    except (JournalFormatError, JournalKeyError) as e:
+        raise SystemExit(f"error: {e}") from None
     _OPEN_JOURNALS.append(journal)
     return journal
 
@@ -131,6 +139,7 @@ def _run_options(args, manifest, fallback_cwd=None, **extra) -> RunOptions:
                       models=manifest.models if manifest else None, prices=manifest.prices if manifest else None,
                       host=_host_settings(manifest, fallback_cwd or Path.cwd()),
                       language=manifest.language if manifest else LANGUAGE_DEFAULT,
+                      capabilities=manifest.capabilities if manifest else None,
                       **(manifest.run_limits if manifest else {}), **extra)
 
 
@@ -432,6 +441,24 @@ def cmd_show(args) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- journal
+def cmd_journal(args) -> int:
+    manifest = _manifest(Path.cwd())
+    _, env = _journal_key(manifest)
+    if args.action == "keygen":
+        print(new_key())
+        print(f"Keep it somewhere safe, apart from the journal, and set it as {env}. Runs encrypted with it cannot "
+              f"be read or resumed without it.", file=sys.stderr)
+        return 0
+    if not os.environ.get(env):
+        raise SystemExit(f"error: set {env} to the journal key first (make one with `{_prog()} journal keygen`)")
+    journal = _open_journal(args, manifest, must_exist=True)
+    n = journal.encrypt_all()
+    print(f"encrypted {_plural(n, 'value')} in {journal.path}; "
+          f"{_plural(journal.encrypted_runs(), 'run')} now need {env} to be read")
+    return 0
+
+
 # ---------------------------------------------------------------- estimate
 def cmd_estimate(args) -> int:
     path = Path(args.file)
@@ -618,6 +645,12 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("run_id")
     journal_opt(w)
     w.set_defaults(fn=cmd_show)
+
+    j = sub.add_parser("journal", help="journal encryption: make a key, or encrypt runs written before it was set")
+    j.add_argument("action", choices=["keygen", "encrypt"],
+                   help="keygen: print a new random key; encrypt: encrypt every run still stored in plain text")
+    journal_opt(j)
+    j.set_defaults(fn=cmd_journal)
     return ap
 
 
@@ -630,7 +663,7 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.fn(args)
-    except MissingDependency as e:
+    except (MissingDependency, JournalKeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     finally:

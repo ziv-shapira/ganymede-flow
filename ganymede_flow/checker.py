@@ -22,6 +22,8 @@ Capability rules (all static, nothing is inferred):
   E078  a limit that does not fit its type (`Int max 5`, `Text in 1..5`, `Float in 0..1`, `in 5..1`, `min 5 max 1`)
   E079  a `matching` regex that is invalid, or outside the subset JSON Schema and Python read the same way
   E080  a literal value outside the limits of the type it goes into
+  W006  a tool needs a made-up kind (`db.write`) that ganymede.toml [capabilities] does not map to fs/net/shell
+        grants, so nothing limits the tool while it runs
 
 Scopes belong on grants (`uses` / `grants`), never on tools. A tool declares only the kind of
 authority it needs (`needs [fs.write]`); whoever calls it narrows that with a scope
@@ -41,6 +43,7 @@ from typing import Optional
 from . import nodes as N
 from .budget import parse_budget
 from .diagnostics import Diagnostic
+from .sandbox import is_enforced_kind, mapped_grants
 from .typeops import TypeEnv, regex_problem, variants_to_json
 
 PRIMITIVES = {"Text", "Int", "Float", "Bool", "Unit"}
@@ -125,8 +128,10 @@ class Var:
 
 
 class Checker:
-    def __init__(self, program: N.Program):
+    def __init__(self, program: N.Program, capabilities: Optional[dict] = None):
         self.program = program
+        self.capabilities = capabilities or {}   # ganymede.toml [capabilities]: made-up kinds enforced at run time
+        self.unenforced: set = set()             # made-up kinds already reported by W006
         self.builtins = BUILTINS
         # Variants whose payload type depends on where they come from, like `ok(Text)` from `try f(x)`:
         # the type-set member "ok(Text)" -> ("ok", {"Text"}). A `match` arm names them by the base name.
@@ -561,6 +566,15 @@ class Checker:
                          t.pos, len(t.name),
                          help=f"write `needs [{need.name}]` and scope the caller instead, "
                               f"e.g. `uses [{fmt_cap(need)}]`")
+            if (not is_enforced_kind(need.name) and need.name not in self.unenforced
+                    and mapped_grants(need.name, self.capabilities) is None):
+                self.unenforced.add(need.name)
+                self.warn("W006",
+                          f"`{need.name}` is checked before the run, but nothing limits what tool `{t.name}` "
+                          f"does with it while it runs",
+                          t.pos, len(t.name),
+                          help=f'say what it may touch in ganymede.toml: [capabilities] "{need.name}" = '
+                               f"['net(\"host\")'] (fs, net or shell grants), or [] if it needs none")
         if t.host_lang not in HOST_LANGS:
             self.err("E061", f"unknown host language `{t.host_lang}`", t.pos, len(t.name),
                      help=f"use one of: {', '.join(sorted(HOST_LANGS))}")
@@ -1274,5 +1288,5 @@ class Checker:
                           f"or narrow what `{d.name}` needs")
 
 
-def check(program: N.Program) -> list:
-    return Checker(program).run()
+def check(program: N.Program, capabilities: Optional[dict] = None) -> list:
+    return Checker(program, capabilities).run()

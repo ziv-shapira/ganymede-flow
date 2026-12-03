@@ -101,8 +101,10 @@ class LiveEffects(Effects):
     def __init__(self, checker, provider, tracer: Tracer, *, auto_yes: bool = False,
                  base_dirs=(), model: str | None = None, max_retries: int = 2,
                  max_rounds: int = 8, max_tokens: int = 4096, input_fn=input, interactive=None,
-                 models: dict | None = None, meter: BudgetMeter | None = None, host=None):
+                 models: dict | None = None, meter: BudgetMeter | None = None, host=None,
+                 capabilities: dict | None = None):
         self.chk = checker
+        self.capabilities = capabilities or {}             # ganymede.toml [capabilities]: made-up kind -> grants
         self.host = host or InProcessBridge(base_dirs)      # how `tool` declarations actually run
         # the folder relative paths are resolved against when checking scopes (the tools' working directory)
         self.root = Path(getattr(getattr(self.host, "s", None), "cwd", None) or os.getcwd())
@@ -388,7 +390,7 @@ class LiveEffects(Effects):
             kwargs[p.name] = to_jsonable(self.types.validate(p.type, args[p.name], path=p.name))
         policy = None
         if held is not None and getattr(self.host, "sandboxed", False):
-            policy = compute_policy(self.chk.resolve(tool.needs), held)
+            policy = compute_policy(self.chk.resolve(tool.needs), held, self.capabilities)
         result = self.host.call(tool, kwargs, policy)
         if self.types.is_unit(tool.ret):
             return None
