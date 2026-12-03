@@ -138,9 +138,16 @@ def _decl(t: Tree):
     if k == "type_decl":
         body, doc = c[1], (_unquote(c[2]) if len(c) > 2 else None)
         if body.data == "record_type":
-            fields = {str(f.children[0]): _union(f.children[1]) for f in body.children}
-            docs = {str(f.children[0]): _unquote(f.children[2]) for f in body.children if len(f.children) > 2}
-            return N.TypeDecl(str(c[0]), None, fields, _pos(c[0]), doc, docs)
+            fields, docs, dups = {}, {}, []
+            for f in body.children:
+                name = str(f.children[0])
+                if name in fields:
+                    dups.append(N.RecordField(name, None, _pos(f.children[0])))
+                    continue
+                fields[name] = _union(f.children[1])
+                if len(f.children) > 2:
+                    docs[name] = _unquote(f.children[2])
+            return N.TypeDecl(str(c[0]), None, fields, _pos(c[0]), doc, docs, dups)
         return N.TypeDecl(str(c[0]), _union(body), None, _pos(c[0]), doc)
     if k == "import_decl":
         return N.ImportDecl(_unquote(c[0]), _pos(c[0]))

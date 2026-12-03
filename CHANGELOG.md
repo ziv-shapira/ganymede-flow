@@ -39,6 +39,15 @@ the Python API are unchanged.
   variant called `Txet`. Capitalized names there are now always types, so it is E002 with "did you mean
   `Text`?". Write variants in lowercase (`yes | no`, `done(Text)`).
 - **Fix**: large `Int` literals (above 2^53) are now exact; they were rounded.
+- **Fix**: a union that includes another union with a payload variant, such as
+  `type Outcome = Verdict | timeout` with `Verdict = approved | rejected(Text)`, rejected every agent answer.
+- **Fix**: a list type's variants, as in `type Levels = [low | high]`, can now be used in a flow (they were E001).
+- **Fix**: `Diff(d)` in a `match` gives `d` the record type, so `d.patch` is checked.
+- **Stricter checks**, which may make a file that passed before fail: a record field, parameter or `par` name
+  declared twice, a variant declared with different payloads, or a type named `Text`, `Int`, `Float`, `Bool`
+  or `Unit` (E003); a type that contains itself (E081); a `match` arm that binds a payload its variant lacks
+  (E082); a type name starting with a lowercase letter (E083); an unknown field in a prompt's `{t.field}`
+  (E018). A `match` arm that can never run is now a warning (W005).
 
 - **Build records and variants in a flow**: `{ summary: s, verdict: approved }` makes a record of the declared
   type with exactly those fields, `{ t with summary: s }` copies one with some fields replaced, and

@@ -138,6 +138,7 @@ class Checker:
         self.callables: dict = {}      # tools, agents and flows share one namespace
         self.variants: set = set()
         self.payloads: dict = {}
+        self.variant_payload: dict = {}  # variant declared in a `type` -> its payload type, or None (E003)
         self.known: set = set(PRIMITIVES)
         self.flow: Optional[N.FlowDecl] = None
         self.grants: list = []
@@ -163,6 +164,9 @@ class Checker:
         self.collect()
         for d in self.program.decls:
             if isinstance(d, N.TypeDecl):                  # names (E002) and limits (E078, E079) in its body
+                for f in d.duplicate_fields:
+                    self.err("E003", f"type `{d.name}` declares the field `{f.name}` twice", f.pos, len(f.name),
+                             help="remove one, or rename it")
                 for vs in [d.variants or []] + list((d.fields or {}).values()):
                     self.check_type(vs, d.pos)
                     for v in vs:
@@ -181,6 +185,7 @@ class Checker:
             if isinstance(d, N.FlowDecl):
                 self.check_flow(d)
         self.check_recursion()
+        self.check_type_cycles()
         seen, out = set(), []
         for d in sorted(self.diags, key=lambda d: (d.pos.file, d.pos.line, d.pos.col, d.code)):
             key = (d.code, d.pos, d.message)
@@ -201,13 +206,20 @@ class Checker:
                     self.err("E003", "`Error` is built in and cannot be declared", d.pos, len(d.name),
                              help="choose another name; `Error` is what `try` gives back when a call fails")
                     continue
+                if d.name in PRIMITIVES:
+                    self.err("E003", f"`{d.name}` is a built-in type and cannot be declared", d.pos, len(d.name),
+                             help="choose another name")
+                    continue
+                if not is_type_name(d.name):
+                    self.err("E083", f"type `{d.name}` must start with a capital letter", d.pos, len(d.name),
+                             help=f"write `{d.name[:1].upper() + d.name[1:]}`; lowercase names are variants")
                 self._define(self.types, d, "type")
                 self.known.add(d.name)
                 for v in d.variants or []:
-                    self._add_variant(v)
+                    self._add_variant(v, d.pos)
                 for vs in (d.fields or {}).values():
                     for v in vs:
-                        self._add_variant(v)
+                        self._add_variant(v, d.pos)
             elif isinstance(d, N.CapsDecl):
                 self._define(self.capsets, d, "capability set")
             elif isinstance(d, (N.ToolDecl, N.AgentDecl, N.FlowDecl)):
@@ -232,14 +244,26 @@ class Checker:
         else:
             table[d.name] = d
 
-    def _add_variant(self, v: N.Variant):
+    def _add_variant(self, v: N.Variant, pos: N.Pos = N.NOPOS):
         # A name starting with a capital letter is a type, never a new variant: `summary: Txet` is a typo of a
         # type (E002), not a variant called `Txet`. Declared types are known already (see `collect`).
-        self.known.update(n for n in leaves(v.name) if not is_type_name(n))
-        if not is_list(v.name):
-            self.variants.add(v.name)
-        if v.payload:
-            self.payloads[v.name] = v.payload
+        bare = [n for n in leaves(v.name) if not is_type_name(n)]
+        self.known.update(bare)
+        self.variants.update(bare)                     # `[low | high]` declares `low` and `high` too
+        if is_list(v.name) or is_type_name(v.name):
+            return
+        # one variant, one payload: `done(Text)` in one type and `done(Int)` or plain `done` in another would
+        # make `done(x)` and a `match` arm's binding ambiguous
+        payload = v.payload
+        if v.name in self.variant_payload and self.variant_payload[v.name] != payload:
+            other = self.variant_payload[v.name]
+            fmt = lambda p: f"`{v.name}({p})`" if p else f"`{v.name}` without a payload"
+            self.err("E003", f"variant `{v.name}` is declared as {fmt(payload)} here and as {fmt(other)} elsewhere",
+                     pos, len(v.name), help="use one payload type for a variant everywhere, or rename one")
+            return
+        self.variant_payload[v.name] = payload
+        if payload:
+            self.payloads[v.name] = payload
 
     # ---------- types ----------
     def expand(self, name: str, seen=()) -> set:
@@ -453,9 +477,43 @@ class Checker:
             return
 
     def check_sig(self, d):
+        seen = set()
         for p in d.params:
+            if p.name in seen:
+                self.err("E003", f"`{d.name}` has two parameters called `{p.name}`", p.pos, len(p.name),
+                         help="rename one of them")
+            seen.add(p.name)
             self.check_type(p.type, p.pos)
         self.check_type(d.ret, d.pos)
+
+    def check_type_cycles(self) -> None:
+        """E081: a type that contains itself, directly or through other types, has no finite JSON Schema and
+        no value an agent could write out."""
+        graph = {}
+        for name, d in self.types.items():
+            refs = set()
+            for vs in [d.variants or []] + list((d.fields or {}).values()):
+                for v in vs:
+                    for n in (v.name, v.payload):
+                        if n:
+                            refs.update(x for x in leaves(n) if x in self.types)
+            graph[name] = refs
+        reported: set = set()
+        for start in graph:
+            stack, seen = [(start, (start,))], set()
+            while stack:
+                n, path = stack.pop()
+                for m in sorted(graph.get(n, ())):
+                    if m == start:
+                        if not reported & set(path):
+                            d = self.types[start]
+                            self.err("E081", f"type `{start}` contains itself: {' -> '.join(path + (start,))}",
+                                     d.pos, len(start),
+                                     help="recursive types are not supported; use a list or an id field instead")
+                            reported.update(path)
+                    elif m not in seen:
+                        seen.add(m)
+                        stack.append((m, path + (m,)))
 
     # ---------- capabilities ----------
     def resolve(self, spec: Optional[N.CapSpec], seen=()) -> list:
@@ -542,16 +600,21 @@ class Checker:
                      a.pos, len(a.name),
                      help=f"give it a prompt `{{ \"...\" }}`, or declare host code as a `tool` and call that")
         if a.prompt is not None:
-            params = {p.name for p in a.params}
+            params = {p.name: p for p in a.params}
             for m in INTERP.finditer(a.prompt):
-                if m.group(1).split(".")[0] not in params:
-                    pp = a.prompt_pos if a.prompt_pos.line else a.pos
-                    # +1 skips the opening quote; exact unless the prompt has escapes before the match
-                    at = N.Pos(pp.line, pp.col + 1 + m.start())
-                    self.err("E050",
-                             f"prompt of `{a.name}` uses unknown variable `{m.group(1)}`",
-                             at, len(m.group(0)),
-                             help=f"parameters in scope: {', '.join(sorted(params)) or '(none)'}")
+                root, *path = m.group(1).split(".")
+                pp = a.prompt_pos if a.prompt_pos.line else a.pos
+                # +1 skips the opening quote; exact unless the prompt has escapes before the match
+                at = N.Pos(pp.line, pp.col + 1 + m.start(), pp.file)
+                if root in params:
+                    t = self.type_set(params[root].type)
+                    for seg in path:                      # `{ticket.titel}`: E018, as in a flow
+                        t = self.field_type(t, seg, N.Ident(m.group(0), at))
+                    continue
+                self.err("E050",
+                         f"prompt of `{a.name}` uses unknown variable `{m.group(1)}`",
+                         at, len(m.group(0)),
+                         help=f"parameters in scope: {', '.join(sorted(params)) or '(none)'}")
 
     def check_scopable(self, held: list, tool: N.ToolDecl, pos, length, holder: str):
         """A scope is enforced against the tool's `path` argument; no `path`, no enforcement."""
@@ -710,6 +773,12 @@ class Checker:
                     elem = self.elems(t)
             self.loop_body(s.body, {**env, s.name: Var(elem)})
         elif isinstance(s, N.Par):
+            names = set()
+            for l in s.lets:
+                if l.name in names:
+                    self.err("E003", f"`par` binds `{l.name}` twice", l.pos, len(l.name),
+                             help="the branches run at the same time, so give each its own name")
+                names.add(l.name)
             new = {l.name: Var(self.let_type(l, env), l.mut, l.type) for l in s.lets}
             env.update(new)
         elif isinstance(s, N.Within):
@@ -755,6 +824,10 @@ class Checker:
         covered, wildcard = set(), False
         for arm in m.arms:
             inner = dict(env)
+            if wildcard or arm.pattern in covered:
+                self.warn("W005", f"this arm never runs: "
+                                  f"{'`_` above matches everything' if wildcard else f'`{arm.pattern}` is matched above'}",
+                          arm.pos, len(arm.pattern), help="remove it, or move it above the arm that takes its values")
             if arm.pattern == "_":
                 wildcard = True
             else:
@@ -763,7 +836,14 @@ class Checker:
                     self.err("E017", f"`{arm.pattern}` is not a variant of {fmt_t(st)}",
                              arm.pos, len(arm.pattern), help=self.dym(arm.pattern, names))
             if arm.binding:
-                inner[arm.binding] = Var(self.payload_type(arm.pattern, st))
+                pt = self.payload_type(arm.pattern, st)
+                if pt is None and (arm.pattern == "_" or (
+                        not is_type_name(arm.pattern) and (names is None or arm.pattern in names)
+                        and arm.pattern in self.variants)):
+                    what = "`_`" if arm.pattern == "_" else f"variant `{arm.pattern}`"
+                    self.err("E082", f"{what} has no payload, so there is nothing to bind to `{arm.binding}`",
+                             arm.pos, len(arm.pattern), help=f"write `{arm.pattern} =>`")
+                inner[arm.binding] = Var(pt)
             self.stmt(arm.body, inner)
         if names is not None and not wildcard:
             missing = names - covered
@@ -778,7 +858,10 @@ class Checker:
         if from_subject:
             return frozenset().union(*from_subject)
         payload = self.payloads.get(pattern)
-        return self.type_set([N.Variant(payload)]) if payload else None
+        if payload:
+            return self.type_set([N.Variant(payload)])
+        d = self.types.get(pattern)                   # `Diff(d)`: a record member of a union binds the record
+        return frozenset({pattern}) if d is not None and d.fields is not None else None
 
     # ---------- expressions ----------
     def expr(self, e, env, expected: Optional[frozenset] = None) -> Optional[frozenset]:

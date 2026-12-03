@@ -57,6 +57,7 @@ class TypeDecl:
     pos: Pos = NOPOS
     doc: Optional[str] = None         # `type T = ... "description"`
     field_docs: dict = field(default_factory=dict)    # field name -> its description
+    duplicate_fields: list = field(default_factory=list)   # [RecordField] declared a second time (E003)
 
 
 # ---------- capabilities ----------

@@ -125,6 +125,21 @@ class TypeEnv:
     def _inner(self, v: N.Variant):
         return v.payload or (v.name if self._is_typename(v.name) else None)
 
+    def flatten(self, tx: list, depth: int = 0) -> list:
+        """A union whose alternatives include other unions, with those expanded in place, as the checker sees
+        it: with `type Verdict = approved | rejected(Text)`, `Verdict | timeout` is
+        `approved | rejected(Text) | timeout`. Records and single-type aliases stay as they are."""
+        if len(tx) < 2 or depth > MAX_DEPTH:
+            return tx
+        out = []
+        for v in tx:
+            d = self.types.get(v.name) if v.payload is None and not v.limits else None
+            if d is not None and d.variants is not None and (len(d.variants) > 1 or d.variants[0].payload):
+                out += self.flatten(d.variants, depth + 1)
+            else:
+                out.append(v)
+        return out
+
     # ---------- limits ----------
     def base(self, name: str) -> str:
         """What a type name finally is, through aliases: `Text`, a list type, a record or union name."""
@@ -205,6 +220,7 @@ class TypeEnv:
         Variants. Only limits are checked; the checker has already proved the shape."""
         if depth > MAX_DEPTH:
             return
+        tx = self.flatten(tx)
         if len(tx) == 1 and tx[0].payload is None:
             self.check_value(tx[0].limits, value, path)
             self._check_name(tx[0].name, value, path, depth)
@@ -253,6 +269,7 @@ class TypeEnv:
     def schema(self, tx: list, depth: int = 0) -> dict:
         if depth > MAX_DEPTH:
             raise ValidationError("type nesting too deep (recursive types are not supported)")
+        tx = self.flatten(tx)
         if self.is_enum(tx):
             return {"type": "string", "enum": [v.name for v in tx]}
         if len(tx) == 1 and tx[0].payload is None:
@@ -294,6 +311,7 @@ class TypeEnv:
     def validate(self, tx: list, raw: Any, path: str = "$", depth: int = 0) -> Any:
         if depth > MAX_DEPTH:
             raise ValidationError(f"{path}: type nesting too deep")
+        tx = self.flatten(tx)
         names = [v.name for v in tx]
         if self.is_enum(tx):
             if isinstance(raw, str) and raw in names:

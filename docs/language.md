@@ -104,10 +104,16 @@ type Levels   = [low | high]                              // a list whose items 
 - A **record** is `{ field: Type, ... }`; a field's type may itself be an inline union.
 - `[T]` is a list of `T`. Lists are written as literals (`[a, b]`, `[]`; see [Expressions](#expressions)),
   or come from agents, tools and the list built-ins.
-- Variant names are global within a file: `urgent` means the same variant wherever it appears.
-- **Types start with a capital letter, variants with a lowercase one.** In a `type` body, a lowercase name
-  that is not a type declares a variant (`urgency: routine | urgent`), and a capitalized name must be a
-  declared or built-in type, so a typo like `summary: Txet` is E002 rather than a new variant called `Txet`.
+- Variant names are global within a program: `urgent` means the same variant wherever it appears, including
+  inside a list type (`[low | high]` declares `low` and `high`). So a variant has one payload type everywhere:
+  `done(Text)` in one type and `done(Int)` or a plain `done` in another is E003.
+- **Types start with a capital letter, variants with a lowercase one.** A type's own name must start with a
+  capital letter (E083). In a `type` body, a lowercase name that is not a type declares a variant
+  (`urgency: routine | urgent`), and a capitalized name must be a declared or built-in type, so a typo like
+  `summary: Txet` is E002 rather than a new variant called `Txet`.
+- A record declares each field once (E003). The built-in types `Text`, `Int`, `Float`, `Bool`, `Unit` and
+  `Error` cannot be declared again (E003).
+- A type cannot contain itself, directly or through other types (`type Node = { next: [Node] }`): E081.
 - A text after the type, or after a record field's type, **describes** it. Descriptions go to the model in
   the JSON Schema and help it answer: `type Ticket = { summary: Text "One sentence" } "A support ticket"`.
   Single variants cannot have one. See [Limits and descriptions](#limits-and-descriptions).
@@ -153,7 +159,8 @@ agent coder(plan: Plan) -> Diff
 ```
 
 - The body is a prompt string. `{name}` and `{name.field}` interpolate parameters; any other `{...}` that
-  looks like a name is an error (E050).
+  looks like a name is an error (E050), and a field the parameter's record type does not have is E018.
+- A tool, agent or flow names each parameter once (E003).
 - Optional clauses, in any order:
   - `uses CAPS`: the authority the agent holds.
   - `tools [a, b]`: the tools the model may call.
@@ -189,10 +196,10 @@ flow triage(message: Text) -> Text
 | `let x: T = e` | Bind with a declared type, which `e` must fit (E012). Needed when the value is narrower than what will be assigned later, e.g. `let mut done: [Text] = []`. |
 | `x = e` | Reassign a `mut` binding; the new value must fit its type (E012, E015). |
 | `if e { ... } else { ... }` | `e` must be a `Bool` (E069). `else` is optional. To branch on variants, use `match`. |
-| `match e { variant => stmt  variant(x) => stmt  _ => stmt }` | Must cover every variant, or have `_` (E013). `variant(x)` binds the payload. An arm body is one statement, often a block `{ ... }`. |
+| `match e { variant => stmt  variant(x) => stmt  _ => stmt }` | Must cover every variant, or have `_` (E013). `variant(x)` binds the payload (E082 if the variant has none), and `Record(r)` binds a record member of the union. An arm after `_`, or for a variant matched above, never runs (W005). An arm body is one statement, often a block `{ ... }`. |
 | `loop max N { ... }` | Runs the body `N` times. `max N` is required (E020). Leave early with `break`, `return` or `fail`. |
 | `for x in xs max N { ... }` | Runs the body once per item of the list `xs`, with `x` bound to it. `max N` is required (E020); a list longer than `N` fails the run before the first item. |
-| `par { let a = e1  let b = e2 }` | Runs the bindings concurrently. |
+| `par { let a = e1  let b = e2 }` | Runs the bindings concurrently. Each binds its own name (E003). |
 | `within { budget } { ... } on_exceed { ... }` | A budget for a block, with an optional fallback. |
 | `return e` | Ends the flow with a value that must fit its return type (E012). |
 | `fail "message"` | Ends the run as failed. |
@@ -201,7 +208,8 @@ flow triage(message: Text) -> Text
 | `f(...)` | A call for its effect, e.g. `await human.approve(ticket)`. Only a call can stand alone as a statement. |
 
 Bindings are block-scoped: a `let` inside `if`, `loop` or `match` is gone after it. Assignment changes the
-binding where it was declared.
+binding where it was declared. A `let` may reuse a name, in the same block or an inner one; the new binding
+hides the old one from there on (shadowing).
 
 ## Expressions
 
@@ -487,7 +495,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E000 | Syntax error. |
 | E001 | Unknown name: variable, function, tool or variant. |
 | E002 | Unknown type, including a capitalized name in a `type` body that is not a declared type, and a variant with a payload whose name starts with a capital letter. |
-| E003 | Duplicate declaration (type, capability set, or tool/agent/flow), a declaration of a built-in name (`human.approve`, `human.review`, `list.len`, `text.of`, …, and the type `Error`), or a tool, agent or flow with the same name as a variant that has a payload. |
+| E003 | Duplicate declaration (type, capability set, or tool/agent/flow), a declaration of a built-in name (`human.approve`, `human.review`, `list.len`, `text.of`, …, and the types `Text`, `Int`, `Float`, `Bool`, `Unit` and `Error`), a tool, agent or flow with the same name as a variant that has a payload, a record field or parameter declared twice, a name bound twice in one `par`, or a variant declared with different payloads. |
 | E004 | Unknown capability set. |
 | E005 | A capability set refers to itself. |
 | E012 | Type mismatch in an argument, assignment or `return`. |
@@ -495,7 +503,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E014 | Wrong number of arguments. |
 | E015 | Assignment to a binding not declared `mut`. |
 | E017 | A `match` arm names a variant the value can never be. |
-| E018 | Unknown record field. |
+| E018 | Unknown record field, in a flow or in a prompt's `{name.field}`. |
 | E020 | `loop` or `for` without `max N`. |
 | E031 | A tool needs a capability its agent's `uses` does not cover. |
 | E032 | An agent needs a capability the flow does not grant. |
@@ -522,7 +530,11 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E078 | A limit that does not fit its type: `max` or `min` on something other than a `Text` or a list, a `min` above its `max`, `in` on something other than an `Int` or a `Float` (or with the wrong kind of numbers, or an empty range), `matching` on something other than a `Text`, or any limit on a variant. |
 | E079 | A `matching` regex that is not valid, or uses something JSON Schema and Python read differently. |
 | E080 | A literal outside the limits of the type it goes into. |
+| E081 | A type that contains itself, directly or through other types. |
+| E082 | A `match` arm binds a payload (`low(x)`, `_(x)`) that the variant does not have. |
+| E083 | A type name that does not start with a capital letter. |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true, because of the types or a declared range (`priority > 5` with `priority: Int in 1..5`). |
+| W005 | A `match` arm that never runs: it comes after `_`, or names a variant an earlier arm matches. |
 | B001 | A flow's worst case can exceed its budget. |
 | B002 | A `cost` budget is declared but a model has no price. |
