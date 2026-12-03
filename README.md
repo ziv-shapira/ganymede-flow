@@ -3,7 +3,7 @@
 [![PyPI](https://img.shields.io/pypi/v/ganymede-flow-cli.svg)](https://pypi.org/project/ganymede-flow-cli/)
 [![Python versions](https://img.shields.io/pypi/pyversions/ganymede-flow.svg)](https://pypi.org/project/ganymede-flow/)
 [![CI](https://github.com/ziv-shapira/ganymede-flow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ziv-shapira/ganymede-flow/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/ziv-shapira/ganymede-flow/blob/main/LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/ziv-shapira/ganymede-flow/blob/main/LICENSE)
 
 **Typed agent workflows you can put into production.**
 
@@ -176,4 +176,6 @@ development environment, run the tests and open a pull request. Report bugs and 
 ## License
 
 ganymede-flow is released under the
-[MIT License](https://github.com/ziv-shapira/ganymede-flow/blob/main/LICENSE).
+[Apache License 2.0](https://github.com/ziv-shapira/ganymede-flow/blob/main/LICENSE); see also
+[NOTICE](https://github.com/ziv-shapira/ganymede-flow/blob/main/NOTICE). Releases up to and including 0.13.0 were
+published under the MIT License.

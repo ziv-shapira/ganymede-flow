@@ -247,7 +247,7 @@ the tool*, not left to discipline:
 | NFR-4 | **Docs ↔ code parity**: tests fail if diagnostic codes, keywords or public API surfaces are missing from the docs. |
 | NFR-5 | **Security**: least privilege by default; secrets never in worker environments; known limits documented in [security.md](../docs/security.md) and reviewed. |
 | NFR-6 | **Releases**: one shared version for both packages and the extension; tag-driven release via trusted publishing; versions are never replaced on PyPI. |
-| NFR-7 | **Licensing**: MIT. |
+| NFR-7 | **Licensing**: Apache License 2.0, with a NOTICE file shipped in every package (MIT up to and including 0.13.0). |
 
 ## 7. Success metrics
 
@@ -489,3 +489,4 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Narrowed security limits 5 and 7: R-SRV-8 (approver view) and R-SRV-9 (body-signed hooks run a body once) added as Built; §8 updated. |
 | 2026-12-03 | Narrowed security limits 3 and 8: R-TOOL-8 (scoped `shell`; E063 no longer applies to `net` and `shell`) and R-SRV-10 (generated admin token in a file) added as Built; §8 updated. |
 | 2026-12-03 | Released 0.14.0: R-TOOL-7, R-TOOL-8, R-RUN-11 and R-SRV-8 to R-SRV-10, and the §9 row for the review's fixes, marked Shipped 0.14.0; current release updated. |
+| 2026-12-03 | NFR-7: the license changes from MIT to Apache 2.0, starting with 0.14.0. |

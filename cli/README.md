@@ -14,4 +14,4 @@ This package depends on the engine, [`ganymede-flow`](https://pypi.org/project/g
 released together with it. Documentation, examples and how to contribute are in the
 [main README](https://github.com/ziv-shapira/ganymede-flow#readme).
 
-Released under the [MIT License](https://github.com/ziv-shapira/ganymede-flow/blob/main/LICENSE).
+Released under the [Apache License 2.0](https://github.com/ziv-shapira/ganymede-flow/blob/main/LICENSE).

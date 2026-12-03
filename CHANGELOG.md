@@ -19,6 +19,10 @@ Security fixes. The language version (1), the journal format (1) and the Python 
 API keeps version 1 but shows the approver token less, and changes how body-signed webhooks are deduplicated
 (both below).
 
+- **The license is now the Apache License 2.0**, instead of MIT, for both packages and the VS Code extension.
+  It is as permissive as MIT, and it adds an explicit patent grant. A `NOTICE` file now comes with each package,
+  and Apache 2.0 asks that you keep it when you redistribute Ganymede. Releases up to and including 0.13.0 stay
+  under MIT.
 - **A new security review** is in [docs/security.md](docs/security.md#review-of-2026-12-03). It covers the
   capability map, the network checks and journal encryption. It found seven issues, all fixed in this release:
 - **The Python sandbox closes four network and file gaps.**
