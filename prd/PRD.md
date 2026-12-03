@@ -122,6 +122,9 @@ the tool*, not left to discipline:
 | R-LANG-17 | `+ - * / %` and unary `-` on two `Int`s or two `Float`s, never mixed. `Int / Int` rounds toward zero and `%` keeps the left side's sign. Dividing by zero, an `Int` outside signed 64 bits and a non-finite `Float` fail the run; `try` does not catch them. | Built |
 | R-LANG-18 | `+` joins two `Text`s; `text.of(x)` turns an `Int`, `Float`, `Bool` or variant without a payload into `Text`. No implicit conversion. | Built |
 | R-LANG-19 | `break` leaves the innermost `loop` or `for`. `break` is a keyword. | Built |
+| R-LANG-20 | Limits on types, anywhere a type is written: `Text max N`, `[T] max N`, `Int in A..B`, `Float in A..B`, `Text matching "re"`, combinable; an alias's own limits also hold. `matching` is a keyword. Regexes are limited to a subset JSON Schema and Python read the same way. | Built |
+| R-LANG-21 | A text after a type or a record field's type describes it; it is sent as the JSON Schema `description`. Not on single variants. | Built |
+| R-LANG-22 | Limits are checked at run time wherever a value enters a limited type: agent answers (invalid answer, retried), tool arguments and results (tool error), flow inputs (refused), and inside a flow at sub-flow arguments, `return`, typed `let`, assignment, record fields and payloads (the run fails; `try` does not catch it). Types without limits are not checked again. | Built |
 ### 5.2 Checker — spec: [language.md § Diagnostic codes](../docs/language.md#diagnostic-codes)
 
 | ID | Requirement | Status |
@@ -134,6 +137,7 @@ the tool*, not left to discipline:
 | R-CHK-6 | `match` on a `try` or `human.review` value must cover both outcomes (E013); `try` with nothing to catch is E071; non-Bool operands of `and`/`or`/`not` are E072; mismatched ordering comparisons are E073. | Shipped 0.9.0 |
 | R-CHK-7 | A record literal matching no record type, or several with nothing to pick one, is E074; a field given twice is E075; a tool, agent or flow named like a payload variant is E003; `try` on building a variant is E071. | Built |
 | R-CHK-8 | Arithmetic on values the operator does not take is E076; `break` outside a loop is E077. | Built |
+| R-CHK-9 | A limit that does not fit its type is E078; a regex outside the portable subset is E079; a literal outside a limit is E080; a comparison a declared range makes impossible is W004. | Built |
 
 ### 5.3 Agents and models
 
@@ -257,7 +261,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~P-2~~ Boolean and ordering operators | Shipped 0.9.0 | Retired; see §5 and the decisions below. |
 | ~~P-3~~ Record and payload-variant literals | Built | Retired; see §5 (R-LANG-14 to R-LANG-16, R-CHK-7) and the decisions below. |
 | ~~P-4~~ Arithmetic, text concatenation and `break` | Built | Retired; see §5 (R-LANG-17 to R-LANG-19, R-CHK-8) and the decisions below. |
-| P-5 Limits and descriptions on types | Proposed | Tighter model answers, checked like types. Sketch below. |
+| ~~P-5~~ Limits and descriptions on types | Built | Retired; see §5 (R-LANG-20 to R-LANG-22, R-CHK-9) and the decisions below. |
 | `par for` fan-out over a list | Proposed | Deferred: complicates budget estimates and deterministic replay. |
 | Multi-turn agent memory | Proposed | Deferred: needs a journal and replay design. |
 | Run-time enforcement for capability kinds beyond `fs`, `net`, `shell` | Proposed | Security review finding 8. |
@@ -265,10 +269,6 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | Publish the VS Code extension to the Marketplace | Proposed | Currently only attached to GitHub releases. |
 | Host-code agents (E067) | Proposed | Reserved in language 1; would need a design and likely a new language version. |
 | Journal encryption at rest | Proposed | Addresses limit "journal is plain text". |
-
-The P-5 sketch below is additive: today each new form is a syntax error, so it fits language version 1 under
-R-LANG-8 and needs no journal format change. Diagnostic codes are given as "new code"; real codes are
-assigned, and added to [language.md](../docs/language.md), when a proposal is built.
 
 ### Decisions taken for P-3 (retired; now R-LANG-14 to R-LANG-16, R-CHK-7)
 
@@ -298,41 +298,21 @@ assigned, and added to [language.md](../docs/language.md), when a proposal is bu
 - Text literals in flows did **not** gain `{name}` interpolation: `"{x}"` already means those characters,
   so interpolation would change the meaning of valid programs.
 
-### P-5 Limits and descriptions on types
+### Decisions taken for P-5 (retired; now R-LANG-20 to R-LANG-22, R-CHK-9)
 
-**Problem.** Types say *what shape* an answer has but not *which values* are acceptable, so authors check
-lengths and ranges in tools or prompts, and invalid answers get through. Models also answer better when each
-field says what it is for.
-
-**Sketch.**
-
-```
-type Ticket = {
-  summary:  Text max 280             "One sentence, no customer names.",
-  priority: Int in 1..5              "1 is the most urgent.",
-  score:    Float in 0.0..1.0,
-  ref:      Text matching "^[A-Z]{3}-[0-9]+$",
-  tags:     [Text] max 5
-}
-```
-
-- Limits: `Text max N` (characters), `Int in A..B` and `Float in A..B` (both ends included),
-  `Text matching "regex"`, `[T] max N` (items).
-- A text after a field's type is its description.
-- Both go into the JSON Schema sent to the model (`maxLength`, `minimum`/`maximum`, `pattern`, `maxItems`,
-  `description`). An answer outside a limit is an invalid answer: retried (R-AGT-1), then caught by `try` as
-  `invalid_answer`.
-- Tool results and flow inputs (CLI, Python, HTTP) are checked against limits at run time, like their types.
-- Statically: a literal outside a limit is an error (new code), and a comparison a range makes impossible is
-  W004 (`score > 1.5`). Passing a value with no limit to a limited parameter is allowed and checked at run
-  time, because the language has no way to narrow a `Text` to `Text max 280`.
-
-**Open questions.**
-- Regex dialect: JSON Schema uses ECMA-262 and Python's `re` differs. Proposed: allow only a common subset,
-  checked by `gmd check`.
-- Should a limited list (`[T] max 10`) let `for x in xs` leave out its own `max`?
-- Are descriptions also allowed on variants and whole types?
-
+- **Regexes are a portable subset**, checked by `gmd check` (E079): no inline flags, named groups,
+  lookbehind, atomic groups or possessive quantifiers, no `{,n}` or `[]`, and only escapes both dialects
+  share. Python matches with `\d`/`\w` as ASCII and `$` as the end of the text, as JSON Schema does.
+- **Descriptions go on record fields and whole types**, not on single variants: a JSON enum has no per-value
+  descriptions, so that would change the schema's shape.
+- **Limits are checked at every typed boundary at run time**, including values built inside a flow, so a
+  declared limit always holds. Only types with limits are checked, so programs without them behave as before.
+- **`for` still needs its own `max`** over a limited list. Relaxing that later would not break anything.
+- Limits go on a type name. To limit a list's items or a variant's payload, name a limited type first
+  (`type Tag = Text max 20`, then `[Tag]`). `matching` became a keyword; as for `with` and `break`, the break is
+  taken in language version 1 and noted in the CHANGELOG.
+- Building this showed that record-literal fields (P-3) lost their file position in multi-file projects, so
+  errors inside them pointed at the wrong file. That is fixed.
 
 
 ### Decisions taken for P-1 and P-2 (retired; now R-LANG-10 to R-LANG-13, R-CHK-6, R-RUN-7, R-SRV-7, R-PY-5)
@@ -363,3 +343,4 @@ type Ticket = {
 | 2026-12-03 | Added proposals P-3 (record and payload-variant literals), P-4 (arithmetic and text concatenation) and P-5 (limits and descriptions on types), with sketches in §9; `break` split into its own row. |
 | 2026-12-03 | Built P-3: R-LANG-14 to R-LANG-16 and R-CHK-7 added as Built; P-3 retired with the decisions taken. |
 | 2026-12-03 | Built P-4 with `break`: R-LANG-17 to R-LANG-19 and R-CHK-8 added as Built; P-4 and the `break` row retired with the decisions taken; §8's "no arithmetic" limit removed. |
+| 2026-12-03 | Built P-5: R-LANG-20 to R-LANG-22 and R-CHK-9 added as Built; P-5 retired with the decisions taken. |

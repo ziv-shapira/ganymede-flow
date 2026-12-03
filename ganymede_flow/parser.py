@@ -78,8 +78,32 @@ def _tref(t: Tree) -> str:
 
 
 def _variant(t: Tree) -> N.Variant:
-    payload = _tref(t.children[1]) if len(t.children) > 1 else None
-    return N.Variant(_tref(t.children[0]), payload)
+    refs = [c for c in t.children if c.data in ("tname", "tlist")]
+    lims = [c for c in t.children if c.data.startswith("lim_")]
+    payload = _tref(refs[1]) if len(refs) > 1 else None
+    return N.Variant(_tref(refs[0]), payload, _limits(lims) if lims else None)
+
+
+def _limits(trees: list) -> N.Limits:
+    """`max N`, `in A..B` and `matching "re"`, in any order. Giving one twice is a syntax error (E000)."""
+    out = N.Limits(pos=_pos(trees[0]))
+    for t in trees:
+        key = {"lim_max": "max", "lim_range": "range", "lim_matching": "pattern"}[str(t.data)]
+        if getattr(out, key) is not None:
+            raise GanymedeSyntaxError(Diagnostic("error", "E000", f"`{_LIMIT_WORD[key]}` is given twice",
+                                                 _pos(t), len(_LIMIT_WORD[key])))
+        if key == "max":
+            setattr(out, key, int(float(str(t.children[0]))))
+        elif key == "range":
+            lo, hi = (("-" if b.data == "neg_bound" else "") + str(b.children[0]) for b in t.children)
+            num = float if "." in lo or "." in hi else int
+            out.range = (num(lo), num(hi))
+        else:
+            out.pattern = _unquote(t.children[0])
+    return out
+
+
+_LIMIT_WORD = {"max": "max", "range": "in", "pattern": "matching"}
 
 
 def _union(t: Tree) -> list:
@@ -112,11 +136,12 @@ def _capspec(t: Tree) -> N.CapSpec:
 def _decl(t: Tree):
     k, c = str(t.data), t.children
     if k == "type_decl":
-        body = c[1]
+        body, doc = c[1], (_unquote(c[2]) if len(c) > 2 else None)
         if body.data == "record_type":
             fields = {str(f.children[0]): _union(f.children[1]) for f in body.children}
-            return N.TypeDecl(str(c[0]), None, fields, _pos(c[0]))
-        return N.TypeDecl(str(c[0]), _union(body), None, _pos(c[0]))
+            docs = {str(f.children[0]): _unquote(f.children[2]) for f in body.children if len(f.children) > 2}
+            return N.TypeDecl(str(c[0]), None, fields, _pos(c[0]), doc, docs)
+        return N.TypeDecl(str(c[0]), _union(body), None, _pos(c[0]), doc)
     if k == "import_decl":
         return N.ImportDecl(_unquote(c[0]), _pos(c[0]))
     if k == "caps_decl":
@@ -251,9 +276,9 @@ def _expr(t: Tree):
     raise ValueError(f"unexpected expression node: {k}")
 
 
-def _record_field(t: Tree) -> tuple:
+def _record_field(t: Tree) -> N.RecordField:
     name, value = t.children
-    return str(name), _expr(value), _pos(name)
+    return N.RecordField(str(name), _expr(value), _pos(name))
 
 
 _COMPARE = {"lt": "<", "le": "<=", "gt": ">", "ge": ">="}

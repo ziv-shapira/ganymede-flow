@@ -16,6 +16,7 @@ import operator
 
 from .errors import BudgetExceeded, FlowFail, RuntimeFlowError, failure_of
 from .trace import Tracer
+from .typeops import ValidationError
 from .values import Variant
 
 _COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
@@ -68,6 +69,8 @@ class Interpreter:
         self.fx = effects
         self.tracer = tracer
         self.variants = checker.variants
+        self._has_limits: dict = {}            # id(declared type) -> whether it has limits to check
+        self._payload_types: dict = {}         # variant name -> its payload type, kept so its id stays stable
         self._tl = threading.local()           # the flow stack is per thread (parallel `par` branches)
 
     @property
@@ -105,9 +108,14 @@ class Interpreter:
     def exec_stmt(self, s, scope: Scope) -> None:
         if isinstance(s, N.Let):
             v = self.eval(s.value, scope)
-            scope.define(s.name, self.conform(v, self.chk.type_set(s.type)) if s.type else v)
+            if s.type:
+                v = self.conform(v, self.chk.type_set(s.type))
+                self.check_limits(s.type, v, f"`{s.name}`", s.pos)
+            scope.define(s.name, v)
         elif isinstance(s, N.Assign):
-            scope.assign(s.name, self.conform(self.eval(s.value, scope), s.checked_type))
+            v = self.conform(self.eval(s.value, scope), s.checked_type)
+            self.check_limits(s.checked_decl, v, f"`{s.name}`", s.pos)
+            scope.assign(s.name, v)
         elif isinstance(s, N.If):
             cond = self.eval(s.cond, scope)
             if not isinstance(cond, bool):             # the checker (E069) makes this unreachable
@@ -143,7 +151,10 @@ class Interpreter:
         elif isinstance(s, N.Within):
             self.exec_within(s, scope)
         elif isinstance(s, N.Return):
-            raise _Return(self.conform(self.eval(s.value, scope), self.chk.type_set(self.flow_stack[-1].ret)))
+            flow = self.flow_stack[-1]
+            v = self.conform(self.eval(s.value, scope), self.chk.type_set(flow.ret))
+            self.check_limits(flow.ret, v, f"the value `{flow.name}` returns", s.pos)
+            raise _Return(v)
         elif isinstance(s, N.Fail):
             raise FlowFail(s.message)
         elif isinstance(s, N.Break):
@@ -334,9 +345,29 @@ class Interpreter:
                 raise RuntimeFlowError(f"line {e.pos.line}: `with` needs a record, got {base!r}")
             out = dict(base)
         fields = self.chk.types[e.type_name].fields
-        for name, value, _ in e.fields:
-            out[name] = self.conform(self.eval(value, scope), self.chk.type_set(fields[name]))
+        for f in e.fields:
+            out[f.name] = self.conform(self.eval(f.value, scope), self.chk.type_set(fields[f.name]))
+            self.check_limits(fields[f.name], out[f.name], f"field `{f.name}`", f.pos)
         return {f: out[f] for f in fields}
+
+    def check_limits(self, variants: Optional[list], value: Any, what: str, pos: N.Pos) -> None:
+        """Fail the run if `value` breaks a limit of its declared type (`Text max 280`, `Int in 1..5`). Only
+        types with limits somewhere inside them are looked at, so other programs pay nothing for this."""
+        if not variants:
+            return
+        key = id(variants)
+        has = self._has_limits.get(key)
+        if has is None:
+            has = self._has_limits[key] = self.chk.tenv.has_limits(variants)
+        if not has:
+            return
+        try:
+            self.chk.tenv.check_limits(variants, value)
+        except ValidationError as e:
+            where = str(e).split(": ", 1)
+            inside = "" if where[0] == "$" else f" (at {where[0].replace('$', 'it', 1)})"
+            raise RuntimeFlowError(f"line {pos.line}: {what} is outside the limits of its type{inside}: "
+                                   f"{where[-1]}") from None
 
     def conform(self, v: Any, t: Optional[frozenset]) -> Any:
         """Give a value the run-time form of the type it goes into. A record on its own is a plain dict, but
@@ -443,10 +474,15 @@ class Interpreter:
             return self.text_of(args[0])
         decl = self.chk.callables.get(c.name)
         if decl is None and c.name in self.chk.payloads:       # `rejected("reason")`: a variant, not a call
+            payload = self._payload_types.setdefault(c.name, [N.Variant(self.chk.payloads[c.name])])
+            self.check_limits(payload, args[0], f"the payload of `{c.name}`", c.pos)
             return self.conform(Variant(c.name, args[0]), frozenset({c.name}))
         if decl is None:
             raise RuntimeFlowError(f"unknown function `{c.name}`")
-        named = {p.name: self.conform(v, self.chk.type_set(p.type)) for p, v in zip(decl.params, args)}
+        named = {}
+        for p, v in zip(decl.params, args):
+            named[p.name] = self.conform(v, self.chk.type_set(p.type))
+            self.check_limits(p.type, named[p.name], f"argument `{p.name}` of `{c.name}`", c.pos)
         if isinstance(decl, N.AgentDecl):
             return self.fx.call_agent(decl, named)
         if isinstance(decl, N.ToolDecl):

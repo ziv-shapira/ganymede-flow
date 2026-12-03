@@ -98,6 +98,15 @@ def test_errors_in_an_imported_file_point_at_that_file():
         assert str(Path("lib") / "tags.gmd") in shown and "return nope" in shown
 
 
+def test_errors_inside_record_literals_and_limits_point_at_the_imported_file():
+    lib = ('type R = { n: Int in 0..5 }\ntype Bad = Int max 3\n'
+           'flow mk(x: Text) -> R { return { n: 9 } }\nflow mk2(x: Text) -> R { return { n: nope } }\n')
+    with files({"main.gmd": 'import "lib/r.gmd"\nflow go(x: Text) -> R { return mk(x) }', "lib/r.gmd": lib}) as d:
+        unit = compile_file(d / "main.gmd")
+        assert sorted((e.code, e.pos.file) for e in unit.errors) == [
+            ("E001", "lib/r.gmd"), ("E078", "lib/r.gmd"), ("E080", "lib/r.gmd")]
+
+
 def test_a_syntax_error_in_an_imported_file_points_at_that_file():
     with files({"main.gmd": MAIN, "lib/tags.gmd": "flow broken("}) as d:
         unit = compile_file(d / "main.gmd")

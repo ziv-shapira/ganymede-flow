@@ -60,7 +60,8 @@ What a version promises:
 - **Numbers** are `12` or `1.5`. **Quantities**, used only in budgets, are `$0.50` or a number with a unit
   (`30s`, `5min`, `60k`).
 - **Keywords**: `import type caps tool agent flow needs idempotent uses tools model within grants let mut if else
-  match loop for in max par on_exceed return fail break await effect true false and or not try with`. Keywords cannot be
+  match loop for in max par on_exceed return fail break await effect true false and or not try with
+  matching`. Keywords cannot be
   used as names.
 
 ## Declarations
@@ -104,6 +105,9 @@ type Levels   = [low | high]                              // a list whose items 
 - `[T]` is a list of `T`. Lists are written as literals (`[a, b]`, `[]`; see [Expressions](#expressions)),
   or come from agents, tools and the list built-ins.
 - Variant names are global within a file: `urgent` means the same variant wherever it appears.
+- A text after the type, or after a record field's type, **describes** it. Descriptions go to the model in
+  the JSON Schema and help it answer: `type Ticket = { summary: Text "One sentence" } "A support ticket"`.
+  Single variants cannot have one. See [Limits and descriptions](#limits-and-descriptions).
 
 ### `caps`
 
@@ -303,6 +307,54 @@ Ganymede checks types as **sets of possible variants**. A value of type `routine
   to the model as a JSON Schema. Bare-variant unions are encoded as strings (`"urgent"`); unions with payloads
   as `{"variant": "rejected", "value": "..."}`.
 
+### Limits and descriptions
+
+A type can also say **which values** it takes, and describe itself to the model:
+
+```
+type Tag    = Text max 20
+type Ticket = {
+  summary:  Text max 280             "One sentence, no customer names.",
+  priority: Int in 1..5              "1 is the most urgent.",
+  score:    Float in 0.0..1.0,
+  ref:      Text matching "^[A-Z]{3}-[0-9]+$",
+  tags:     [Tag] max 5
+} "A customer support ticket"
+```
+
+| Limit | On | Means | JSON Schema |
+|---|---|---|---|
+| `max N` | `Text` | at most `N` characters | `maxLength` |
+| `max N` | a list | at most `N` items | `maxItems` |
+| `in A..B` | `Int`, `Float` | between `A` and `B`, both included. An `Int` range has whole-number ends, a `Float` range ends with decimal points (`0.0..1.0`). | `minimum`, `maximum` |
+| `matching "re"` | `Text` | contains a match of the regex; use `^` and `$` to match the whole text | `pattern` |
+
+- A limit goes right after a type name, anywhere a type is written: a field, a parameter, a return type, a
+  `let x: T`, a `type` alias. Several limits can be combined (`Text max 12 matching "^[A-Z]"`), each at
+  most once. A limit that does not fit its type, or on a variant rather than a type, is E078.
+- To limit the items of a list or a variant's payload, name the limited type first:
+  `type Tag = Text max 20`, then `[Tag]` or `rejected(Tag)`. An alias with a limit of its own keeps both:
+  with `type Tiny = Tag max 5`, both limits hold.
+- **Regexes** are a subset that JSON Schema and Python read the same way, because the model sees the pattern
+  and Ganymede checks answers with Python. Not allowed (E079): inline flags like `(?i)`, named groups,
+  lookbehind, atomic groups and possessive quantifiers, `{,n}` (write `{0,n}`), `[]`, and escapes only one
+  side knows, such as `\A`, `\Z` or `\p{L}`. As in JSON Schema, `\d` and `\w` are ASCII and `$` is the very end
+  of the text.
+- **Checked before it runs**: a literal outside the limit of the type it goes into is E080 (`let p: Priority =
+  9`), and a comparison a range makes impossible is W004 (`ticket.priority > 5`). A value with no limit may go
+  into a limited one (`let s: Tag = ticket.summary`): it is checked at run time instead.
+- **At run time**, every limit is checked where a value enters its type:
+  - An agent answer outside a limit is an invalid answer: it is retried, then fails the call
+    (`try` catches it as `invalid_answer`).
+  - A tool argument or result outside one is a tool error.
+  - A flow input from `gmd run`, Python or HTTP outside one is refused before the run starts.
+  - Inside a flow, a sub-flow argument, a `return`, a typed `let`, an assignment, a record field or a payload
+    outside one fails the run. `try` does not catch that.
+  - Types with no limits are not checked again.
+- A description is a text after a type (`type T = ... "text"`) or after a field's type. It is sent as the
+  JSON Schema `description`. Single variants cannot have one, because a JSON enum has no per-value
+  descriptions.
+
 ## Recoverable failures and reviews
 
 By default a setback ends the run: a person's rejection at `human.approve`, an agent answer that is still
@@ -461,7 +513,10 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E075 | A record literal gives the same field twice. |
 | E076 | An arithmetic operator on values it does not take: `+ - * / %` and unary `-` need two `Int`s or two `Float`s (one for `-x`), and `+` may also join two `Text`s. |
 | E077 | `break` outside a `loop` or `for`. |
+| E078 | A limit that does not fit its type: `max` on something other than a `Text` or a list, `in` on something other than an `Int` or a `Float` (or with the wrong kind of numbers, or an empty range), `matching` on something other than a `Text`, or any limit on a variant. |
+| E079 | A `matching` regex that is not valid, or uses something JSON Schema and Python read differently. |
+| E080 | A literal outside the limits of the type it goes into. |
 | W001 | An agent declares a capability none of its tools need. |
-| W004 | A comparison that can never be true. |
+| W004 | A comparison that can never be true, because of the types or a declared range (`priority > 5` with `priority: Int in 1..5`). |
 | B001 | A flow's worst case can exceed its budget. |
 | B002 | A `cost` budget is declared but a model has no price. |

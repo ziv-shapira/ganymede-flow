@@ -198,7 +198,7 @@ class Estimator:
         if isinstance(e, (N.ListLit, N.Index, N.Field, N.RecordLit)):
             parts = (e.items if isinstance(e, N.ListLit) else
                      [e.target, e.index] if isinstance(e, N.Index) else
-                     [v for _, v, _ in e.fields] + ([e.base] if e.base is not None else [])
+                     [f.value for f in e.fields] + ([e.base] if e.base is not None else [])
                      if isinstance(e, N.RecordLit) else [e.target])
             total = ZERO
             for x in parts:

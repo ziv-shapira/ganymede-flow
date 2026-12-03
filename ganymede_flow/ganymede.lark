@@ -12,12 +12,19 @@ start: decl*
 import_decl: "import" ESCAPED_STRING
 
 // ---------- types ----------
-type_decl: "type" NAME "=" type_body
+// A text after a type or a record field describes it; it is sent to the model in the JSON Schema.
+type_decl: "type" NAME "=" type_body ESCAPED_STRING?
 ?type_body: record_type | union_type
 record_type: "{" field ("," field)* "}"
-field: NAME ":" union_type
+field: NAME ":" union_type ESCAPED_STRING?
 union_type: variant ("|" variant)*
-variant: type_ref ("(" type_ref ")")?
+variant: type_ref limit* ("(" type_ref ")")?
+// Limits on the values a type takes: `Text max 280`, `Int in 1..5`, `Text matching "^[A-Z]+$"`, `[T] max 5`
+limit: "max" NUMBER -> lim_max
+     | "in" bound ".." bound -> lim_range
+     | "matching" ESCAPED_STRING -> lim_matching
+bound: NUMBER
+     | "-" NUMBER -> neg_bound
 type_ref: NAME -> tname
         | "[" type_ref ("|" type_ref)* "]" -> tlist     // `[low | high]`: a list whose items are either
 

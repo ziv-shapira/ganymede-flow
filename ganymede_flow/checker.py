@@ -19,6 +19,9 @@ Capability rules (all static, nothing is inferred):
   E075  a record literal that gives the same field twice
   E076  an arithmetic operator on values it does not take (`+` takes two Ints, two Floats or two Texts)
   E077  `break` outside a `loop` or `for`
+  E078  a limit that does not fit its type (`Int max 5`, `Text in 1..5`, `Float in 0..1`, `in 5..1`)
+  E079  a `matching` regex that is invalid, or outside the subset JSON Schema and Python read the same way
+  E080  a literal value outside the limits of the type it goes into
 
 Scopes belong on grants (`uses` / `grants`), never on tools. A tool declares only the kind of
 authority it needs (`needs [fs.write]`); whoever calls it narrows that with a scope
@@ -38,6 +41,7 @@ from typing import Optional
 from . import nodes as N
 from .budget import parse_budget
 from .diagnostics import Diagnostic
+from .typeops import TypeEnv, regex_problem
 
 PRIMITIVES = {"Text", "Int", "Float", "Bool", "Unit"}
 BOOL, INT, FLOAT = frozenset({"Bool"}), frozenset({"Int"}), frozenset({"Float"})
@@ -112,6 +116,7 @@ def is_list(name: str) -> bool:
 class Var:
     type: Optional[frozenset]          # None = unknown
     mutable: bool = False
+    decl: Optional[list] = None        # the declared type as written (list[Variant]), with its limits, if any
 
 
 class Checker:
@@ -123,6 +128,7 @@ class Checker:
         self.generic: dict = {}
         self.diags: list = []
         self.types: dict = {}
+        self.tenv = TypeEnv(self.types)  # limits and aliases, shared with run-time validation
         self.capsets: dict = {}
         self.callables: dict = {}      # tools, agents and flows share one namespace
         self.variants: set = set()
@@ -151,6 +157,9 @@ class Checker:
     def run(self) -> list:
         self.collect()
         for d in self.program.decls:
+            if isinstance(d, N.TypeDecl):
+                for vs in [d.variants or []] + list((d.fields or {}).values()):
+                    self.check_limits_decl(vs)
             if isinstance(d, N.CapsDecl):
                 self.resolve(d.spec, seen=(d.name,))
             elif isinstance(d, N.ToolDecl):
@@ -276,6 +285,151 @@ class Checker:
                     if leaf not in self.known:
                         self.err("E002", f"unknown type `{leaf}`", pos, len(leaf),
                                  help=self.dym(leaf, self.known))
+        self.check_limits_decl(variants)
+
+    # ---------- limits ----------
+    def check_limits_decl(self, variants):
+        """E078 for a limit that does not fit its type, E079 for a regex outside the portable subset."""
+        for v in variants:
+            lims = v.limits
+            if not lims:
+                continue
+            is_type = v.name in PRIMITIVES or is_list(v.name) or v.name in self.types
+            if v.payload is not None or not is_type:
+                self.err("E078", f"limits go on a type, but `{v.name}` is a variant", lims.pos, 1,
+                         help="put the limit on its payload type through an alias: "
+                              "`type Reason = Text max 200`, then `rejected(Reason)`")
+                continue
+            base = self.tenv.base(v.name)
+            if lims.max is not None and base != "Text" and not is_list(base):
+                self.err("E078", f"`max` limits a Text or a list, not {base}", lims.pos, 3,
+                         help="for a number, use a range: `Int in 0..10`" if base in ("Int", "Float") else None)
+            if lims.range is not None:
+                lo, hi = lims.range
+                if base not in ("Int", "Float"):
+                    self.err("E078", f"`in` limits an Int or a Float, not {base}", lims.pos, 2,
+                             help="for a Text or a list, use `max N`" if base == "Text" or is_list(base) else None)
+                elif (base == "Int") != isinstance(lo, int):
+                    self.err("E078", f"the range of {'an Int' if base == 'Int' else 'a Float'} needs "
+                                     f"{'whole numbers' if base == 'Int' else 'decimal points'} at both ends",
+                             lims.pos, 2,
+                             help=f"write `in {int(lo)}..{int(hi)}`" if base == "Int" else
+                             f"write `in {float(lo)}..{float(hi)}`")
+                elif lo > hi:
+                    self.err("E078", f"the range {lo}..{hi} is empty: its low end is above its high end",
+                             lims.pos, 2, help=f"write `in {hi}..{lo}`")
+            if lims.pattern is not None:
+                if base != "Text":
+                    self.err("E078", f"`matching` limits a Text, not {base}", lims.pos, 8)
+                else:
+                    problem = regex_problem(lims.pattern)
+                    if problem:
+                        self.err("E079", f"the pattern {json.dumps(lims.pattern)}: {problem}", lims.pos, 8,
+                                 help="the model reads it as a JSON Schema pattern and Ganymede checks it "
+                                      "with Python, so only what both read the same way is allowed")
+
+    def limit_chain(self, variants: Optional[list]) -> list:
+        """The limits that apply to a value of a single-alternative type, through aliases:
+        `Short max 10`, with `type Short = Text max 20`, gives both."""
+        out, seen = [], 0
+        while variants and len(variants) == 1 and variants[0].payload is None and seen < 12:
+            v = variants[0]
+            if v.limits:
+                out.append(v.limits)
+            d = self.types.get(v.name)
+            variants = d.variants if d is not None else None
+            seen += 1
+        return out
+
+    def check_literal(self, e, variants: Optional[list], env) -> None:
+        """E080: a literal (a number, text or list written in place) outside the limits it goes into."""
+        if not variants:
+            return
+        value = self.literal_value(e)
+        if value is not None:
+            for lims in self.limit_chain(variants):
+                try:
+                    self.tenv.check_value(lims, value, "the value")
+                except Exception as err:                  # ValidationError: "the value: <why>"
+                    self.err("E080", f"outside the limit of the type it goes into: {str(err).split(': ', 1)[1]}",
+                             e.pos, 1)
+                    return
+        if isinstance(e, N.ListLit) and len(variants) == 1 and is_list(self.tenv.base(variants[0].name)):
+            parts = N.list_parts(self.tenv.base(variants[0].name))
+            if len(parts) == 1:
+                for x in e.items:
+                    self.check_literal(x, [N.Variant(parts[0])], env)
+
+    @staticmethod
+    def literal_value(e):
+        """The value of a literal the checker can see: `5`, `-1.5`, `"abc"`, or a list literal (its length
+        is what a limit checks)."""
+        if isinstance(e, N.Num):
+            return e.value
+        if isinstance(e, N.Neg) and isinstance(e.operand, N.Num):
+            return -e.operand.value
+        if isinstance(e, N.Str):
+            return e.value
+        if isinstance(e, N.ListLit):
+            return list(e.items)
+        return None
+
+    def range_of(self, e, env) -> Optional[tuple]:
+        """The range a value is declared to be in (`score: Float in 0.0..1.0`), if it has one."""
+        variants = None
+        if isinstance(e, N.Ident):
+            root, *path = e.name.split(".")
+            var = env.get(root)
+            if var is None:
+                return None
+            variants = var.decl
+            if path:
+                variants = self.field_decl(var.type, path)
+        elif isinstance(e, N.Field):
+            variants = self.field_decl(self.expr_quiet(e.target, env), e.name.split("."))
+        for lims in self.limit_chain(variants):
+            if lims.range is not None:
+                return lims.range
+        return None
+
+    def field_decl(self, t: Optional[frozenset], path: list) -> Optional[list]:
+        """The declared type of `x.a.b`, as written, given the type of `x`."""
+        variants = None
+        for seg in path:
+            if t is None or len(t) != 1:
+                return None
+            d = self.types.get(next(iter(t)))
+            if d is None or d.fields is None or seg not in d.fields:
+                return None
+            variants = d.fields[seg]
+            t = self.type_set(variants)
+        return variants
+
+    def expr_quiet(self, e, env):
+        """The type of `e` without reporting anything (it has been checked already)."""
+        saved = list(self.diags)
+        try:
+            return self.expr(e, env)
+        finally:
+            self.diags = saved
+
+    def warn_impossible_range(self, op: str, left, right, env, pos) -> None:
+        """W004 when a declared range makes a comparison with a literal impossible: `score > 1.5`."""
+        for var, lit, flip in ((left, right, False), (right, left, True)):
+            value = self.literal_value(lit)
+            if isinstance(value, list) or isinstance(value, str) or value is None:
+                continue
+            rng = self.range_of(var, env)
+            if rng is None:
+                continue
+            lo, hi = rng
+            o = {"<": ">", ">": "<", "<=": ">=", ">=": "<="}.get(op, op) if flip else op
+            never = {"<": value <= lo, "<=": value < lo, ">": value >= hi, ">=": value > hi,
+                     "==": not lo <= value <= hi}.get(o, False)
+            if never:
+                self.warn("W004", f"comparison is never true: the value is declared in {lo}..{hi}", pos, 1,
+                          help="check the limit on its type, or the number compared with")
+            return
 
     def check_sig(self, d):
         for p in d.params:
@@ -398,7 +552,7 @@ class Checker:
         self.flow = f
         self.grants = self.resolve(f.grants)
         self.ret = self.type_set(f.ret)
-        env = {p.name: Var(self.type_set(p.type)) for p in f.params}
+        env = {p.name: Var(self.type_set(p.type), decl=p.type) for p in f.params}
         self.loops = 0
         self.block(f.body, env)
         if self.ret != frozenset({"Unit"}) and not self.ends(f.body):
@@ -460,7 +614,7 @@ class Checker:
         elif isinstance(node, N.Field):
             self._calls_in(node.target, out)
         elif isinstance(node, N.RecordLit):
-            self._calls_in([node.base] + [v for _, v, _ in node.fields], out)
+            self._calls_in([node.base] + [f.value for f in node.fields], out)
         elif isinstance(node, N.Par):
             self._calls_in(node.lets, out)
         elif isinstance(node, N.Within):
@@ -494,11 +648,13 @@ class Checker:
 
     def stmt(self, s, env):
         if isinstance(s, N.Let):
-            env[s.name] = Var(self.let_type(s, env), s.mut)
+            env[s.name] = Var(self.let_type(s, env), s.mut, s.type)
         elif isinstance(s, N.Assign):
             v = env.get(s.name)
             s.checked_type = v.type if v is not None else None
+            s.checked_decl = v.decl if v is not None else None
             t = self.expr(s.value, env, s.checked_type)
+            self.check_literal(s.value, s.checked_decl, env)
             if v is None:
                 self.err("E001", f"unknown variable `{s.name}`", s.pos, len(s.name),
                          help=self.dym(s.name, env))
@@ -533,7 +689,7 @@ class Checker:
                     elem = self.elems(t)
             self.loop_body(s.body, {**env, s.name: Var(elem)})
         elif isinstance(s, N.Par):
-            new = {l.name: Var(self.let_type(l, env), l.mut) for l in s.lets}
+            new = {l.name: Var(self.let_type(l, env), l.mut, l.type) for l in s.lets}
             env.update(new)
         elif isinstance(s, N.Within):
             self.check_budget(s.budget, s.pos)
@@ -541,6 +697,7 @@ class Checker:
             self.block(s.on_exceed or [], env)
         elif isinstance(s, N.Return):
             t = self.expr(s.value, env, self.ret)
+            self.check_literal(s.value, self.flow.ret, env)
             if t is not None and not self.fits(t, self.ret):
                 self.err("E012",
                          f"flow `{self.flow.name}` returns {fmt_t(self.ret)}, "
@@ -565,6 +722,7 @@ class Checker:
         self.check_type(s.type, s.pos)
         declared = self.type_set(s.type)
         t = self.expr(s.value, env, declared)
+        self.check_literal(s.value, s.type, env)
         if t is not None and not self.fits(t, declared):
             self.err("E012", f"`{s.name}` is declared {fmt_t(declared)}, but is given {fmt_t(t)}",
                      s.pos, len(s.name))
@@ -666,6 +824,8 @@ class Checker:
                      e.pos, len(e.op),
                      help="write a Float literal with a decimal point (`0.8`) to compare with a Float"
                      if {lt, rt} == {INT, FLOAT} else None)
+        else:
+            self.warn_impossible_range(e.op, e.left, e.right, env, e.pos)
         return BOOL
 
     def arith(self, e: N.Arith, env) -> Optional[frozenset]:
@@ -709,10 +869,10 @@ class Checker:
         """`{ a: x, b: y }` is the one declared record type with exactly those fields (if several have them,
         the type it goes into picks one); `{ r with a: x }` has the type of the record `r`."""
         seen = set()
-        for name, _, pos in e.fields:
-            if name in seen:
-                self.err("E075", f"field `{name}` is given twice", pos, len(name), help="keep one of them")
-            seen.add(name)
+        for f in e.fields:
+            if f.name in seen:
+                self.err("E075", f"field `{f.name}` is given twice", f.pos, len(f.name), help="keep one of them")
+            seen.add(f.name)
         if e.base is not None:
             return self.record_with(e, env)
         records = {n: d for n, d in self.types.items() if d.fields is not None}
@@ -721,8 +881,8 @@ class Checker:
             found = [n for n in found if n in expected] or found
         if len(found) == 1:
             return self.record_fields(e, env, found[0])
-        for _, value, _ in e.fields:
-            self.expr(value, env)
+        for f in e.fields:
+            self.expr(f.value, env)
         if found:
             self.err("E074", f"these fields match several record types: {', '.join(found)}", e.pos, 1,
                      help=f"say which one, e.g. `let x: {found[0]} = {{ ... }}`")
@@ -745,17 +905,18 @@ class Checker:
         """Check each field's value against the record type `name`, and remember the type for run time."""
         d = self.types[name]
         e.type_name = name
-        for field_name, value, pos in e.fields:
-            if field_name not in d.fields:
-                self.err("E018", f"type `{name}` has no field `{field_name}`", pos, len(field_name),
+        for f in e.fields:
+            if f.name not in d.fields:
+                self.err("E018", f"type `{name}` has no field `{f.name}`", f.pos, len(f.name),
                          help=f"fields: {', '.join(d.fields)}")
-                self.expr(value, env)
+                self.expr(f.value, env)
                 continue
-            ft = self.type_set(d.fields[field_name])
-            t = self.expr(value, env, ft)
+            ft = self.type_set(d.fields[f.name])
+            t = self.expr(f.value, env, ft)
             if t is not None and not self.fits(t, ft):
-                self.err("E012", f"field `{field_name}` of `{name}` is {fmt_t(ft)}, but is given {fmt_t(t)}",
-                         pos, len(field_name))
+                self.err("E012", f"field `{f.name}` of `{name}` is {fmt_t(ft)}, but is given {fmt_t(t)}",
+                         f.pos, len(f.name))
+            self.check_literal(f.value, d.fields[f.name], env)
         return frozenset({name})
 
     def record_with(self, e: N.RecordLit, env) -> Optional[frozenset]:
@@ -764,8 +925,8 @@ class Checker:
             (n,) = tuple(t)
             if n in self.types and self.types[n].fields is not None:
                 return self.record_fields(e, env, n)
-        for _, value, _ in e.fields:
-            self.expr(value, env)
+        for f in e.fields:
+            self.expr(f.value, env)
         if t is not None:
             self.err("E012", f"`with` copies a record, but this value may be {fmt_t(t)}", e.pos, 1,
                      help="`match` it first to get the record out")
@@ -823,6 +984,8 @@ class Checker:
             if lt is not None and rt is not None and not self.overlaps(lt, rt):
                 self.warn("W004", f"comparison is never true: {fmt_t(lt)} vs {fmt_t(rt)}",
                           e.pos, 1)
+            elif not e.negate:
+                self.warn_impossible_range("==", e.left, r, env, e.pos)
         return frozenset({"Bool"})
 
     def call(self, c: N.Call, env):
@@ -850,6 +1013,8 @@ class Checker:
             self.err("E014", f"`{c.name}` takes {len(d.params)} argument(s), got {len(c.args)}",
                      c.pos, len(c.name))
             return self.type_set(d.ret)
+        for p, a in zip(d.params, c.args):
+            self.check_literal(a, p.type, env)
         for p, at in zip(d.params, arg_types):
             pt = self.type_set(p.type)
             if at is not None and not self.fits(at, pt):
@@ -885,9 +1050,11 @@ class Checker:
         arg_types = [self.expr(a, env, pt) for a in c.args]
         if len(arg_types) != 1:
             self.err("E014", f"variant `{c.name}` takes 1 payload, got {len(arg_types)}", c.pos, len(c.name))
-        elif arg_types[0] is not None and not self.fits(arg_types[0], pt):
-            self.err("E012", f"variant `{c.name}` carries {fmt_t(pt)}, but is given {fmt_t(arg_types[0])}",
-                     c.pos, len(c.name))
+        else:
+            if arg_types[0] is not None and not self.fits(arg_types[0], pt):
+                self.err("E012", f"variant `{c.name}` carries {fmt_t(pt)}, but is given {fmt_t(arg_types[0])}",
+                         c.pos, len(c.name))
+            self.check_literal(c.args[0], [N.Variant(self.payloads[c.name])], env)
         return frozenset({c.name})
 
     def list_call(self, c: N.Call, arg_types: list) -> Optional[frozenset]:

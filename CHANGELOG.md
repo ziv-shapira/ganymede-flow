@@ -15,8 +15,8 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 
 ## 0.9.1 - unreleased
 
-New language features, added to language version 1. `with` and `break` are now keywords, `text.of` is a
-built-in name, and a tool, agent or flow can no longer have the same name as a variant that carries a payload
+New language features, added to language version 1. `with`, `break` and `matching` are now keywords, `text.of`
+is a built-in name, and a tool, agent or flow can no longer have the same name as a variant that carries a payload
 (E003), so a `.gmd` file that does any of these must rename it. The journal format (1), the HTTP API (1) and
 the Python API are unchanged.
 
@@ -25,6 +25,15 @@ the Python API are unchanged.
   "Arithmetic" in [docs/language.md](docs/language.md).
 - **Joining text**: `"Hi " + name`, with `text.of(n)` to turn a number, `Bool` or variant into `Text`.
 - **`break`** leaves the innermost `loop` or `for` (E077 anywhere else).
+- **Limits on types**: `Text max 280`, `Int in 1..5`, `Float in 0.0..1.0`, `Text matching "^[A-Z]+$"` and
+  `[T] max 5`, anywhere a type is written. They go to the model in the JSON Schema. An agent answer outside a
+  limit is retried like any invalid answer. Tool arguments and results, flow inputs, and values passed inside
+  a flow are checked too. New checks: E078 (a limit that does not fit its type), E079 (a regex JSON Schema
+  and Python would read differently) and E080 (a literal outside a limit). W004 now also warns about
+  comparisons a range makes impossible. See "Limits and descriptions" in [docs/language.md](docs/language.md).
+- **Descriptions**: a text after a type or a record field's type (`summary: Text "One sentence"`) is sent to
+  the model as the field's description.
+- **Fix**: in a project with imports, an error inside a record literal's field now points at the right file.
 - **Fix**: large `Int` literals (above 2^53) are now exact; they were rounded.
 
 - **Build records and variants in a flow**: `{ summary: s, verdict: approved }` makes a record of the declared

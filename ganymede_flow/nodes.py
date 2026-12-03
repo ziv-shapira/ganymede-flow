@@ -29,10 +29,23 @@ def list_parts(name: str) -> list:
 
 
 @dataclass
+class Limits:
+    """What values a type takes, beyond its shape: `Text max 280`, `Int in 1..5`, `Text matching "..."`."""
+    max: Optional[int] = None          # Text: characters; a list: items
+    range: Optional[tuple] = None      # (low, high), both included; ints for Int, floats for Float
+    pattern: Optional[str] = None      # Text: a regex the value must contain a match of (JSON Schema `pattern`)
+    pos: Pos = NOPOS
+
+    def __bool__(self) -> bool:
+        return self.max is not None or self.range is not None or self.pattern is not None
+
+
+@dataclass
 class Variant:
     """One alternative of a union type. `name` may be a list type like "[Step]" or "[low | high]"."""
     name: str
     payload: Optional[str] = None
+    limits: Optional[Limits] = None    # only on a type name: `Text max 280`, `[Step] max 5`
 
 
 @dataclass
@@ -41,6 +54,8 @@ class TypeDecl:
     variants: Optional[list] = None   # union or alias: list[Variant]
     fields: Optional[dict] = None     # record: field name -> list[Variant]
     pos: Pos = NOPOS
+    doc: Optional[str] = None         # `type T = ... "description"`
+    field_docs: dict = field(default_factory=dict)    # field name -> its description
 
 
 # ---------- capabilities ----------
@@ -221,9 +236,16 @@ class Neg:
 
 
 @dataclass
+class RecordField:
+    name: str
+    value: object
+    pos: Pos = NOPOS
+
+
+@dataclass
 class RecordLit:
     """`{ a: e, b: e }`, or `{ base with a: e }` (a copy of the record `base` with those fields replaced)."""
-    fields: list                       # list[(name, expr, Pos)], in the order written
+    fields: list                       # list[RecordField], in the order written
     base: object = None                # the `with` form's record, or None
     pos: Pos = NOPOS
     type_name: Optional[str] = None    # the record type the checker found for it (set by the checker)
@@ -251,6 +273,7 @@ class Assign:
     value: object
     pos: Pos = NOPOS
     checked_type: Optional[frozenset] = None   # the binding's type, set by the checker for run time
+    checked_decl: Optional[list] = None        # the binding's declared type as written (with limits), likewise
 
 
 @dataclass
