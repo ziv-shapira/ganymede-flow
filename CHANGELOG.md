@@ -16,6 +16,7 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 ## 0.13.0 - unreleased
 
 Security work. The language version (1), the journal format (1), the Python API and the HTTP API are unchanged.
+`gmd` gains `gmd journal rekey`.
 
 - **TypeScript tools are held to their network scopes.** A tool granted `net("api.example.com")` can now reach
   only that host. Before, Node let any `net` grant reach every host, and on Node 22 the network was not
@@ -27,6 +28,13 @@ Security work. The language version (1), the journal format (1), the Python API 
   allowed name returned it. A tool that connects to a fixed IP under a name-only scope now gets a
   `PermissionError`: add the address to the scope. Connecting to a local socket (a Unix socket or Windows
   named pipe) now needs unscoped `net`.
+- **Change the journal key with `gmd journal rekey`.** Stop `gmd serve`, make a new key with
+  `gmd journal keygen`, put the current key in `GANYMEDE_JOURNAL_KEY_OLD` and the new one in
+  `GANYMEDE_JOURNAL_KEY`, and run it. Every run is re-encrypted in one go; if anything fails, nothing changes.
+  Afterwards the old key opens nothing.
+- **Fix**: `gmd journal encrypt` could leave the plain text it replaced in the journal file's free space, where
+  a tool reading the raw file could find it. It now rebuilds the file when it finishes. If you ran it on 0.12,
+  run it again to clean the file up.
 
 ## 0.12.1 - 2026-12-03
 

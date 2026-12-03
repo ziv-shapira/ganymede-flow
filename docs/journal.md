@@ -75,7 +75,15 @@ another variable, name it in `ganymede.toml`: `[run] journal_key_env = "MY_JOURN
 - **Runs written before the key was set stay readable** and resumable. `gmd journal encrypt` encrypts them in
   place, in one transaction; running it again does nothing new.
 - **Keep the key apart from the journal, and keep a copy.** If it is lost, encrypted runs cannot be read or
-  resumed by anyone. A wrong key is refused with an error, never used to write. There is no key rotation yet.
+  resumed by anyone. A wrong key is refused with an error, never used to write.
+- **To change the key** (it leaked, or on a schedule), stop `gmd serve` and anything else using the journal,
+  make a new key, and run `gmd journal rekey` with the current key in `GANYMEDE_JOURNAL_KEY_OLD` and the new
+  one in `GANYMEDE_JOURNAL_KEY` (with `[run] journal_key_env`, that variable's name plus `_OLD`). Every value is
+  re-encrypted, and the replay hashes rebuilt, in one transaction: if a value opens with neither key, nothing
+  changes. Plain runs are encrypted on the way. Afterwards the old key opens nothing; unset it.
+- **`encrypt` and `rekey` rebuild the file** when they finish (SQLite's `VACUUM`), so the old plain or
+  old-key text does not stay behind in the file's free space. Copies made before, such as backups or the
+  `.bak` files of a format upgrade, still hold it.
 - The key must be at least 32 characters; `gmd journal keygen` makes one with 256 random bits.
 
 Encryption is not a format change: no table changed, and a journal without encrypted runs is exactly as before.

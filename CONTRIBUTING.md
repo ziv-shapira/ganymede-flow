@@ -93,8 +93,10 @@ The two Python packages and the VS Code extension share one version number and a
 
 1. In [CHANGELOG.md](CHANGELOG.md), replace `unreleased` in the top section with the date:
    `## 0.8.2 - 2026-12-15`.
-2. Push to `main` and wait for CI to pass.
-3. Tag that commit and push the tag:
+2. In [prd/PRD.md](prd/PRD.md), mark every **Built** item in this release **Shipped 0.8.2**, set **Current
+   release** to it, and add a line to the PRD's change log.
+3. Push to `main` and wait for CI to pass.
+4. Tag that commit and push the tag:
 
    ```sh
    git tag v0.8.2

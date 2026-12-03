@@ -191,6 +191,7 @@ the tool*, not left to discipline:
 | R-RUN-8 | `par` branches and `par for` items run at most `[run] max_parallel` (default 8) at a time, starting in order. Once one fails, those not started are skipped; R-RUN-6 still holds. Each item's steps are journaled under the `par for`, so resume replays them. | Shipped 0.11.0 |
 | R-RUN-7 | A failure caught by `try` is journaled as the step's outcome (`caught`) and replayed on resume, so the flow takes the same path. A rejection's reason is journaled with the decision. Neither changes the journal format. | Shipped 0.9.0 |
 | R-RUN-9 | With a journal key in the environment (`GANYMEDE_JOURNAL_KEY`, or the variable `[run] journal_key_env` names), every content value the journal writes is encrypted with AES-256-GCM, bound to its run, step and column, and replay hashes are keyed. Run ids, flows, statuses and times stay readable. Runs written before stay readable; `gmd journal encrypt` encrypts them; `gmd journal keygen` makes a key. A missing, short or wrong key, or a missing `cryptography` package (`ganymede-flow[encrypt]`), is a clear error. No journal format change. | Shipped 0.12.0 |
+| R-RUN-10 | `gmd journal rekey` re-encrypts a whole journal under the key in `GANYMEDE_JOURNAL_KEY`, opening it with the one in `GANYMEDE_JOURNAL_KEY_OLD` (the configured variable plus `_OLD`), and rebuilds the keyed replay hashes, in one transaction: a value neither key opens changes nothing. Plain runs are encrypted on the way; the same key twice is refused. `encrypt` and `rekey` then `VACUUM` the file so old contents do not stay in its free pages. | Built |
 
 ### 5.7 Command line (`gmd`)
 
@@ -265,7 +266,8 @@ Summarised from [security.md § Limits](../docs/security.md#limits-to-know-about
   static-only (W006).
 - Body-only webhook signatures can be replayed.
 - The journal is plain text unless a journal key is set; with one, run ids, flows, statuses and times still
-  are, and there is no key rotation.
+  are. Changing the key (`gmd journal rekey`) needs everything using the journal stopped, and copies made
+  before it still open with the old key.
 - No TLS, rate limiting or CORS in `gmd serve`.
 
 ## 9. Roadmap and open questions
@@ -287,7 +289,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | Publish the VS Code extension to the Marketplace | Proposed | Currently only attached to GitHub releases. |
 | Host-code agents (E067) | Proposed | Reserved in language 1; would need a design and likely a new language version. |
 | ~~Journal encryption at rest~~ | Shipped 0.12.0 | Moved to §5 (R-RUN-9); see the decisions below. |
-| Journal key rotation | Proposed | Re-encrypt a journal under a new key; not part of R-RUN-9. |
+| ~~Journal key rotation~~ | Built | Moved to §5 (R-RUN-10); see the decisions below. |
 
 ### Decisions taken for P-3 (retired; now R-LANG-14 to R-LANG-16, R-CHK-7)
 
@@ -423,6 +425,18 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 - A value is bound to its place (run, step, sub-step, column) as associated data, and replay hashes become
   HMACs, so neither copying values around nor guessing short inputs works without the key.
 
+### Decisions taken for key rotation (now R-RUN-10)
+
+- **The old key comes from the same variable plus `_OLD`** (`GANYMEDE_JOURNAL_KEY_OLD`), like the key itself,
+  rather than a command-line argument, which would end up in shell history.
+- **No backup copy is made**: it would still open with the old key, which may be the one that leaked. The
+  rewrite is one transaction instead, so it completes or changes nothing.
+- **Replay hashes are rebuilt from the decrypted values**, since a hash keyed under the old key cannot be
+  converted; resuming a run after a rekey is tested.
+- **`encrypt` and `rekey` finish with `VACUUM`.** Building rotation showed that SQLite kept rewritten values
+  in the file's free pages, so `gmd journal encrypt` in 0.12 could leave plain text behind; both commands now
+  rebuild the file.
+
 ### Decisions taken for network scoping (now R-TOOL-6)
 
 - **The Node worker checks hosts itself**, before every connection and DNS lookup, because Node's
@@ -459,3 +473,4 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Built journal encryption: R-RUN-9 added as Built, the §9 row retired with the decisions taken, key rotation added as Proposed, §8 updated. |
 | 2026-12-03 | Built network scoping for TypeScript tools (security finding 9), with the same address rule for Python: R-TOOL-6 added as Built, the §9 row retired with the decisions taken, §8 updated; NFR-2 mentions the optional `cryptography` extra. |
 | 2026-12-03 | Brought release status up to date (it still showed 0.9.0): current release 0.12.1; items released in 0.10.0, 0.11.0 and 0.12.0 marked Shipped with their release, from CHANGELOG.md. Only R-TOOL-6 (0.13.0, unreleased) stays Built. |
+| 2026-12-03 | Built journal key rotation: R-RUN-10 added as Built, the §9 row retired with the decisions taken, §8 updated. |

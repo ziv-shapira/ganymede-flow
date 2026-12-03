@@ -452,6 +452,17 @@ def cmd_journal(args) -> int:
         return 0
     if not os.environ.get(env):
         raise SystemExit(f"error: set {env} to the journal key first (make one with `{_prog()} journal keygen`)")
+    if args.action == "rekey":
+        old_env = f"{env}_OLD"
+        old = os.environ.get(old_env)
+        if not old:
+            raise SystemExit(f"error: set {old_env} to the key the journal is encrypted with now, and {env} to the "
+                             f"new one (make it with `{_prog()} journal keygen`)")
+        journal = _open_journal(args, manifest, must_exist=True)
+        n = journal.rekey(old, old_env)
+        print(f"re-encrypted {_plural(n, 'value')} in {journal.path} with the key in {env}; the old key no longer "
+              f"opens it, so unset {old_env}")
+        return 0
     journal = _open_journal(args, manifest, must_exist=True)
     n = journal.encrypt_all()
     print(f"encrypted {_plural(n, 'value')} in {journal.path}; "
@@ -646,9 +657,11 @@ def build_parser() -> argparse.ArgumentParser:
     journal_opt(w)
     w.set_defaults(fn=cmd_show)
 
-    j = sub.add_parser("journal", help="journal encryption: make a key, or encrypt runs written before it was set")
-    j.add_argument("action", choices=["keygen", "encrypt"],
-                   help="keygen: print a new random key; encrypt: encrypt every run still stored in plain text")
+    j = sub.add_parser("journal", help="journal encryption: make a key, encrypt older runs, or change the key")
+    j.add_argument("action", choices=["keygen", "encrypt", "rekey"],
+                   help="keygen: print a new random key; encrypt: encrypt every run still stored in plain text; "
+                        "rekey: re-encrypt everything with the key in GANYMEDE_JOURNAL_KEY, opening it with the "
+                        "one in GANYMEDE_JOURNAL_KEY_OLD")
     journal_opt(j)
     j.set_defaults(fn=cmd_journal)
     return ap

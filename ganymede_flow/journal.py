@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .errors import GanymedeError
-from .journal_crypto import DEFAULT_KEY_ENV, Sealer, is_sealed, no_key_error
+from .journal_crypto import DEFAULT_KEY_ENV, HMAC_PREFIX, JournalKeyError, Sealer, is_sealed, no_key_error
 from .values import decode, encode
 
 JOURNAL_FORMAT = 1                     # bump with a new entry in MIGRATIONS whenever SCHEMA or replay changes
@@ -259,27 +259,75 @@ class Journal:
         return len(ids)
 
     def encrypt_all(self) -> int:
-        """Seal every plain value and key every plain hash, in one transaction (`gmd journal encrypt`). Returns the
-        number of values sealed. Values sealed already are left as they are."""
+        """Seal every plain value and key every plain hash (`gmd journal encrypt`). Returns how many values were
+        plain. Values sealed already are left as they were sealed."""
+        return self._rewrite(old=None)[0]
+
+    def rekey(self, old_key: str, old_env: str) -> int:
+        """Re-seal everything under this journal's key, opening what is sealed with `old_key` (`gmd journal
+        rekey`); plain values are sealed too. Returns how many values were written. Values already under the new
+        key (a rekey run twice) are accepted; one that neither key opens stops it and changes nothing."""
+        old = Sealer(old_key, old_env)
+        if old.same_key(self.sealer):
+            raise JournalKeyError(f"{old_env} holds the same key as {self.key_env}: set {self.key_env} to the new "
+                                  f"key and {old_env} to the old one")
+        plain, sealed = self._rewrite(old=old)
+        return plain + sealed
+
+    def _rewrite(self, old) -> tuple:
+        """Seal every content value under this journal's key, in one transaction, then rebuild the file (VACUUM)
+        so the old contents do not linger in SQLite's free pages. `old` (a Sealer or None) opens values sealed
+        under a previous key; None leaves sealed values as they are. Returns (plain values sealed, sealed values
+        re-sealed)."""
         if self.sealer is None:
             raise no_key_error("(any)", self.key_env)
-        n = 0
+        counts = [0, 0]
+
+        def fresh(value, where):
+            if value is None:
+                return None, None
+            if not is_sealed(value):
+                counts[0] += 1
+                return value, self.sealer.seal(value, where)
+            if old is None:
+                return None, value                  # left as it is (encrypt: it is under this key already)
+            for s in (old, self.sealer):
+                try:
+                    text = s.open(value, where)
+                except JournalKeyError:
+                    continue
+                counts[1] += 1
+                return text, self.sealer.seal(text, where)
+            raise JournalKeyError(f"cannot decrypt {where.split('|')[0]} with the key in {old.env_name} or the "
+                                  f"one in {self.key_env}; nothing was changed")
+
+        def hashed(stored, recompute):
+            """A replay hash under this key. A plain `sha256:` one is keyed as it is; one keyed under the old
+            key cannot be unkeyed, so it is computed again from the opened value."""
+            if stored is None or old is None or not stored.startswith(HMAC_PREFIX):
+                return self._key_hash(stored)
+            return self._key_hash(recompute())
+
         with self._lock, self.db:
             for r in self.db.execute("SELECT * FROM runs").fetchall():
                 r = dict(r)
-                new = {c: self._seal(r[c], _run_at(r["run_id"], c)) for c in RUN_CONTENT}
-                n += sum(1 for c in RUN_CONTENT if r[c] is not None and new[c] != r[c])
+                out = {c: fresh(r[c], _run_at(r["run_id"], c)) for c in RUN_CONTENT}
+                source = out["source"][0]
+                h = (self._key_hash_source(r["source_hash"]) if old is None or source is None
+                     else self._key_hash_source(hashlib.sha256(source.encode("utf-8")).hexdigest()))
                 self.db.execute(f"UPDATE runs SET {', '.join(f'{c}=?' for c in RUN_CONTENT)}, source_hash=? "
-                                f"WHERE run_id=?",
-                                (*new.values(), self._key_hash_source(r["source_hash"]), r["run_id"]))
+                                f"WHERE run_id=?", (*(v for _, v in out.values()), h, r["run_id"]))
             for r in self.db.execute("SELECT * FROM journal").fetchall():
                 r = dict(r)
-                new = {c: self._seal(r[c], _step_at(r["run_id"], r["step"], r["sub"], c)) for c in STEP_CONTENT}
-                n += sum(1 for c in STEP_CONTENT if r[c] is not None and new[c] != r[c])
+                out = {c: fresh(r[c], _step_at(r["run_id"], r["step"], r["sub"], c)) for c in STEP_CONTENT}
+                h = hashed(r["input_hash"], lambda: digest({"kind": r["kind"], "name": r["name"],
+                                                            "input": loads(out["input"][0])}))
                 self.db.execute(f"UPDATE journal SET {', '.join(f'{c}=?' for c in STEP_CONTENT)}, input_hash=? "
                                 f"WHERE run_id=? AND step=? AND sub=?",
-                                (*new.values(), self._key_hash(r["input_hash"]), r["run_id"], r["step"], r["sub"]))
-        return n
+                                (*(v for _, v in out.values()), h, r["run_id"], r["step"], r["sub"]))
+        with self._lock:
+            self.db.execute("VACUUM")
+        return tuple(counts)
 
     def _key_hash_source(self, h: Optional[str]) -> Optional[str]:
         """`source_hash` is a bare hex digest; keyed, it takes the `hmac-sha256:` form."""
