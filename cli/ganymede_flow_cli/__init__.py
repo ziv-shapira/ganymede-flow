@@ -2,4 +2,4 @@
 
 The engine (parser, checker, runtime, journal, Python API) is the separate `ganymede-flow` package.
 """
-__version__ = "0.12.1"
+__version__ = "0.13.0"

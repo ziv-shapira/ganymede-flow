@@ -165,6 +165,7 @@ def test_plain_runs_stay_readable_and_gmd_journal_encrypt_seals_them(monkeypatch
         assert cli.main(["journal", "encrypt", "--journal", str(db)]) == 0
     assert "1 run now need" in out.getvalue()
     assert "top-secret-argument" not in raw_text(db) and "SECRET-ANSWER" not in raw_text(db)
+    assert b"top-secret-argument" not in db.read_bytes()                         # not left in free pages either
     with contextlib.redirect_stdout(io.StringIO()):
         assert cli.main(["journal", "encrypt", "--journal", str(db)]) == 0       # twice is harmless
 
@@ -179,3 +180,62 @@ def test_the_variable_name_comes_from_the_manifest(monkeypatch):
     root = project('[run]\njournal_key_env = "MY_JOURNAL_KEY"\n')
     start(root, root / "j.db")
     assert "top-secret-argument" not in raw_text(root / "j.db")
+
+
+# ---------------------------------------------------------------- changing the key
+def rekey(db: Path) -> str:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert cli.main(["journal", "rekey", "--journal", str(db)]) == 0
+    return out.getvalue()
+
+
+@needs_crypto
+def test_rekey_moves_every_run_to_the_new_key(monkeypatch):
+    monkeypatch.setenv("GANYMEDE_JOURNAL_KEY", KEY)
+    root = project()
+    db = root / "j.db"
+    run_id = start(root, db)
+    before = raw_text(db)
+
+    monkeypatch.setenv("GANYMEDE_JOURNAL_KEY_OLD", KEY)
+    monkeypatch.setenv("GANYMEDE_JOURNAL_KEY", OTHER_KEY)
+    assert "re-encrypted" in rekey(db) and "unset GANYMEDE_JOURNAL_KEY_OLD" in rekey(db)   # twice is harmless
+    assert raw_text(db) != before and "top-secret-argument" not in raw_text(db)
+    with Journal(db, KEY) as j:
+        with pytest.raises(JournalKeyError, match="different key"):
+            j.get_run(run_id)                                                     # the old key opens nothing
+
+    monkeypatch.delenv("GANYMEDE_JOURNAL_KEY_OLD")
+    with ganymede_flow.load(root, mock=MOCK, journal=db) as app:                  # replay hashes were rebuilt
+        assert app.resume(run_id, approve=True).value() == "SECRET-ANSWER"
+
+
+@needs_crypto
+def test_rekey_with_the_wrong_old_key_changes_nothing(monkeypatch):
+    monkeypatch.setenv("GANYMEDE_JOURNAL_KEY", KEY)
+    root = project()
+    db = root / "j.db"
+    start(root, db)
+    before = raw_text(db)
+    monkeypatch.setenv("GANYMEDE_JOURNAL_KEY_OLD", "w" * MIN_KEY_LENGTH)
+    monkeypatch.setenv("GANYMEDE_JOURNAL_KEY", OTHER_KEY)
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        assert cli.main(["journal", "rekey", "--journal", str(db)]) == 1
+    assert "nothing was changed" in err.getvalue()
+    assert raw_text(db) == before
+
+
+@needs_crypto
+def test_rekey_refuses_the_same_key_twice(tmp_path):
+    with Journal(tmp_path / "j.db", KEY) as j:
+        with pytest.raises(JournalKeyError, match="same key"):
+            j.rekey(KEY, "GANYMEDE_JOURNAL_KEY_OLD")
+
+
+def test_rekey_needs_both_keys(tmp_path, monkeypatch):
+    monkeypatch.setenv("GANYMEDE_JOURNAL_KEY", KEY)
+    monkeypatch.delenv("GANYMEDE_JOURNAL_KEY_OLD", raising=False)
+    with pytest.raises(SystemExit, match="GANYMEDE_JOURNAL_KEY_OLD"):
+        cli.main(["journal", "rekey", "--journal", str(tmp_path / "j.db")])

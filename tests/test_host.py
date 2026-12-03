@@ -240,7 +240,13 @@ def test_network_and_subprocess_rules():
     scoped = policy(net=["*.example.com"])
     assert check(scoped, "socket.getaddrinfo", ("api.example.com", 443, 0, 1, 0)) is None
     assert "cannot reach '1.2.3.4'" in check(scoped, "socket.getaddrinfo", ("1.2.3.4", 443, 0, 1, 0))
-    assert check(scoped, "socket.connect", (object(), ("1.2.3.4", 443))) is None     # connect() has only an IP
+    # connecting straight to an address: only one an allowed lookup returned, or one the scope matches
+    assert "cannot reach '1.2.3.4'" in check(scoped, "socket.connect", (object(), ("1.2.3.4", 443)))
+    assert worker.check_event(scoped, "socket.connect", (object(), ("1.2.3.4", 443)), "/proj",
+                              resolved={"1.2.3.4"}) is None
+    assert check(policy(net=["1.2.3.*"]), "socket.sendto", (object(), ("1.2.3.4", 53))) is None
+    assert check(scoped, "socket.connect", (object(), "/run/docker.sock")) is not None    # a local socket
+    assert check(policy(net="all"), "socket.connect", (object(), ("1.2.3.4", 443))) is None
     assert "no shell capability" in check(policy(), "subprocess.Popen", ("python", ["python"], None, None))
     assert check(policy(shell="all"), "subprocess.Popen", ("python", ["python"], None, None)) is None
     assert check(policy(), "os.system", (b"ls",)) is not None

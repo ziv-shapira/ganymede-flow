@@ -65,6 +65,9 @@ class Sealer:
         self._mac = hashlib.sha256(b"ganymede journal hashing v1\0" + secret).digest()
         self.env_name = env_name
 
+    def same_key(self, other: Optional["Sealer"]) -> bool:
+        return other is not None and hmac.compare_digest(self._mac, other._mac)
+
     def seal(self, text: Optional[str], where: str) -> Optional[str]:
         if text is None or is_sealed(text):
             return text

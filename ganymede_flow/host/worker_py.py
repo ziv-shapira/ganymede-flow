@@ -33,8 +33,10 @@ PROTOCOL = 1
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
 
 _CODE_SUFFIXES = (".py", ".pyc", ".pyi", ".pyd", ".so", ".dll", ".pth", ".typed")
-_state = {"policy": None, "cwd": os.getcwd(), "always_read": [], "code_roots": []}
+_state = {"policy": None, "cwd": os.getcwd(), "always_read": [], "code_roots": [],
+          "resolved": set()}                 # addresses the call's allowed name lookups returned (see _remember)
 _guard = threading.local()
+_resolved_lock = threading.Lock()
 _loaded = {}
 
 
@@ -113,12 +115,13 @@ def _is_write(mode, flags):
     return isinstance(mode, str) and any(c in mode for c in "wax+")
 
 
-def check_event(policy, event, args, cwd, always_read=(), code_roots=()):
+def check_event(policy, event, args, cwd, always_read=(), code_roots=(), resolved=()):
     """None if the operation is allowed under `policy`, else a message saying what was refused and why.
 
     `always_read` are folders readable in full (the interpreter's libraries); under `code_roots` (the folders
     tool modules live in) only code files are readable, so a project's data is never exposed by accident.
-    Both must already be normalized with `_norm` (the worker does this when it starts)."""
+    Both must already be normalized with `_norm` (the worker does this when it starts). `resolved` holds the
+    addresses this call's allowed name lookups returned, which a scoped `net` grant may connect to."""
     if policy is None:
         return None
     args = tuple(args)
@@ -150,26 +153,58 @@ def check_event(policy, event, args, cwd, always_read=(), code_roots=()):
         # grant reach files outside its scope; the folder would also stay changed for later calls.
         return "cannot change the working directory: tool calls run in the project folder"
     if event.startswith("socket."):
-        return _net_check(policy, event, args)
+        return _net_check(policy, event, args, resolved)
     if event in ("subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty"):
         if policy.get("shell") is None:
             return "cannot start a subprocess: this tool call holds no shell capability"
     return None
 
 
-def _net_check(policy, event, args):
+def _net_check(policy, event, args, resolved=()):
+    """A scoped `net` grant allows names that match its patterns, and connections to an address that matches
+    them or that an allowed lookup returned. So `net("db.internal")` reaches db.internal by name, but not
+    10.0.0.5 typed in directly, and not a local (Unix) socket."""
     spec = policy.get("net")
     if event in ("socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyname_ex",
                  "socket.gethostbyaddr", "socket.connect", "socket.sendto", "socket.bind"):
         if spec is None:
             return "cannot use the network: this tool call holds no net capability"
-        if spec == "all" or event in ("socket.connect", "socket.sendto", "socket.bind"):
-            return None                      # a connect() address is usually an IP: the host check is on getaddrinfo
+        if spec == "all" or event == "socket.bind":
+            return None
+        if event in ("socket.connect", "socket.sendto"):          # args: (socket, address)
+            address = args[1] if len(args) > 1 else None
+            if isinstance(address, tuple) and address and isinstance(address[0], str):
+                host = address[0]
+                if host in resolved or any(fnmatch.fnmatchcase(host, p) for p in spec):
+                    return None
+                return (f"cannot reach {host!r}: this tool call holds net only for {list(spec)} (an address is "
+                        f"allowed when it matches, or when a lookup of an allowed name returned it)")
+            return f"cannot connect to {address!r}: this tool call holds net only for {list(spec)}"
         host = args[0] if args else None
         host = host.decode("idna", "ignore") if isinstance(host, bytes) else host
         if isinstance(host, str) and not any(fnmatch.fnmatchcase(host, p) for p in spec):
             return f"cannot reach {host!r}: this tool call holds net only for {list(spec)}"
     return None
+
+
+def _remember(fn, addresses):
+    """Wrap a name lookup so that, under a policy, the addresses it returns (the lookup itself was allowed by
+    the audit hook, or it would have raised) may be connected to for the rest of the call."""
+    def lookup(*args, **kwargs):
+        out = fn(*args, **kwargs)
+        if _state["policy"] is not None:
+            with _resolved_lock:
+                _state["resolved"].update(addresses(out))
+        return out
+    lookup.__wrapped__ = fn
+    return lookup
+
+
+def _install_lookups():
+    import socket
+    socket.getaddrinfo = _remember(socket.getaddrinfo, lambda out: {ai[4][0] for ai in out})
+    socket.gethostbyname = _remember(socket.gethostbyname, lambda out: {out})
+    socket.gethostbyname_ex = _remember(socket.gethostbyname_ex, lambda out: set(out[2]))
 
 
 # ---------------------------------------------------------------- the audit hook
@@ -179,7 +214,8 @@ def _hook(event, args):
         return
     _guard.busy = True                       # the checks themselves must not trigger checks
     try:
-        message = check_event(policy, event, args, _state["cwd"], _state["always_read"], _state["code_roots"])
+        message = check_event(policy, event, args, _state["cwd"], _state["always_read"], _state["code_roots"],
+                              _state["resolved"])
     finally:
         _guard.busy = False
     if message:
@@ -237,6 +273,7 @@ def _op_call(msg):
     policy = msg.get("policy")
     result, error = None, None
     before = {t.ident for t in threading.enumerate()}
+    _state["resolved"] = set()               # what earlier calls looked up is not this call's to reach
     _state["policy"] = policy
     try:
         result = fn(**(msg.get("args") or {}))
@@ -281,6 +318,7 @@ def main():
         pass
     sys.stdout = sys.stderr                  # anything a tool prints goes to stderr, never into the protocol
     sys.dont_write_bytecode = True
+    _install_lookups()                       # before any tool module imports socket's functions by name
     sys.addaudithook(_hook)
 
     def send(obj):

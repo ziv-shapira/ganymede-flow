@@ -24,13 +24,18 @@ what it says. But each is a place where a stronger guarantee could be wrongly as
    code from overreaching, but code that is trying to escape can:
    - switch the worker's own policy off (it lives in the worker's `__main__` module)
    - call native code through `ctypes` or an extension module
-   - reach a scoped network grant's forbidden hosts by connecting to an IP address directly
 
    **Run code you do not trust in a container or VM.**
-2. **Node's permission model is the boundary for TypeScript tools**, and it is stronger than Python's for
-   files. It cannot scope the network, though:
-   - any `net` grant allows all hosts
-   - on Node 22, which has no `--allow-net`, the network is not restricted at all
+2. **Node's permission model is the boundary for TypeScript tools' files, processes and threads**, and it is
+   stronger than Python's. It cannot name hosts, though: `--allow-net` switches the whole network on or off,
+   and Node 22 does not have it. So the Node worker checks hosts itself, before every connection (TCP, TLS,
+   HTTP, `fetch`, WebSocket, UDP) and every DNS lookup. That check is as strong as the Python sandbox, not
+   more: it stops honest code, but code that sets out to escape can switch it off. On Node 22 it is the only
+   network check.
+
+   In both languages a scoped grant like `net("db.internal")` allows that name, and an address only when the
+   scope matches it (`net("10.0.0.*")`) or a lookup of an allowed name returned it during the same call. A
+   local socket (a Unix socket or Windows named pipe) needs unscoped `net`.
 3. **`shell` is all or nothing.** A tool granted `shell` can start any process, and that process is outside
    the sandbox.
 4. **A capability kind you invent is enforced only as what `[capabilities]` maps it to.** The sandbox
@@ -80,7 +85,7 @@ test in `tests/test_security.py`.
 | 6 | The server set no socket timeout, so a client that connected and sent nothing held a thread forever. Enough of them would exhaust the server. | Medium | **Fixed**: 30-second timeout. Fixing it exposed a crash in logging a request that timed out before its first line, which is fixed too. |
 | 7 | Signed webhooks could be replayed: the signature covered the body only, and the redelivery headers that deduplicate runs are not signed. | Medium | **Fixed**: hooks now sign `"<timestamp>." + body` by default. Timestamps must be within 5 minutes, and the signature is the idempotency key. A GitHub-compatible `signature = "body"` mode remains, documented as replayable (limit 5). |
 | 8 | Capability kinds beyond `fs`, `net`, `shell` not enforced at run time (limit 4). | Medium | **Fixed in 0.12.0**: `[capabilities]` in `ganymede.toml` maps each kind to the `fs`, `net` and `shell` grants it gets, enforced by the workers; an unmapped kind is warning W006. Tests in `tests/test_capability_map.py`. |
-| 9 | Node cannot scope the network (limit 2). | Medium | Open: documented |
+| 9 | Node cannot scope the network (limit 2). | Medium | **Fixed in 0.13.0**: the Node worker checks every connection and DNS lookup against the call's `net` grant, also on Node 22. The same release closes a gap in the Python worker, which let a scoped grant connect to any IP address typed in directly. Tests in `tests/test_net_scope.py`. |
 
 Added in 0.12.0, outside the review: journal encryption at rest (limit 6), tested in
 `tests/test_journal_encryption.py`.

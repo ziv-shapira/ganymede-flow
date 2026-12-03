@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Living document — source of truth for *what* Ganymede is and *why* |
-| **Current release** | 0.9.0 (2026-12-02) |
+| **Current release** | 0.13.0 (2026-12-03) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
 | **Last updated** | 2026-12-03 |
 
@@ -116,17 +116,17 @@ the tool*, not left to discipline:
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
 | R-LANG-13 | `human.review(value)` returns `approved \| rejected(Text)`; a rejection, with the person's reason, is a value rather than a failure. | Shipped 0.9.0 |
-| R-LANG-24 | `human.review(value: T)` returns `approved \| edited(T) \| rejected(Text)`: the reviewer may approve a changed value. The edit must fit `T`, limits included (the declared type of a typed binding or field); one that does not is refused before the run continues, which keeps waiting. Edits come from the console (`e`), `gmd resume --edit` / `--edit-file` (plain text for `Text`, JSON otherwise), `POST /runs/{id}/approve {"approved": true, "value": ...}` (400 `invalid_edit`) and `Project.resume(..., edit=...)`. Additive for the HTTP API and the journal format. | Built |
-| R-LANG-14 | Record literals `{ field: value, ... }` take the one declared record type with exactly those fields; when several have them, the destination (declared `let`, assigned variable, parameter, `return`, enclosing field) picks. `{ r with field: value }` copies a record with fields replaced. `with` is a keyword. | Built |
-| R-LANG-15 | `name(value)` builds a declared variant with a payload. | Built |
-| R-LANG-16 | A record going into a union with other members (`Diff \| Abort`) takes the union's tagged form at run time, whether it came from a literal or an agent, so a caller's `match` works on it. | Built |
-| R-LANG-17 | `+ - * / %` and unary `-` on two `Int`s or two `Float`s, never mixed. `Int / Int` rounds toward zero and `%` keeps the left side's sign. Dividing by zero, an `Int` outside signed 64 bits and a non-finite `Float` fail the run; `try` does not catch them. | Built |
-| R-LANG-18 | `+` joins two `Text`s; `text.of(x)` turns an `Int`, `Float`, `Bool` or variant without a payload into `Text`. No implicit conversion. | Built |
-| R-LANG-19 | `break` leaves the innermost `loop` or `for`. `break` is a keyword. | Built |
-| R-LANG-20 | Limits on types, anywhere a type is written: `Text max N`, `[T] max N`, `Text min N`, `[T] min N`, `Int in A..B`, `Float in A..B`, `Text matching "re"`, combinable; an alias's own limits also hold. `matching` and `min` are keywords. Regexes are limited to a subset JSON Schema and Python read the same way. | Built |
-| R-LANG-21 | A text after a type or a record field's type describes it; it is sent as the JSON Schema `description`. Not on single variants. | Built |
-| R-LANG-22 | Limits are checked at run time wherever a value enters a limited type: agent answers (invalid answer, retried), tool arguments and results (tool error), flow inputs (refused), and inside a flow at sub-flow arguments, `return`, typed `let`, assignment, record fields and payloads (the run fails; `try` does not catch it). Types without limits are not checked again. | Built |
-| R-LANG-23 | `par for x in xs max N { e }` evaluates the expression `e` once per item of a list, in parallel, and gives the list of results in the list's order. `max N` is required (E020); a longer list fails the run before any item starts. | Built |
+| R-LANG-24 | `human.review(value: T)` returns `approved \| edited(T) \| rejected(Text)`: the reviewer may approve a changed value. The edit must fit `T`, limits included (the declared type of a typed binding or field); one that does not is refused before the run continues, which keeps waiting. Edits come from the console (`e`), `gmd resume --edit` / `--edit-file` (plain text for `Text`, JSON otherwise), `POST /runs/{id}/approve {"approved": true, "value": ...}` (400 `invalid_edit`) and `Project.resume(..., edit=...)`. Additive for the HTTP API and the journal format. | Shipped 0.11.0 |
+| R-LANG-14 | Record literals `{ field: value, ... }` take the one declared record type with exactly those fields; when several have them, the destination (declared `let`, assigned variable, parameter, `return`, enclosing field) picks. `{ r with field: value }` copies a record with fields replaced. `with` is a keyword. | Shipped 0.10.0 |
+| R-LANG-15 | `name(value)` builds a declared variant with a payload. | Shipped 0.10.0 |
+| R-LANG-16 | A record going into a union with other members (`Diff \| Abort`) takes the union's tagged form at run time, whether it came from a literal or an agent, so a caller's `match` works on it. | Shipped 0.10.0 |
+| R-LANG-17 | `+ - * / %` and unary `-` on two `Int`s or two `Float`s, never mixed. `Int / Int` rounds toward zero and `%` keeps the left side's sign. Dividing by zero, an `Int` outside signed 64 bits and a non-finite `Float` fail the run; `try` does not catch them. | Shipped 0.10.0 |
+| R-LANG-18 | `+` joins two `Text`s; `text.of(x)` turns an `Int`, `Float`, `Bool` or variant without a payload into `Text`. No implicit conversion. | Shipped 0.10.0 |
+| R-LANG-19 | `break` leaves the innermost `loop` or `for`. `break` is a keyword. | Shipped 0.10.0 |
+| R-LANG-20 | Limits on types, anywhere a type is written: `Text max N`, `[T] max N`, `Text min N`, `[T] min N`, `Int in A..B`, `Float in A..B`, `Text matching "re"`, combinable; an alias's own limits also hold. `matching` and `min` are keywords. Regexes are limited to a subset JSON Schema and Python read the same way. | Shipped 0.10.0 |
+| R-LANG-21 | A text after a type or a record field's type describes it; it is sent as the JSON Schema `description`. Not on single variants. | Shipped 0.10.0 |
+| R-LANG-22 | Limits are checked at run time wherever a value enters a limited type: agent answers (invalid answer, retried), tool arguments and results (tool error), flow inputs (refused), and inside a flow at sub-flow arguments, `return`, typed `let`, assignment, record fields and payloads (the run fails; `try` does not catch it). Types without limits are not checked again. | Shipped 0.10.0 |
+| R-LANG-23 | `par for x in xs max N { e }` evaluates the expression `e` once per item of a list, in parallel, and gives the list of results in the list's order. `max N` is required (E020); a longer list fails the run before any item starts. | Shipped 0.11.0 |
 ### 5.2 Checker — spec: [language.md § Diagnostic codes](../docs/language.md#diagnostic-codes)
 
 | ID | Requirement | Status |
@@ -137,15 +137,15 @@ the tool*, not left to discipline:
 | R-CHK-4 | Warn on least-privilege violations (W001) and impossible comparisons (W004). | Shipped 0.8.0 |
 | R-CHK-5 | Warn when a flow's worst case can exceed its budget (B001) or a cost budget lacks prices (B002). | Shipped 0.8.0 |
 | R-CHK-6 | `match` on a `try` or `human.review` value must cover both outcomes (E013); `try` with nothing to catch is E071; non-Bool operands of `and`/`or`/`not` are E072; mismatched ordering comparisons are E073. | Shipped 0.9.0 |
-| R-CHK-7 | A record literal matching no record type, or several with nothing to pick one, is E074; a field given twice is E075; a tool, agent or flow named like a payload variant is E003; `try` on building a variant is E071. | Built |
-| R-CHK-8 | Arithmetic on values the operator does not take is E076; `break` outside a loop is E077. | Built |
-| R-CHK-9 | A limit that does not fit its type is E078; a regex outside the portable subset is E079; a literal outside a limit is E080; a comparison a declared range makes impossible is W004. | Built |
-| R-CHK-10 | Names in `type` bodies are checked like other types: a capitalized name must be a declared or built-in type (E002), and only lowercase names declare variants. | Built |
-| R-CHK-11 | Names are declared once where they share a scope: a record field, a parameter, a `par` binding (E003); a variant has one payload type across the program (E003); built-in types cannot be declared again (E003); type names start with a capital letter (E083). `let` may shadow. | Built |
-| R-CHK-12 | A type that contains itself, directly or through other types, is E081. | Built |
-| R-CHK-13 | A `match` arm that binds a payload its variant lacks is E082; an arm after `_` or for a variant already matched is W005; `Record(r)` binds a record member of a union with its record type. | Built |
-| R-CHK-14 | A prompt's `{param.field}` is checked against the parameter's record type (E018). | Built |
-| R-CHK-15 | A tool needing a capability kind other than `fs`, `net` or `shell` that `ganymede.toml` `[capabilities]` does not map is W006, once per kind, with the line to add. | Built |
+| R-CHK-7 | A record literal matching no record type, or several with nothing to pick one, is E074; a field given twice is E075; a tool, agent or flow named like a payload variant is E003; `try` on building a variant is E071. | Shipped 0.10.0 |
+| R-CHK-8 | Arithmetic on values the operator does not take is E076; `break` outside a loop is E077. | Shipped 0.10.0 |
+| R-CHK-9 | A limit that does not fit its type is E078; a regex outside the portable subset is E079; a literal outside a limit is E080; a comparison a declared range makes impossible is W004. | Shipped 0.10.0 |
+| R-CHK-10 | Names in `type` bodies are checked like other types: a capitalized name must be a declared or built-in type (E002), and only lowercase names declare variants. | Shipped 0.10.0 |
+| R-CHK-11 | Names are declared once where they share a scope: a record field, a parameter, a `par` binding (E003); a variant has one payload type across the program (E003); built-in types cannot be declared again (E003); type names start with a capital letter (E083). `let` may shadow. | Shipped 0.10.0 |
+| R-CHK-12 | A type that contains itself, directly or through other types, is E081. | Shipped 0.10.0 |
+| R-CHK-13 | A `match` arm that binds a payload its variant lacks is E082; an arm after `_` or for a variant already matched is W005; `Record(r)` binds a record member of a union with its record type. | Shipped 0.10.0 |
+| R-CHK-14 | A prompt's `{param.field}` is checked against the parameter's record type (E018). | Shipped 0.10.0 |
+| R-CHK-15 | A tool needing a capability kind other than `fs`, `net` or `shell` that `ganymede.toml` `[capabilities]` does not map is W006, once per kind, with the line to add. | Shipped 0.12.0 |
 
 ### 5.3 Agents and models
 
@@ -155,7 +155,7 @@ the tool*, not left to discipline:
 | R-AGT-2 | Model selection by alias (`fast`, `large`, `default`, or `[models]` aliases) or by id. | Shipped 0.8.0 |
 | R-AGT-3 | Agents may call declared tools (`tools [...]`) within their `uses` authority. | Shipped 0.8.0 |
 | R-AGT-4 | Mock mode: replay a recorded model script (`--mock mock.json`) so flows run with no API key. | Shipped 0.8.0 |
-| R-AGT-5 | `memory N` on an agent: every call of it in a run continues one conversation that holds its last N questions and final answers. Resume rebuilds it from replayed steps, with no journal format change. `memory` is a keyword; N ≥ 1 (E085); a memory agent cannot be called inside `par` or `par for` (E084). | Built |
+| R-AGT-5 | `memory N` on an agent: every call of it in a run continues one conversation that holds its last N questions and final answers. Resume rebuilds it from replayed steps, with no journal format change. `memory` is a keyword; N ≥ 1 (E085); a memory agent cannot be called inside `par` or `par for` (E084). | Shipped 0.11.0 |
 
 ### 5.4 Tools and sandbox — spec: [security.md](../docs/security.md)
 
@@ -165,7 +165,8 @@ the tool*, not left to discipline:
 | R-TOOL-2 | Each tool runs in its own worker process with a clean environment; only `[host] env` variables pass through. | Shipped 0.8.0 |
 | R-TOOL-3 | At run time each call is limited to (declared needs ∩ caller's authority); `fs.*` scopes are checked against the actual `path` argument. Enforced kinds: `fs.*`, `net`, `shell`. | Shipped 0.8.0 |
 | R-TOOL-4 | `idempotent` tools may be re-run on resume after an interrupted call; others require explicit `--rerun`. | Shipped 0.8.0 |
-| R-TOOL-5 | `ganymede.toml` `[capabilities]` maps a capability kind a project makes up (`db.write`) to `fs`/`net`/`shell` grants, or `[]` for none. When a tool declares the kind and its caller holds it, the call gets exactly those grants, enforced like any other; the caller's other grants never widen them. Bad entries are manifest errors. | Built |
+| R-TOOL-5 | `ganymede.toml` `[capabilities]` maps a capability kind a project makes up (`db.write`) to `fs`/`net`/`shell` grants, or `[]` for none. When a tool declares the kind and its caller holds it, the call gets exactly those grants, enforced like any other; the caller's other grants never widen them. Bad entries are manifest errors. | Shipped 0.12.0 |
+| R-TOOL-6 | A scoped `net` grant holds in both languages: a tool reaches a host by a name the scope matches, and an address only when the scope matches it or a lookup of an allowed name returned it in the same call. A local socket needs unscoped `net`. The Node worker checks every connection (TCP, TLS, HTTP, `fetch`, WebSocket, UDP) and DNS lookup itself, since `--allow-net` is all or nothing and absent on Node 22. | Shipped 0.13.0 |
 
 ### 5.5 Budgets
 
@@ -187,9 +188,10 @@ the tool*, not left to discipline:
 | R-RUN-4 | Each run records its engine version and language version; resume refuses a language version it cannot run. | Shipped 0.8.0 |
 | R-RUN-5 | Journal format is versioned; older formats are backed up and migrated forward atomically; newer formats are refused without modification. | Shipped 0.8.0 |
 | R-RUN-6 | `par` is deterministic in outcome: with several failures, the lowest-numbered branch's error is reported. | Shipped 0.8.0 |
-| R-RUN-8 | `par` branches and `par for` items run at most `[run] max_parallel` (default 8) at a time, starting in order. Once one fails, those not started are skipped; R-RUN-6 still holds. Each item's steps are journaled under the `par for`, so resume replays them. | Built |
+| R-RUN-8 | `par` branches and `par for` items run at most `[run] max_parallel` (default 8) at a time, starting in order. Once one fails, those not started are skipped; R-RUN-6 still holds. Each item's steps are journaled under the `par for`, so resume replays them. | Shipped 0.11.0 |
 | R-RUN-7 | A failure caught by `try` is journaled as the step's outcome (`caught`) and replayed on resume, so the flow takes the same path. A rejection's reason is journaled with the decision. Neither changes the journal format. | Shipped 0.9.0 |
-| R-RUN-9 | With a journal key in the environment (`GANYMEDE_JOURNAL_KEY`, or the variable `[run] journal_key_env` names), every content value the journal writes is encrypted with AES-256-GCM, bound to its run, step and column, and replay hashes are keyed. Run ids, flows, statuses and times stay readable. Runs written before stay readable; `gmd journal encrypt` encrypts them; `gmd journal keygen` makes a key. A missing, short or wrong key, or a missing `cryptography` package (`ganymede-flow[encrypt]`), is a clear error. No journal format change. | Built |
+| R-RUN-9 | With a journal key in the environment (`GANYMEDE_JOURNAL_KEY`, or the variable `[run] journal_key_env` names), every content value the journal writes is encrypted with AES-256-GCM, bound to its run, step and column, and replay hashes are keyed. Run ids, flows, statuses and times stay readable. Runs written before stay readable; `gmd journal encrypt` encrypts them; `gmd journal keygen` makes a key. A missing, short or wrong key, or a missing `cryptography` package (`ganymede-flow[encrypt]`), is a clear error. No journal format change. | Shipped 0.12.0 |
+| R-RUN-10 | `gmd journal rekey` re-encrypts a whole journal under the key in `GANYMEDE_JOURNAL_KEY`, opening it with the one in `GANYMEDE_JOURNAL_KEY_OLD` (the configured variable plus `_OLD`), and rebuilds the keyed replay hashes, in one transaction: a value neither key opens changes nothing. Plain runs are encrypted on the way; the same key twice is refused. `encrypt` and `rekey` then `VACUUM` the file so old contents do not stay in its free pages. | Shipped 0.13.0 |
 
 ### 5.7 Command line (`gmd`)
 
@@ -198,7 +200,7 @@ the tool*, not left to discipline:
 | R-CLI-1 | Commands: `new`, `doctor`, `check`, `estimate`, `run`, `resume`, `runs`, `show`, `serve`, `lsp`. | Shipped 0.8.0 |
 | R-CLI-2 | `gmd doctor` reports what is set up, what is missing and how to fix it (Python, API key, models, journal, every `.gmd` file and its tools). | Shipped 0.8.0 |
 | R-CLI-3 | `python -m ganymede_flow_cli` works as an alternative to `gmd`. | Shipped 0.8.0 |
-| R-CLI-4 | `gmd journal keygen` prints a new journal key; `gmd journal encrypt` encrypts the runs a journal still holds in plain text (R-RUN-9). | Built |
+| R-CLI-4 | `gmd journal keygen` prints a new journal key; `gmd journal encrypt` encrypts the runs a journal still holds in plain text (R-RUN-9). | Shipped 0.12.0 |
 
 ### 5.8 HTTP server (`gmd serve`) — spec: [http-api.md](../docs/http-api.md)
 
@@ -234,7 +236,7 @@ the tool*, not left to discipline:
 | ID | Requirement |
 |---|---|
 | NFR-1 | **Platforms**: Python 3.12–3.15; Linux, macOS and Windows. Code is path- and shell-portable. |
-| NFR-2 | **Dependencies**: the engine depends only on `lark`. Node.js is optional (TypeScript tools only). |
+| NFR-2 | **Dependencies**: the engine depends only on `lark`. Node.js is optional (TypeScript tools only), and so is `cryptography` (journal encryption, the `encrypt` extra). |
 | NFR-3 | **Compatibility**: language, journal, Python API and HTTP API are versioned stable interfaces; breaking changes follow the rules in their specs and are called out in the CHANGELOG. |
 | NFR-4 | **Docs ↔ code parity**: tests fail if diagnostic codes, keywords or public API surfaces are missing from the docs. |
 | NFR-5 | **Security**: least privilege by default; secrets never in worker environments; known limits documented in [security.md](../docs/security.md) and reviewed. |
@@ -256,14 +258,16 @@ the tool*, not left to discipline:
 Summarised from [security.md § Limits](../docs/security.md#limits-to-know-about); that page is authoritative.
 
 - The Python sandbox is not a boundary against malicious code.
-- Node cannot scope the network; on Node 22 the network is unrestricted.
+- Network scopes for TypeScript tools are checked by the Node worker itself (as strong as the Python sandbox,
+  not more); Node's own `--allow-net` is all or nothing, and absent on Node 22.
 - `shell` is all-or-nothing.
 - Capability kinds a project makes up are enforced only through what `[capabilities]` maps them to (files,
   hosts, processes); a finer scope like a table name is checked statically only, and an unmapped kind is
   static-only (W006).
 - Body-only webhook signatures can be replayed.
 - The journal is plain text unless a journal key is set; with one, run ids, flows, statuses and times still
-  are, and there is no key rotation.
+  are. Changing the key (`gmd journal rekey`) needs everything using the journal stopped, and copies made
+  before it still open with the old key.
 - No TLS, rate limiting or CORS in `gmd serve`.
 
 ## 9. Roadmap and open questions
@@ -275,17 +279,17 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 |---|---|---|
 | ~~P-1~~ Recoverable outcomes: `human.review` and `try` | Shipped 0.9.0 | Retired; see §5 and the decisions below. |
 | ~~P-2~~ Boolean and ordering operators | Shipped 0.9.0 | Retired; see §5 and the decisions below. |
-| ~~P-3~~ Record and payload-variant literals | Built | Retired; see §5 (R-LANG-14 to R-LANG-16, R-CHK-7) and the decisions below. |
-| ~~P-4~~ Arithmetic, text concatenation and `break` | Built | Retired; see §5 (R-LANG-17 to R-LANG-19, R-CHK-8) and the decisions below. |
-| ~~P-5~~ Limits and descriptions on types | Built | Retired; see §5 (R-LANG-20 to R-LANG-22, R-CHK-9) and the decisions below. |
-| ~~`par for` fan-out over a list~~ | Built | Moved to §5 (R-LANG-23, R-RUN-8); see the decisions below. |
-| ~~Multi-turn agent memory~~ | Built | Moved to §5 (R-AGT-5); see the decisions below. |
-| ~~Run-time enforcement for capability kinds beyond `fs`, `net`, `shell`~~ | Built | Moved to §5 (R-TOOL-5, R-CHK-15); see the decisions below. Security review finding 8. |
-| Network scoping for TypeScript tools | Proposed | Depends on Node's permission model (finding 9). |
+| ~~P-3~~ Record and payload-variant literals | Shipped 0.10.0 | Retired; see §5 (R-LANG-14 to R-LANG-16, R-CHK-7) and the decisions below. |
+| ~~P-4~~ Arithmetic, text concatenation and `break` | Shipped 0.10.0 | Retired; see §5 (R-LANG-17 to R-LANG-19, R-CHK-8) and the decisions below. |
+| ~~P-5~~ Limits and descriptions on types | Shipped 0.10.0 | Retired; see §5 (R-LANG-20 to R-LANG-22, R-CHK-9) and the decisions below. |
+| ~~`par for` fan-out over a list~~ | Shipped 0.11.0 | Moved to §5 (R-LANG-23, R-RUN-8); see the decisions below. |
+| ~~Multi-turn agent memory~~ | Shipped 0.11.0 | Moved to §5 (R-AGT-5); see the decisions below. |
+| ~~Run-time enforcement for capability kinds beyond `fs`, `net`, `shell`~~ | Shipped 0.12.0 | Moved to §5 (R-TOOL-5, R-CHK-15); see the decisions below. Security review finding 8. |
+| ~~Network scoping for TypeScript tools~~ | Shipped 0.13.0 | Moved to §5 (R-TOOL-6); see the decisions below. Security review finding 9. |
 | Publish the VS Code extension to the Marketplace | Proposed | Currently only attached to GitHub releases. |
 | Host-code agents (E067) | Proposed | Reserved in language 1; would need a design and likely a new language version. |
-| ~~Journal encryption at rest~~ | Built | Moved to §5 (R-RUN-9); see the decisions below. |
-| Journal key rotation | Proposed | Re-encrypt a journal under a new key; not part of R-RUN-9. |
+| ~~Journal encryption at rest~~ | Shipped 0.12.0 | Moved to §5 (R-RUN-9); see the decisions below. |
+| ~~Journal key rotation~~ | Shipped 0.13.0 | Moved to §5 (R-RUN-10); see the decisions below. |
 
 ### Decisions taken for P-3 (retired; now R-LANG-14 to R-LANG-16, R-CHK-7)
 
@@ -421,6 +425,33 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 - A value is bound to its place (run, step, sub-step, column) as associated data, and replay hashes become
   HMACs, so neither copying values around nor guessing short inputs works without the key.
 
+### Decisions taken for key rotation (now R-RUN-10)
+
+- **The old key comes from the same variable plus `_OLD`** (`GANYMEDE_JOURNAL_KEY_OLD`), like the key itself,
+  rather than a command-line argument, which would end up in shell history.
+- **No backup copy is made**: it would still open with the old key, which may be the one that leaked. The
+  rewrite is one transaction instead, so it completes or changes nothing.
+- **Replay hashes are rebuilt from the decrypted values**, since a hash keyed under the old key cannot be
+  converted; resuming a run after a rekey is tested.
+- **`encrypt` and `rekey` finish with `VACUUM`.** Building rotation showed that SQLite kept rewritten values
+  in the file's free pages, so `gmd journal encrypt` in 0.12 could leave plain text behind; both commands now
+  rebuild the file.
+
+### Decisions taken for network scoping (now R-TOOL-6)
+
+- **The Node worker checks hosts itself**, before every connection and DNS lookup, because Node's
+  `--allow-net` cannot name hosts. Rejected: a local proxy, which only HTTP clients that honour the proxy
+  variables would use, so raw sockets would go around it for no stronger guarantee. The check is as strong as
+  the Python sandbox: it stops honest code, not code that sets out to escape.
+- **The same check runs on Node 22**, where it is the only network check, rather than refusing network tools
+  on Node 22.
+- **An address typed in directly is refused unless the scope matches it**, or a lookup of an allowed name
+  returned it in the same call. Names are checked before they are looked up.
+- **The Python worker follows the same rule**, closing its gap: it used to let a scoped grant connect to any
+  address. It now remembers the addresses its allowed lookups return, per call.
+- A local socket (Unix socket, Windows named pipe) needs unscoped `net`, since it could lead to any local
+  service.
+
 ## 10. Change log of this document
 
 | Date | Change |
@@ -440,3 +471,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Built review edits: R-LANG-24 added as Built, answering the question left open for P-1, with the decisions taken. |
 | 2026-12-03 | Built run-time enforcement for made-up capability kinds (security finding 8): R-TOOL-5 and R-CHK-15 added as Built, the §9 row retired with the decisions taken, §8 updated. |
 | 2026-12-03 | Built journal encryption: R-RUN-9 added as Built, the §9 row retired with the decisions taken, key rotation added as Proposed, §8 updated. |
+| 2026-12-03 | Built network scoping for TypeScript tools (security finding 9), with the same address rule for Python: R-TOOL-6 added as Built, the §9 row retired with the decisions taken, §8 updated; NFR-2 mentions the optional `cryptography` extra. |
+| 2026-12-03 | Brought release status up to date (it still showed 0.9.0): current release 0.12.1; items released in 0.10.0, 0.11.0 and 0.12.0 marked Shipped with their release, from CHANGELOG.md. Only R-TOOL-6 (0.13.0, unreleased) stays Built. |
+| 2026-12-03 | Built journal key rotation: R-RUN-10 added as Built, the §9 row retired with the decisions taken, §8 updated. |
+| 2026-12-03 | Released 0.13.0: R-TOOL-6 and R-RUN-10, and their §9 rows, marked Shipped 0.13.0; current release updated. |
