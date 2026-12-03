@@ -125,6 +125,7 @@ the tool*, not left to discipline:
 | R-LANG-20 | Limits on types, anywhere a type is written: `Text max N`, `[T] max N`, `Text min N`, `[T] min N`, `Int in A..B`, `Float in A..B`, `Text matching "re"`, combinable; an alias's own limits also hold. `matching` and `min` are keywords. Regexes are limited to a subset JSON Schema and Python read the same way. | Built |
 | R-LANG-21 | A text after a type or a record field's type describes it; it is sent as the JSON Schema `description`. Not on single variants. | Built |
 | R-LANG-22 | Limits are checked at run time wherever a value enters a limited type: agent answers (invalid answer, retried), tool arguments and results (tool error), flow inputs (refused), and inside a flow at sub-flow arguments, `return`, typed `let`, assignment, record fields and payloads (the run fails; `try` does not catch it). Types without limits are not checked again. | Built |
+| R-LANG-23 | `par for x in xs max N { e }` evaluates the expression `e` once per item of a list, in parallel, and gives the list of results in the list's order. `max N` is required (E020); a longer list fails the run before any item starts. | Built |
 ### 5.2 Checker — spec: [language.md § Diagnostic codes](../docs/language.md#diagnostic-codes)
 
 | ID | Requirement | Status |
@@ -182,6 +183,7 @@ the tool*, not left to discipline:
 | R-RUN-4 | Each run records its engine version and language version; resume refuses a language version it cannot run. | Shipped 0.8.0 |
 | R-RUN-5 | Journal format is versioned; older formats are backed up and migrated forward atomically; newer formats are refused without modification. | Shipped 0.8.0 |
 | R-RUN-6 | `par` is deterministic in outcome: with several failures, the lowest-numbered branch's error is reported. | Shipped 0.8.0 |
+| R-RUN-8 | `par` branches and `par for` items run at most `[run] max_parallel` (default 8) at a time, starting in order. Once one fails, those not started are skipped; R-RUN-6 still holds. Each item's steps are journaled under the `par for`, so resume replays them. | Built |
 | R-RUN-7 | A failure caught by `try` is journaled as the step's outcome (`caught`) and replayed on resume, so the flow takes the same path. A rejection's reason is journaled with the decision. Neither changes the journal format. | Shipped 0.9.0 |
 
 ### 5.7 Command line (`gmd`)
@@ -267,7 +269,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~P-3~~ Record and payload-variant literals | Built | Retired; see §5 (R-LANG-14 to R-LANG-16, R-CHK-7) and the decisions below. |
 | ~~P-4~~ Arithmetic, text concatenation and `break` | Built | Retired; see §5 (R-LANG-17 to R-LANG-19, R-CHK-8) and the decisions below. |
 | ~~P-5~~ Limits and descriptions on types | Built | Retired; see §5 (R-LANG-20 to R-LANG-22, R-CHK-9) and the decisions below. |
-| `par for` fan-out over a list | Proposed | Deferred: complicates budget estimates and deterministic replay. |
+| ~~`par for` fan-out over a list~~ | Built | Moved to §5 (R-LANG-23, R-RUN-8); see the decisions below. |
 | Multi-turn agent memory | Proposed | Deferred: needs a journal and replay design. |
 | Run-time enforcement for capability kinds beyond `fs`, `net`, `shell` | Proposed | Security review finding 8. |
 | Network scoping for TypeScript tools | Proposed | Depends on Node's permission model (finding 9). |
@@ -302,6 +304,20 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
   are run-time errors that `try` does not catch, like an index out of range.
 - Text literals in flows did **not** gain `{name}` interpolation: `"{x}"` already means those characters,
   so interpolation would change the meaning of valid programs.
+
+### Decisions taken for `par for` (now R-LANG-23, R-RUN-8)
+
+- **The body is one expression**, and `par for` is an expression giving a list, rather than a block with
+  `return` or a statement without a result. For several steps, call a flow. Branches cannot assign to
+  shared variables, so items cannot interfere, as in `par`.
+- **`[run] max_parallel` in `ganymede.toml` (default 8)** limits how many items run at once, rather than a
+  number in the syntax or no limit. It applies to `par` too, which used to start every branch at once.
+  Results and the journal do not depend on it.
+- **A failure behaves as in `par`**: items start in order; after a failure, items not started are skipped,
+  started ones finish, and the lowest-numbered failure is raised, so the outcome never depends on timing.
+  `try` in the body keeps each item's failure as a value. A suspended item does not stop the others.
+- The two deferral reasons turned out small: the estimate counts `max N` items (time in rounds of
+  `max_parallel`), and replay reuses `par`'s structural step ids, one branch per item.
 
 ### Decisions taken for P-5 (retired; now R-LANG-20 to R-LANG-22, R-CHK-9)
 
@@ -354,3 +370,4 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Added the `min N` limit to R-LANG-20. |
 | 2026-12-03 | Added R-CHK-10: capitalized names in `type` bodies are types, so typos are E002 instead of new variants (a break taken in language version 1 while there are no users). |
 | 2026-12-03 | Review of the spec against the code and tests: added R-CHK-11 to R-CHK-14 (duplicates, recursive types, `match` bindings and unreachable arms, prompt fields), all Built. |
+| 2026-12-03 | Built `par for`: R-LANG-23 and R-RUN-8 added as Built, the §9 row retired with the decisions taken. |

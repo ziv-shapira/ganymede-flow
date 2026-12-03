@@ -689,7 +689,7 @@ class Checker:
             self._calls_in([node.subject] + [a.body for a in node.arms], out)
         elif isinstance(node, (N.Loop, N.Block)):
             self._calls_in(node.body, out)
-        elif isinstance(node, N.For):
+        elif isinstance(node, (N.For, N.ParFor)):
             self._calls_in([node.items, node.body], out)
         elif isinstance(node, N.ListLit):
             self._calls_in(node.items, out)
@@ -914,7 +914,22 @@ class Checker:
             return t
         if isinstance(e, N.Try):
             return self.try_(e, env)
+        if isinstance(e, N.ParFor):
+            return self.par_for(e, env, expected)
         return None
+
+    def par_for(self, e: N.ParFor, env, expected: Optional[frozenset]) -> Optional[frozenset]:
+        """`par for x in xs max N { body }`: the list of what `body` gives for each item."""
+        t = self.expr(e.items, env)
+        elem = None
+        if t is not None:
+            if not t or not all(map(is_list, t)):
+                self.err("E012", f"`par for` needs a list, but this value may be {fmt_t(t)}", e.pos, 3)
+            else:
+                elem = self.elems(t)
+        inner = self.elems(expected) if expected and any(map(is_list, expected)) else None
+        body = self.expr(e.body, {**env, e.name: Var(elem)}, inner)
+        return None if body is None else frozenset({self.list_of(body)})
 
     def need_bool(self, t, what, which, pos):
         if t is not None and t != BOOL:

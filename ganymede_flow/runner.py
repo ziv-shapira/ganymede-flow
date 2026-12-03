@@ -38,6 +38,7 @@ class RunOptions:
     max_tokens: Optional[int] = None    # from ganymede.toml [run]; None = built-in default
     max_rounds: Optional[int] = None
     max_retries: Optional[int] = None
+    max_parallel: Optional[int] = None  # `par` branches / `par for` items at once; None = built-in default (8)
     host: Optional[HostSettings] = None  # how tools run; None = in this process (tests, debugging)
     language: str = LANGUAGE_DEFAULT    # the source's language version (ganymede.toml [project] language)
 
@@ -106,7 +107,7 @@ def execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, o
                         models=opts.models, meter=meter, host=make_bridge(opts.host, base_dirs), **limits)
     fx = JournaledEffects(inner, journal, run_id, tracer, rerun=opts.rerun, decision=opts.decision,
                           decision_source=opts.decision_source or "resume flag", reason=opts.reason)
-    interp = Interpreter(chk, fx, tracer)
+    interp = Interpreter(chk, fx, tracer, **({"max_parallel": opts.max_parallel} if opts.max_parallel else {}))
     fx.interp = interp
     journal.set_status(run_id, "running")
 

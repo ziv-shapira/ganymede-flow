@@ -120,6 +120,8 @@ expr_stmt: call | await_call
      | "false" -> false
      | "[" (expr ("," expr)*)? "]" -> list_lit
      | "try" (call | await_call) -> try_call   // the call's failure becomes `ok(T) | failed(Error)`
+     // `par for t in tickets max 20 { summarize(t) }`: the body once per item, in parallel; a list of the results
+     | "par" "for" NAME "in" expr "max" NUMBER "{" expr "}" -> par_for
      | "(" expr ")"                             // grouping: `(a or b) and c`
      // A record: `{ summary: s, urgency: urgent }`, or a copy with some fields replaced: `{ t with summary: s }`.
      // Never ambiguous with a block: a block can only appear where a statement can, and no statement

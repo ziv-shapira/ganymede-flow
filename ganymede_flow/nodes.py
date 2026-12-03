@@ -254,6 +254,17 @@ class RecordLit:
 
 
 @dataclass
+class ParFor:
+    """`par for x in items max N { body }`: `body` once per item, in parallel, giving the list of results in the
+    items' order."""
+    name: str                          # bound to the item, inside `body` only
+    items: object                      # an expression of list type
+    max: int                           # a longer list fails the run before any item starts
+    body: object                       # one expression
+    pos: Pos = NOPOS
+
+
+@dataclass
 class Try:
     call: object                       # the Call whose failure becomes a value: ok(T) | failed(Error)
     pos: Pos = NOPOS

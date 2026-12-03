@@ -13,6 +13,21 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 0.11.0 - unreleased
+
+New language feature, added to language version 1. The journal format (1), the HTTP API (1) and the Python API
+are unchanged.
+
+- **`par for`**: `let summaries = par for t in tickets max 20 { summarize(t) }` runs the body once per item of a
+  list, in parallel, and gives back the list of results in the list's order. The body is one expression; for
+  more steps, call a flow. As with `for`, `max N` is required (E020) and a longer list fails the run before
+  any item starts. If an item fails, items not started yet are skipped and the run fails with the first
+  failing item's error; write `try` in the body (`{ try summarize(t) }`) to keep each item's failure as a
+  value instead. A resumed run replays each item's steps, whatever order they finished in.
+- **`[run] max_parallel`** in `ganymede.toml` (default 8) limits how many `par` branches and `par for` items
+  run at the same time, to stay within provider rate limits. `par` used to start every branch at once.
+  `gmd estimate` takes it into account for time.
+
 ## 0.10.0 - 2026-12-03
 
 New language features, added to language version 1. `with`, `break`, `matching` and `min` are now keywords, `text.of`

@@ -237,6 +237,7 @@ hides the old one from there on (shadowing).
 | `text.of(x)` | `Text`. `x` is an `Int`, `Float`, `Bool` or a variant without a payload (E012). |
 | `( e )` | the type of `e`. For grouping: `(a or b) and c`. |
 | `try f(...)` | `ok(T) \| failed(Error)`, where `T` is what `f` returns. See [below](#recoverable-failures-and-reviews). |
+| `par for x in xs max N { e }` | a list of the type of `e`: `e` once per item of the list `xs`, in parallel, in the list's order. `max N` is required (E020). See [Run-time behaviour](#run-time-behaviour). |
 | `human.review(value)` | `approved \| rejected(Text)` |
 
 **Precedence**, loosest first: `or`, then `and`, then `not`, then the comparisons (`==` `!=` `<`
@@ -479,9 +480,17 @@ capabilities its caller holds, with scopes checked against the actual `path` arg
 - **`loop max N`** runs its body up to `N` times. Falling out of the loop continues with the next statement.
 - **`for x in xs max N`** checks the list's length first: more than `N` items fails the run before any item is
   processed. `gmd estimate` and budget checks count `N` iterations, so `max` is what bounds cost.
-- **`par`** runs every binding to completion, or until it suspends or fails, before continuing. If several
-  fail, the lowest-numbered branch's error is the one reported, so the outcome never depends on timing.
+- **`par`** runs its bindings at the same time, at most `[run] max_parallel` (default 8) at once, starting
+  them in order. Once a branch fails, branches not started yet are skipped; the others run until they finish,
+  suspend or fail. Then the lowest-numbered branch's error is the one reported: every branch before it has
+  run, so the outcome never depends on timing. A branch waiting for a person does not stop the others.
   Branches read the enclosing scope and cannot see each other's results.
+- **`par for x in xs max N { e }`** checks the list's length first, like `for`. Then it evaluates `e` once per
+  item, as the branches of a `par`, and gives the list of results in the list's order. `e` is one expression;
+  for several steps, call a flow. To keep going when an item fails, write `try` in it:
+  `par for t in tickets max 20 { try summarize(t) }` gives a list of `ok(Summary) | failed(Error)`. Each item's
+  steps are journaled under the `par for`, so a resumed run replays them whatever order they finished in.
+  `gmd estimate` counts `N` items, and time in rounds of `max_parallel`.
 - **Journaling**: every model call, tool call and human decision is recorded. On resume, recorded steps are
   replayed rather than re-run, so a flow must not depend on anything outside those steps.
 
@@ -504,7 +513,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E015 | Assignment to a binding not declared `mut`. |
 | E017 | A `match` arm names a variant the value can never be. |
 | E018 | Unknown record field, in a flow or in a prompt's `{name.field}`. |
-| E020 | `loop` or `for` without `max N`. |
+| E020 | `loop`, `for` or `par for` without `max N`. |
 | E031 | A tool needs a capability its agent's `uses` does not cover. |
 | E032 | An agent needs a capability the flow does not grant. |
 | E033 | A sub-flow needs a capability the calling flow does not grant. |
