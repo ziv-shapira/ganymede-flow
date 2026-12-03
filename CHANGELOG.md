@@ -13,7 +13,7 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
-## 0.11.0 - unreleased
+## 0.11.0 - 2026-12-03
 
 New language features, added to language version 1. `memory` is now a keyword, so a `.gmd` file that uses it as
 a name must rename it, and a `match` on `human.review(...)` without a `_` arm must add an `edited(x)` arm (E013).
