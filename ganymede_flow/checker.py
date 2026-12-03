@@ -15,6 +15,8 @@ Capability rules (all static, nothing is inferred):
   E071  `try` on a call that cannot fail in a way `try` catches
   E072  an operand of `and`, `or` or `not` that is not a Bool
   E073  `<`, `<=`, `>` or `>=` on values that are not both Int or both Float
+  E074  a record literal whose fields match no declared record type, or several with nothing to pick one
+  E075  a record literal that gives the same field twice
 
 Scopes belong on grants (`uses` / `grants`), never on tools. A tool declares only the kind of
 authority it needs (`needs [fs.write]`); whoever calls it narrows that with a scope
@@ -190,6 +192,12 @@ class Checker:
                              help="choose another name")
                     continue
                 self._define(self.callables, d, "tool/agent/flow")
+        # `name(x)` builds a variant with a payload, so it must not also call a tool, agent or flow
+        for name, d in self.callables.items():
+            if name in self.payloads:
+                self.err("E003", f"`{name}` is both a variant with a payload and a tool/agent/flow, "
+                                 f"so `{name}(...)` would be ambiguous", d.pos, len(name),
+                         help="rename one of them")
 
     def _define(self, table, d, kind):
         if d.name in table:
@@ -446,6 +454,8 @@ class Checker:
             self._calls_in([node.target, node.index], out)
         elif isinstance(node, N.Field):
             self._calls_in(node.target, out)
+        elif isinstance(node, N.RecordLit):
+            self._calls_in([node.base] + [v for _, v, _ in node.fields], out)
         elif isinstance(node, N.Par):
             self._calls_in(node.lets, out)
         elif isinstance(node, N.Within):
@@ -481,8 +491,9 @@ class Checker:
         if isinstance(s, N.Let):
             env[s.name] = Var(self.let_type(s, env), s.mut)
         elif isinstance(s, N.Assign):
-            t = self.expr(s.value, env)
             v = env.get(s.name)
+            s.checked_type = v.type if v is not None else None
+            t = self.expr(s.value, env, s.checked_type)
             if v is None:
                 self.err("E001", f"unknown variable `{s.name}`", s.pos, len(s.name),
                          help=self.dym(s.name, env))
@@ -520,7 +531,7 @@ class Checker:
             self.block(s.body, env)
             self.block(s.on_exceed or [], env)
         elif isinstance(s, N.Return):
-            t = self.expr(s.value, env)
+            t = self.expr(s.value, env, self.ret)
             if t is not None and not self.fits(t, self.ret):
                 self.err("E012",
                          f"flow `{self.flow.name}` returns {fmt_t(self.ret)}, "
@@ -533,11 +544,11 @@ class Checker:
 
     def let_type(self, s: N.Let, env) -> Optional[frozenset]:
         """The binding's type: what `let x: T` declares (the value must fit it), or else the value's own."""
-        t = self.expr(s.value, env)
         if s.type is None:
-            return t
+            return self.expr(s.value, env)
         self.check_type(s.type, s.pos)
         declared = self.type_set(s.type)
+        t = self.expr(s.value, env, declared)
         if t is not None and not self.fits(t, declared):
             self.err("E012", f"`{s.name}` is declared {fmt_t(declared)}, but is given {fmt_t(t)}",
                      s.pos, len(s.name))
@@ -575,15 +586,21 @@ class Checker:
         return self.type_set([N.Variant(payload)]) if payload else None
 
     # ---------- expressions ----------
-    def expr(self, e, env) -> Optional[frozenset]:
+    def expr(self, e, env, expected: Optional[frozenset] = None) -> Optional[frozenset]:
+        """The type of `e`. `expected` is the type the value is going into, when known (a declared `let`, a
+        parameter, a `return`, a record field); only record literals use it, to pick between record types
+        that have the same fields."""
         if isinstance(e, N.Str):
             return frozenset({"Text"})
         if isinstance(e, N.Num):
             return frozenset({"Float" if e.is_float else "Int"})
         if isinstance(e, N.BoolLit):
             return frozenset({"Bool"})
+        if isinstance(e, N.RecordLit):
+            return self.record(e, env, expected)
         if isinstance(e, N.ListLit):
-            items = [self.expr(x, env) for x in e.items]
+            inner = self.elems(expected) if expected and any(map(is_list, expected)) else None
+            items = [self.expr(x, env, inner) for x in e.items]
             if any(t is None for t in items):
                 return None
             return frozenset({self.list_of(frozenset().union(*items))})
@@ -633,8 +650,10 @@ class Checker:
             c.name in self.callables and c.name not in self.builtins))
         t = self.expr(c, env)
         if not catchable:
-            if isinstance(c, N.Call) and (c.name in self.builtins):
-                self.err("E071", f"`try` has nothing to catch in `{c.name}`, which never fails",
+            if isinstance(c, N.Call) and (c.name in self.builtins or c.name in self.payloads):
+                what = f"`{c.name}`, which never fails" if c.name in self.builtins else \
+                    f"building the variant `{c.name}`, which never fails"
+                self.err("E071", f"`try` has nothing to catch in {what}",
                          e.pos, 3, help="`try` catches failures of agents, tools, flows and `human.approve`")
             return None                     # an unknown name is already E001
         if c.name == "human.approve":
@@ -642,6 +661,73 @@ class Checker:
         if t is None:
             return None
         return frozenset({self.gen("ok", t), self.gen("failed", frozenset({"Error"}))})
+
+    # ---------- records ----------
+    def record(self, e: N.RecordLit, env, expected: Optional[frozenset]) -> Optional[frozenset]:
+        """`{ a: x, b: y }` is the one declared record type with exactly those fields (if several have them,
+        the type it goes into picks one); `{ r with a: x }` has the type of the record `r`."""
+        seen = set()
+        for name, _, pos in e.fields:
+            if name in seen:
+                self.err("E075", f"field `{name}` is given twice", pos, len(name), help="keep one of them")
+            seen.add(name)
+        if e.base is not None:
+            return self.record_with(e, env)
+        records = {n: d for n, d in self.types.items() if d.fields is not None}
+        found = sorted(n for n, d in records.items() if set(d.fields) == seen)
+        if len(found) > 1 and expected:
+            found = [n for n in found if n in expected] or found
+        if len(found) == 1:
+            return self.record_fields(e, env, found[0])
+        for _, value, _ in e.fields:
+            self.expr(value, env)
+        if found:
+            self.err("E074", f"these fields match several record types: {', '.join(found)}", e.pos, 1,
+                     help=f"say which one, e.g. `let x: {found[0]} = {{ ... }}`")
+            return None
+        closest = sorted(records, key=lambda n: (n not in (expected or ()),
+                                                 -len(seen & set(records[n].fields)), n))
+        notes = []
+        if closest and seen & set(records[closest[0]].fields):
+            fields = set(records[closest[0]].fields)
+            missing, extra = sorted(fields - seen), sorted(seen - fields)
+            notes.append(f"closest is `{closest[0]}`"
+                         + (f", which also needs {', '.join(f'`{f}`' for f in missing)}" if missing else "")
+                         + (f", and has no {', '.join(f'`{f}`' for f in extra)}" if extra else ""))
+        self.err("E074", f"no record type has exactly the fields {', '.join(sorted(seen))}", e.pos, 1,
+                 notes=notes, help="give every field of a declared record type, and no others; "
+                                   "or declare the type with `type Name = { ... }`")
+        return None
+
+    def record_fields(self, e: N.RecordLit, env, name: str) -> frozenset:
+        """Check each field's value against the record type `name`, and remember the type for run time."""
+        d = self.types[name]
+        e.type_name = name
+        for field_name, value, pos in e.fields:
+            if field_name not in d.fields:
+                self.err("E018", f"type `{name}` has no field `{field_name}`", pos, len(field_name),
+                         help=f"fields: {', '.join(d.fields)}")
+                self.expr(value, env)
+                continue
+            ft = self.type_set(d.fields[field_name])
+            t = self.expr(value, env, ft)
+            if t is not None and not self.fits(t, ft):
+                self.err("E012", f"field `{field_name}` of `{name}` is {fmt_t(ft)}, but is given {fmt_t(t)}",
+                         pos, len(field_name))
+        return frozenset({name})
+
+    def record_with(self, e: N.RecordLit, env) -> Optional[frozenset]:
+        t = self.expr(e.base, env)
+        if t is not None and len(t) == 1:
+            (n,) = tuple(t)
+            if n in self.types and self.types[n].fields is not None:
+                return self.record_fields(e, env, n)
+        for _, value, _ in e.fields:
+            self.expr(value, env)
+        if t is not None:
+            self.err("E012", f"`with` copies a record, but this value may be {fmt_t(t)}", e.pos, 1,
+                     help="`match` it first to get the record out")
+        return None
 
     def ident(self, e: N.Ident, env):
         root, *path = e.name.split(".")
@@ -698,7 +784,12 @@ class Checker:
         return frozenset({"Bool"})
 
     def call(self, c: N.Call, env):
-        arg_types = [self.expr(a, env) for a in c.args]
+        d = self.callables.get(c.name)
+        if d is None and c.name in self.payloads and c.name not in self.builtins:
+            return self.variant_call(c, env)
+        params = d.params if d is not None and len(d.params) == len(c.args) else None
+        arg_types = [self.expr(a, env, self.type_set(params[i].type) if params else None)
+                     for i, a in enumerate(c.args)]
         if c.name in LIST_BUILTINS:
             return self.list_call(c, arg_types)
         if c.name == "human.review":
@@ -707,7 +798,6 @@ class Checker:
             return frozenset({"approved", self.gen("rejected", frozenset({"Text"}))})
         if c.name in self.builtins:
             return None
-        d = self.callables.get(c.name)
         if d is None:
             self.err("E001", f"unknown function `{c.name}`", c.pos, len(c.name),
                      help=self.dym(c.name, list(self.callables) + sorted(self.builtins)))
@@ -727,6 +817,17 @@ class Checker:
                          help=f"handle {', '.join(extra)} with a `match` before this call")
         self.check_call_caps(c, d)
         return self.type_set(d.ret)
+
+    def variant_call(self, c: N.Call, env) -> frozenset:
+        """`rejected("too long")`: a declared variant with its payload."""
+        pt = self.type_set([N.Variant(self.payloads[c.name])])
+        arg_types = [self.expr(a, env, pt) for a in c.args]
+        if len(arg_types) != 1:
+            self.err("E014", f"variant `{c.name}` takes 1 payload, got {len(arg_types)}", c.pos, len(c.name))
+        elif arg_types[0] is not None and not self.fits(arg_types[0], pt):
+            self.err("E012", f"variant `{c.name}` carries {fmt_t(pt)}, but is given {fmt_t(arg_types[0])}",
+                     c.pos, len(c.name))
+        return frozenset({c.name})
 
     def list_call(self, c: N.Call, arg_types: list) -> Optional[frozenset]:
         """`list.len(xs)`, `list.append(xs, x)`, `list.contains(xs, x)`. (An item is `xs[i]`: see `index`.)"""

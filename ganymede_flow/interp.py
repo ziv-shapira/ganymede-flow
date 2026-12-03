@@ -95,9 +95,10 @@ class Interpreter:
 
     def exec_stmt(self, s, scope: Scope) -> None:
         if isinstance(s, N.Let):
-            scope.define(s.name, self.eval(s.value, scope))
+            v = self.eval(s.value, scope)
+            scope.define(s.name, self.conform(v, self.chk.type_set(s.type)) if s.type else v)
         elif isinstance(s, N.Assign):
-            scope.assign(s.name, self.eval(s.value, scope))
+            scope.assign(s.name, self.conform(self.eval(s.value, scope), s.checked_type))
         elif isinstance(s, N.If):
             cond = self.eval(s.cond, scope)
             if not isinstance(cond, bool):             # the checker (E069) makes this unreachable
@@ -127,7 +128,7 @@ class Interpreter:
         elif isinstance(s, N.Within):
             self.exec_within(s, scope)
         elif isinstance(s, N.Return):
-            raise _Return(self.eval(s.value, scope))
+            raise _Return(self.conform(self.eval(s.value, scope), self.chk.type_set(self.flow_stack[-1].ret)))
         elif isinstance(s, N.Fail):
             raise FlowFail(s.message)
         elif isinstance(s, N.ExprStmt):
@@ -222,6 +223,8 @@ class Interpreter:
             return e.value
         if isinstance(e, N.ListLit):
             return [self.eval(x, scope) for x in e.items]
+        if isinstance(e, N.RecordLit):
+            return self.eval_record(e, scope)
         if isinstance(e, N.Index):
             xs, i = self.eval(e.target, scope), self.eval(e.index, scope)
             if not isinstance(xs, list):
@@ -260,6 +263,48 @@ class Interpreter:
         if isinstance(e, N.Try):
             return self.eval_try(e, scope)
         raise RuntimeFlowError(f"unsupported expression {type(e).__name__}")
+
+    # ---------- records and variants ----------
+    def eval_record(self, e: N.RecordLit, scope: Scope) -> dict:
+        """A new record: the literal's fields in the order its type declares them, or a copy of `base` with
+        some fields replaced. Field values are evaluated in the order they are written."""
+        out = {}
+        if e.base is not None:
+            base = self.eval(e.base, scope)
+            if not isinstance(base, dict):             # the checker (E012) makes this unreachable
+                raise RuntimeFlowError(f"line {e.pos.line}: `with` needs a record, got {base!r}")
+            out = dict(base)
+        fields = self.chk.types[e.type_name].fields
+        for name, value, _ in e.fields:
+            out[name] = self.conform(self.eval(value, scope), self.chk.type_set(fields[name]))
+        return {f: out[f] for f in fields}
+
+    def conform(self, v: Any, t: Optional[frozenset]) -> Any:
+        """Give a value the run-time form of the type it goes into. A record on its own is a plain dict, but
+        inside a union with other members (`Diff | Abort`) it is tagged with its type's name, as an agent's
+        answer of that union would be. Lists, record fields and payloads are conformed in turn."""
+        if not t:
+            return v
+        types = self.chk.types
+        if isinstance(v, dict):
+            recs = [n for n in sorted(t) if n in types and types[n].fields is not None]
+            match = [n for n in recs if set(types[n].fields) == set(v)]
+            if not match:
+                return v
+            inner = {k: self.conform(x, self.chk.type_set(types[match[0]].fields[k])) for k, x in v.items()}
+            return inner if len(t) == 1 else Variant(match[0], inner)
+        if isinstance(v, Variant) and v.payload is not None:
+            d = types.get(v.name)
+            if d is not None and d.fields is not None and len(t) == 1 and v.name in t:
+                return self.conform(v.payload, t)              # a tagged record going where only it fits
+            if v.name in self.chk.payloads:
+                return Variant(v.name, self.conform(v.payload,
+                                                    self.chk.type_set([N.Variant(self.chk.payloads[v.name])])))
+            return v
+        if isinstance(v, list) and any(n.startswith("[") for n in t):
+            elems = self.chk.elems(t)
+            return [self.conform(x, elems) for x in v]
+        return v
 
     @staticmethod
     def _bool(v, e) -> bool:
@@ -327,9 +372,11 @@ class Interpreter:
         if c.name.startswith("list."):
             return self.list_call(c, args)
         decl = self.chk.callables.get(c.name)
+        if decl is None and c.name in self.chk.payloads:       # `rejected("reason")`: a variant, not a call
+            return self.conform(Variant(c.name, args[0]), frozenset({c.name}))
         if decl is None:
             raise RuntimeFlowError(f"unknown function `{c.name}`")
-        named = {p.name: v for p, v in zip(decl.params, args)}
+        named = {p.name: self.conform(v, self.chk.type_set(p.type)) for p, v in zip(decl.params, args)}
         if isinstance(decl, N.AgentDecl):
             return self.fx.call_agent(decl, named)
         if isinstance(decl, N.ToolDecl):

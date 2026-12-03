@@ -5,7 +5,7 @@
 | **Status** | Living document — source of truth for *what* Ganymede is and *why* |
 | **Current release** | 0.9.0 (2026-12-02) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
-| **Last updated** | 2026-12-02 |
+| **Last updated** | 2026-12-03 |
 
 ## How to use this document
 
@@ -116,6 +116,9 @@ the tool*, not left to discipline:
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
 | R-LANG-13 | `human.review(value)` returns `approved \| rejected(Text)`; a rejection, with the person's reason, is a value rather than a failure. | Shipped 0.9.0 |
+| R-LANG-14 | Record literals `{ field: value, ... }` take the one declared record type with exactly those fields; when several have them, the destination (declared `let`, assigned variable, parameter, `return`, enclosing field) picks. `{ r with field: value }` copies a record with fields replaced. `with` is a keyword. | Built |
+| R-LANG-15 | `name(value)` builds a declared variant with a payload. | Built |
+| R-LANG-16 | A record going into a union with other members (`Diff \| Abort`) takes the union's tagged form at run time, whether it came from a literal or an agent, so a caller's `match` works on it. | Built |
 
 ### 5.2 Checker — spec: [language.md § Diagnostic codes](../docs/language.md#diagnostic-codes)
 
@@ -127,6 +130,7 @@ the tool*, not left to discipline:
 | R-CHK-4 | Warn on least-privilege violations (W001) and impossible comparisons (W004). | Shipped 0.8.0 |
 | R-CHK-5 | Warn when a flow's worst case can exceed its budget (B001) or a cost budget lacks prices (B002). | Shipped 0.8.0 |
 | R-CHK-6 | `match` on a `try` or `human.review` value must cover both outcomes (E013); `try` with nothing to catch is E071; non-Bool operands of `and`/`or`/`not` are E072; mismatched ordering comparisons are E073. | Shipped 0.9.0 |
+| R-CHK-7 | A record literal matching no record type, or several with nothing to pick one, is E074; a field given twice is E075; a tool, agent or flow named like a payload variant is E003; `try` on building a variant is E071. | Built |
 
 ### 5.3 Agents and models
 
@@ -250,7 +254,10 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 |---|---|---|
 | ~~P-1~~ Recoverable outcomes: `human.review` and `try` | Shipped 0.9.0 | Retired; see §5 and the decisions below. |
 | ~~P-2~~ Boolean and ordering operators | Shipped 0.9.0 | Retired; see §5 and the decisions below. |
-| Arithmetic, string concatenation, `break` | Proposed | The remaining expression gaps (§8). |
+| ~~P-3~~ Record and payload-variant literals | Built | Retired; see §5 (R-LANG-14 to R-LANG-16, R-CHK-7) and the decisions below. |
+| P-4 Arithmetic and text concatenation | Proposed | Two of the remaining expression gaps (§8). Sketch below. |
+| P-5 Limits and descriptions on types | Proposed | Tighter model answers, checked like types. Sketch below. |
+| `break` | Proposed | The last expression gap (§8) once P-4 ships. |
 | `par for` fan-out over a list | Proposed | Deferred: complicates budget estimates and deterministic replay. |
 | Multi-turn agent memory | Proposed | Deferred: needs a journal and replay design. |
 | Run-time enforcement for capability kinds beyond `fs`, `net`, `shell` | Proposed | Security review finding 8. |
@@ -258,6 +265,92 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | Publish the VS Code extension to the Marketplace | Proposed | Currently only attached to GitHub releases. |
 | Host-code agents (E067) | Proposed | Reserved in language 1; would need a design and likely a new language version. |
 | Journal encryption at rest | Proposed | Addresses limit "journal is plain text". |
+
+Both sketches below are additive: today each new form is a syntax error or an unknown name, so they fit
+language version 1 under R-LANG-8 and need no journal format change. Diagnostic codes are given as "new
+code"; real codes are assigned, and added to [language.md](../docs/language.md), when a proposal is built.
+
+### Decisions taken for P-3 (retired; now R-LANG-14 to R-LANG-16, R-CHK-7)
+
+- **A literal takes a declared record type, inferred from its fields.** Record types match by name in the
+  checker, so a literal is the one record type with exactly its fields. When several have them, the place the
+  value goes picks one; otherwise E074. Rejected: always writing the type (`Ticket { ... }`).
+- **A variant with a payload cannot share its name with a tool, agent or flow (E003)**, so `name(x)` is
+  never ambiguous. This, and making `with` a keyword, could reject a program that checked clean before. As
+  in 0.9.0, the break is taken in language version 1 because Ganymede has no users yet, and is noted in the
+  CHANGELOG.
+- **The copy form `{ r with field: value }` ships with literals**, rather than later.
+- **Records conform to the type they go into at run time.** Building literals showed that a record value
+  (a plain object) returned into a union like `Diff | Abort` was never tagged, so a caller's `match` failed.
+  This also affected agent answers. It is fixed for both (R-LANG-16), with no journal format change.
+
+### P-4 Arithmetic and text concatenation
+
+**Problem.** A flow cannot count (attempts, a running score) or build text (a message, a file name)
+without calling a tool (§8).
+
+**Sketch.**
+
+```
+let mut attempts = 0
+loop max 3 {
+  attempts = attempts + 1
+  ...
+}
+let note = "Escalated after " + text.of(attempts) + " attempts"
+```
+
+- `+`, `-`, `*`, `/`, `%` and unary `-` on two `Int`s or two `Float`s, never mixed, as with E073
+  (a new code for the arithmetic operators). `Int / Int` rounds toward zero.
+- Dividing by zero, or an `Int` result outside the signed 64-bit range, fails the run. It is not caught by
+  `try`, which takes only calls.
+- `+` on two `Text`s joins them. `text.of(x)` is a new built-in that turns an `Int`, `Float`, `Bool` or bare
+  variant into `Text`. No implicit conversion.
+- Precedence, from loosest to tightest: comparisons, then `+` `-`, then `*` `/` `%`, then unary `-`, then
+  field access and indexing.
+- Text literals in flows do **not** gain `{name}` interpolation: `"{x}"` already means those characters
+  today, so interpolation would change the meaning of valid programs.
+
+**Open questions.**
+- Is `+` for text clear enough, or should joining text have its own operator (`++`)?
+- Should `Int` overflow fail the run (proposed), or should integers be unbounded?
+- Should `break` ship with this, now that counters make it more useful?
+
+### P-5 Limits and descriptions on types
+
+**Problem.** Types say *what shape* an answer has but not *which values* are acceptable, so authors check
+lengths and ranges in tools or prompts, and invalid answers get through. Models also answer better when each
+field says what it is for.
+
+**Sketch.**
+
+```
+type Ticket = {
+  summary:  Text max 280             "One sentence, no customer names.",
+  priority: Int in 1..5              "1 is the most urgent.",
+  score:    Float in 0.0..1.0,
+  ref:      Text matching "^[A-Z]{3}-[0-9]+$",
+  tags:     [Text] max 5
+}
+```
+
+- Limits: `Text max N` (characters), `Int in A..B` and `Float in A..B` (both ends included),
+  `Text matching "regex"`, `[T] max N` (items).
+- A text after a field's type is its description.
+- Both go into the JSON Schema sent to the model (`maxLength`, `minimum`/`maximum`, `pattern`, `maxItems`,
+  `description`). An answer outside a limit is an invalid answer: retried (R-AGT-1), then caught by `try` as
+  `invalid_answer`.
+- Tool results and flow inputs (CLI, Python, HTTP) are checked against limits at run time, like their types.
+- Statically: a literal outside a limit is an error (new code), and a comparison a range makes impossible is
+  W004 (`score > 1.5`). Passing a value with no limit to a limited parameter is allowed and checked at run
+  time, because the language has no way to narrow a `Text` to `Text max 280`.
+
+**Open questions.**
+- Regex dialect: JSON Schema uses ECMA-262 and Python's `re` differs. Proposed: allow only a common subset,
+  checked by `gmd check`.
+- Should a limited list (`[T] max 10`) let `for x in xs` leave out its own `max`?
+- Are descriptions also allowed on variants and whole types?
+
 
 
 ### Decisions taken for P-1 and P-2 (retired; now R-LANG-10 to R-LANG-13, R-CHK-6, R-RUN-7, R-SRV-7, R-PY-5)
@@ -285,3 +378,5 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-02 | Initial PRD, reflecting release 0.8.2. |
 | 2026-12-02 | Added proposals P-1 (recoverable outcomes) and P-2 (boolean and ordering operators); listed the matching gaps in §8. |
 | 2026-12-02 | Released 0.9.0 with P-1 and P-2 added to language version 1 (no users yet, so no new version): new requirements in §5, marked Shipped; §8 updated; P-1/P-2 retired with the decisions taken; current release updated. |
+| 2026-12-03 | Added proposals P-3 (record and payload-variant literals), P-4 (arithmetic and text concatenation) and P-5 (limits and descriptions on types), with sketches in §9; `break` split into its own row. |
+| 2026-12-03 | Built P-3: R-LANG-14 to R-LANG-16 and R-CHK-7 added as Built; P-3 retired with the decisions taken. |

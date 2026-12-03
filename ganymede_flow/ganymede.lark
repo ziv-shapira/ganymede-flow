@@ -103,6 +103,13 @@ expr_stmt: call | await_call
      | "[" (expr ("," expr)*)? "]" -> list_lit
      | "try" (call | await_call) -> try_call   // the call's failure becomes `ok(T) | failed(Error)`
      | "(" expr ")"                             // grouping: `(a or b) and c`
+     // A record: `{ summary: s, urgency: urgent }`, or a copy with some fields replaced: `{ t with summary: s }`.
+     // Never ambiguous with a block: a block can only appear where a statement can, and no statement
+     // starts with `name:`.
+     | "{" record_field ("," record_field)* "}" -> record_lit
+     | "{" expr "with" record_field ("," record_field)* "}" -> record_with
+
+record_field: NAME ":" expr
 
 call: NAME "(" (expr ("," expr)*)? ")"
 await_call: ("await" | "effect") call

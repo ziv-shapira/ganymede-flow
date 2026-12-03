@@ -207,6 +207,15 @@ class Compare:
 
 
 @dataclass
+class RecordLit:
+    """`{ a: e, b: e }`, or `{ base with a: e }` (a copy of the record `base` with those fields replaced)."""
+    fields: list                       # list[(name, expr, Pos)], in the order written
+    base: object = None                # the `with` form's record, or None
+    pos: Pos = NOPOS
+    type_name: Optional[str] = None    # the record type the checker found for it (set by the checker)
+
+
+@dataclass
 class Try:
     call: object                       # the Call whose failure becomes a value: ok(T) | failed(Error)
     pos: Pos = NOPOS
@@ -227,6 +236,7 @@ class Assign:
     name: str
     value: object
     pos: Pos = NOPOS
+    checked_type: Optional[frozenset] = None   # the binding's type, set by the checker for run time
 
 
 @dataclass

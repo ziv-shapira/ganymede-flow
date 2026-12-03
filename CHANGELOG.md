@@ -15,6 +15,17 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 
 ## 0.9.1 - unreleased
 
+New language features, added to language version 1. `with` is now a keyword, and a tool, agent or flow can no
+longer have the same name as a variant that carries a payload (E003), so a `.gmd` file that does either must
+rename it. The journal format (1), the HTTP API (1) and the Python API are unchanged.
+
+- **Build records and variants in a flow**: `{ summary: s, verdict: approved }` makes a record of the declared
+  type with exactly those fields, `{ t with summary: s }` copies one with some fields replaced, and
+  `rejected("reason")` makes a variant with its payload. New checks: E074 (the fields match no record type,
+  or several) and E075 (a field given twice). See "Records and variants" in
+  [docs/language.md](docs/language.md).
+- **Fix**: a record returned into a union, such as an agent's `Diff` answer returned from a flow declared
+  `-> Diff | Abort`, could not be matched by the caller. It now can.
 - The README now calls the project ganymede-flow, the name it is installed under, instead of only Ganymede, and its VS Code install command no longer names an old extension version.
 
 ## 0.9.0 - 2026-12-02

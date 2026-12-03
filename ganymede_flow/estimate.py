@@ -195,9 +195,11 @@ class Estimator:
             return self.expr(e.operand, stack)
         if isinstance(e, N.Try):                            # catching a failure never adds calls
             return self.expr(e.call, stack)
-        if isinstance(e, (N.ListLit, N.Index, N.Field)):
+        if isinstance(e, (N.ListLit, N.Index, N.Field, N.RecordLit)):
             parts = (e.items if isinstance(e, N.ListLit) else
-                     [e.target, e.index] if isinstance(e, N.Index) else [e.target])
+                     [e.target, e.index] if isinstance(e, N.Index) else
+                     [v for _, v, _ in e.fields] + ([e.base] if e.base is not None else [])
+                     if isinstance(e, N.RecordLit) else [e.target])
             total = ZERO
             for x in parts:
                 total = total + self.expr(x, stack)

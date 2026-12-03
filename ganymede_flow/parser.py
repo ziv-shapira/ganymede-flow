@@ -237,7 +237,16 @@ def _expr(t: Tree):
         return N.Compare(_COMPARE[k], _expr(c[0]), _expr(c[1]), p)
     if k == "try_call":
         return N.Try(_expr(c[0]), p)
+    if k == "record_lit":
+        return N.RecordLit([_record_field(x) for x in c], None, p)
+    if k == "record_with":
+        return N.RecordLit([_record_field(x) for x in c[1:]], _expr(c[0]), p)
     raise ValueError(f"unexpected expression node: {k}")
+
+
+def _record_field(t: Tree) -> tuple:
+    name, value = t.children
+    return str(name), _expr(value), _pos(name)
 
 
 _COMPARE = {"lt": "<", "le": "<=", "gt": ">", "ge": ">="}

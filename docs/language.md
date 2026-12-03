@@ -60,7 +60,7 @@ What a version promises:
 - **Numbers** are `12` or `1.5`. **Quantities**, used only in budgets, are `$0.50` or a number with a unit
   (`30s`, `5min`, `60k`).
 - **Keywords**: `import type caps tool agent flow needs idempotent uses tools model within grants let mut if else
-  match loop for in max par on_exceed return fail await effect true false and or not try`. Keywords cannot be
+  match loop for in max par on_exceed return fail await effect true false and or not try with`. Keywords cannot be
   used as names.
 
 ## Declarations
@@ -204,6 +204,9 @@ binding where it was declared.
 | `1.5`, `2.0` (with a decimal point) | `Float` |
 | `true`, `false` | `Bool` |
 | `[a, b]`, `[]` | a list of whatever its items are, e.g. `[routine \| urgent]`; `[]` fits any list type |
+| `{ summary: s, urgency: urgent }` | the declared record type with exactly these fields. See [Records and variants](#building-records-and-variants). |
+| `{ t with summary: s }` | the type of the record `t`: a copy of it with these fields replaced |
+| `rejected("too long")` | a declared variant with its payload, here `rejected` from `approved \| rejected(Text)` |
 | `x`, `x.field.field` | the binding's type, then each field's |
 | `xs[i]` | the item type of the list `xs`. `i` must be an `Int` (E012); it counts from 0, and an index out of range fails the run. |
 | `e.field` | a field of any record-typed expression, e.g. `xs[0].name` or `classify(m).urgency` |
@@ -236,6 +239,29 @@ binding where it was declared.
   | `list.contains(xs, x)` | `Bool` | Whether any item equals `x`. |
 
   Built-in names cannot be declared again (E003). An item is `xs[i]` (above).
+- <a id="building-records-and-variants"></a>**Records and variants.** A flow can build the values it passes on
+  and returns:
+
+  ```
+  type Verdict = approved | rejected(Text)
+  type Ticket  = { summary: Text, tags: [Text], verdict: Verdict }
+
+  let t = { summary: s, tags: [], verdict: rejected("needs a refund reference") }
+  let u = { t with verdict: approved }
+  ```
+
+  - A record literal `{ field: value, ... }` gets the one declared record type that has exactly those fields,
+    in any order (E074 if none does). Each value must fit its field's type (E012), and a field may be given
+    only once (E075). The built-in `Error` is a record too: `{ kind: tool_error, message: m }`.
+  - If several record types have exactly those fields, the place the value goes picks one: a declared
+    `let x: T`, the variable being assigned, a parameter, a `return`, or an enclosing record's field.
+    Otherwise it is E074.
+  - `{ r with field: value, ... }` copies the record `r`, which must have one record type (E012), replacing
+    the fields given. Each must be a field of that type (E018).
+  - `name(value)` builds a declared variant with a payload; the value must fit the payload type (E012), and
+    there is exactly one (E014). A bare variant name (`approved`) is written as before. Because the two look
+    alike, a variant with a payload cannot share its name with a tool, agent or flow (E003).
+  - Values are never changed in place: `with` makes a new record, and the old one keeps its fields.
 - `await` and `effect` are optional markers that make a pause or side effect easy to spot. They do not change
   what the call does.
 - Comparing values that can never be equal is a warning (W004), e.g. `ticket.urgency == urgnet`.
@@ -390,7 +416,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E000 | Syntax error. |
 | E001 | Unknown name: variable, function, tool or variant. |
 | E002 | Unknown type. |
-| E003 | Duplicate declaration (type, capability set, or tool/agent/flow), or a declaration of a built-in name (`human.approve`, `human.review`, `list.len`, …, and the type `Error`). |
+| E003 | Duplicate declaration (type, capability set, or tool/agent/flow), a declaration of a built-in name (`human.approve`, `human.review`, `list.len`, …, and the type `Error`), or a tool, agent or flow with the same name as a variant that has a payload. |
 | E004 | Unknown capability set. |
 | E005 | A capability set refers to itself. |
 | E012 | Type mismatch in an argument, assignment or `return`. |
@@ -415,9 +441,11 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E068 | A flow that returns a value can reach its end without `return` or `fail`. |
 | E069 | An `if` condition is not a `Bool`. |
 | E070 | An `import` names a file that does not exist, or is not a relative path to a `.gmd` file. |
-| E071 | `try` in front of something it has nothing to catch in, such as `list.len` or `human.review`. |
+| E071 | `try` in front of something it has nothing to catch in, such as `list.len`, `human.review` or building a variant (`rejected("x")`). |
 | E072 | An operand of `and`, `or` or `not` is not a `Bool`. |
 | E073 | `<`, `<=`, `>` or `>=` on values that are not both `Int` or both `Float`. |
+| E074 | A record literal whose fields are not exactly those of any declared record type, or are those of several with nothing to pick one. |
+| E075 | A record literal gives the same field twice. |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true. |
 | B001 | A flow's worst case can exceed its budget. |
