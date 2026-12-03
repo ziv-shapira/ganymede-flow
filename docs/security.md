@@ -37,8 +37,11 @@ what it says. But each is a place where a stronger guarantee could be wrongly as
    scope matches it (`net("10.0.0.*")`) or a lookup of an allowed name returned it during the same call. A
    local socket (a Unix socket or Windows named pipe) needs unscoped `net`, and so does accepting connections
    (a server, or a UDP socket on a port of its own choosing), since a scope cannot say who may connect in.
-3. **`shell` is all or nothing.** A tool granted `shell` can start any process, and that process is outside
-   the sandbox.
+3. **A process a tool starts is outside the sandbox.** Since 0.14.0, a scoped grant (`shell("git")`) says
+   which programs a tool may start, and both workers check every process start against it. But the program
+   then runs with the worker's full rights: `git` can read any file the user can. A grant that lets a tool
+   run a shell (`sh`, `cmd`) lets it run anything. Unscoped `shell` allows any program. Like the network
+   check, the program check stops honest code; code that sets out to escape can switch it off.
 4. **A capability kind you invent is enforced only as what `[capabilities]` maps it to.** The sandbox
    polices files, hosts and processes, not tables or mailboxes. Say in `ganymede.toml` what a kind like
    `db.write` may touch:
@@ -70,8 +73,11 @@ what it says. But each is a place where a stronger guarantee could be wrongly as
    steps, and any other run is the same `404` as one that does not exist. The token cannot list runs. It can
    still approve any waiting run whose id it learns, and run ids are 32 random bits, so do not treat them as
    secrets.
-8. **A generated admin token is printed to stderr** when `GANYMEDE_SERVE_TOKEN` is not set. Set the variable
-   when stderr is collected into logs.
+8. **A generated admin token is kept in a file.** When `GANYMEDE_SERVE_TOKEN` is not set, `gmd serve` makes a
+   token for that run and writes it to `.ganymede/admin-token`, never to its output (before 0.14.0 it was
+   printed to stderr, which often ends up in logs). The file is removed on shutdown. On Linux and macOS only
+   its owner can read it. On Windows it takes the project folder's permissions, as the journal does. Set the
+   variable to choose your own token.
 9. **There is no TLS, rate limiting or CORS.** Use a reverse proxy for anything exposed.
 
 ## Review of 2026-12-03
@@ -95,11 +101,13 @@ regression test in `tests/test_security_review_2026_12_03.py`, and the Unix-only
 | 15 | A scoped `net` grant lets a tool listen on any address and port, in both languages. A tool limited to `net("db.internal")` can accept connections from any host that can reach the machine. | Low | **Fixed in 0.14.0**: accepting connections needs unscoped `net` in both languages. A UDP socket may still take a port the system picks, which clients need in order to get replies. |
 | 16 | Limit 6 lists what stays readable in an encrypted journal (run ids, flow names, statuses and times), but step names, tool and agent names, file paths, token counts and costs stay readable too. | Low | **Fixed in 0.14.0**: limit 6 lists everything that stays readable. |
 
-Also in 0.14.0, two limits narrowed:
-- **Limit 5.** Body-signed webhooks now run each body once, whatever delivery id comes with it.
-- **Limit 7.** The approver token now sees only what it needs to decide on a run waiting for it.
-
-Tests are in `tests/test_serve.py`.
+Also in 0.14.0, four limits narrowed:
+- **Limit 3.** `shell` can be scoped to named programs (`tests/test_shell_scope.py`).
+- **Limit 5.** Body-signed webhooks now run each body once, whatever delivery id comes with it
+  (`tests/test_serve.py`).
+- **Limit 7.** The approver token now sees only what it needs to decide on a run waiting for it
+  (`tests/test_serve.py`).
+- **Limit 8.** A generated admin token goes to a file, not to stderr (`tests/test_security.py`).
 
 Checked and found sound:
 - A made-up kind adds only its mapped grants, and a broader `fs` or `net` held by the caller never widens them.

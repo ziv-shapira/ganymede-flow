@@ -273,8 +273,10 @@ class _Worker:
         self.info = hello
         init = {"op": "init", "paths": self.paths, "cwd": str(self.s.cwd) if self.s.cwd else None}
         if self.policy is not None:
-            # Node's --allow-net is all or nothing (and missing on Node 22): the worker checks hosts itself
+            # Node's --allow-net and --allow-child-process are all or nothing (and Node 22 lacks the first): the
+            # worker checks hosts and programs itself
             init["net"] = self.policy.get("net")
+            init["shell"] = self.policy.get("shell")
         reply = self.request(init, self.s.startup_timeout)
         if not reply.get("ok"):
             self.kill()

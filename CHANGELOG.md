@@ -45,6 +45,16 @@ API keeps version 1 but shows the approver token less, and changes how body-sign
   returns the first run with `"duplicate": true`, however long after and whatever delivery id it carries.
   GitHub redeliveries behave as before. A sender that sends the same body twice on purpose and wants two runs
   should switch to the default `timestamped` signature.
+- **`shell` can be limited to named programs.** `uses [shell("git")]` lets a tool start `git`, found on PATH,
+  and nothing else, in Python and TypeScript. A pattern with a slash is a path in the project
+  (`shell("tools/*.sh")`). A command run through a shell (`os.system`, `shell=True`, `exec`) needs the shell in
+  the scope too, since the shell can start anything. The program itself still runs outside the sandbox.
+- **Fix**: scoped `net` grants (and now `shell` grants) no longer need the tool to take a `path` parameter.
+  Before, `uses [net("api.example.com")]` on a tool without one was error E063, and at run time the host was
+  checked against the `path` argument. The workers check hosts and programs themselves.
+- **`gmd serve` no longer prints a generated admin token.** When `GANYMEDE_SERVE_TOKEN` is not set, the token
+  it makes goes to `.ganymede/admin-token`, readable only by you on Linux and macOS, and is removed on
+  shutdown. Read it from there, or set the variable.
 
 ## 0.13.0 - 2026-12-03
 

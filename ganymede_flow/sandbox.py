@@ -9,7 +9,7 @@ that declares no needs gets a fully locked-down policy: pure computation only.
 The policy is a plain dict, one entry per kind of authority, each being
     None      not allowed at all
     "all"     allowed without restriction
-    [scopes]  allowed only within these scopes (paths for fs.*, host patterns for net)
+    [scopes]  allowed only within these scopes (paths for fs.*, host patterns for net, programs for shell)
 
 Only `fs`, `net` and `shell` are things a worker can police. A kind a project makes up (`db.write`,
 `email.send`) is enforced through ganymede.toml [capabilities], which says what it may touch:
@@ -33,6 +33,12 @@ ENFORCED_ROOTS = ("fs", "net", "shell")
 def is_enforced_kind(name: str) -> bool:
     """`fs.read`, `net.get`, `shell`: kinds the worker sandboxes police themselves."""
     return name.split(".")[0] in ENFORCED_ROOTS
+
+
+def scope_is_a_path(name: str) -> bool:
+    """Is a scope on this kind checked against the tool's `path` argument (E063)? Not for `net` (host patterns)
+    or `shell` (program names): the workers check those against what the tool actually reaches or starts."""
+    return not any(_in_family(name, fam) for fam in FAMILIES)
 
 
 def mapped_grants(name: str, capabilities: Optional[dict]) -> Optional[list]:

@@ -196,10 +196,97 @@ def check_event(policy, event, args, cwd, always_read=(), code_roots=(), resolve
         return "cannot change the working directory: tool calls run in the project folder"
     if event.startswith("socket."):
         return _net_check(policy, event, args, resolved)
-    if event in ("subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty"):
-        if policy.get("shell") is None:
-            return "cannot start a subprocess: this tool call holds no shell capability"
+    if event in _PROCESS_EVENTS:
+        return _shell_check(policy.get("shell"), event, args, cwd)
     return None
+
+
+# ---------------------------------------------------------------- processes
+_PROCESS_EVENTS = ("subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty",
+                   "os.startfile")
+_WINDOWS_PROGRAM_SUFFIXES = (".exe", ".cmd", ".bat", ".com")
+
+
+def _system_shell():
+    return os.environ.get("COMSPEC", "cmd.exe") if os.name == "nt" else "/bin/sh"
+
+
+def _first_word(command):
+    """The program a Windows command line starts: its first word, or the quoted text it begins with."""
+    command = command.lstrip()
+    if command.startswith('"'):
+        return command[1:].split('"', 1)[0]
+    return command.split(None, 1)[0] if command else ""
+
+
+def _program(event, args):
+    """The program an audited process event starts, or None when it starts none (fork) or cannot be told."""
+    if event == "subprocess.Popen":                 # (executable, args, cwd, env); POSIX fills in executable
+        executable, argv = (args[0] if args else None), (args[1] if len(args) > 1 else None)
+        if executable is not None:
+            return executable
+        if isinstance(argv, (list, tuple)) and argv:
+            return argv[0]
+        return _first_word(os.fsdecode(argv)) if isinstance(argv, (str, bytes)) else None
+    if event == "os.system":
+        return _system_shell()                      # the command runs in the system shell, which can start anything
+    if event in ("os.exec", "os.posix_spawn"):      # (path, argv, env)
+        return args[0] if args else None
+    if event == "os.spawn":                         # (mode, path, args, env)
+        return args[1] if len(args) > 1 else None
+    return None
+
+
+def program_allowed(program, patterns, cwd, path_dirs=None) -> bool:
+    """Does a `shell` scope allow starting `program`? A scope without a slash is a program name
+    (`shell("git")`): it allows that name looked up on PATH, or a path to it in a folder on PATH, but not a copy
+    somewhere else (`./git`). A scope with a slash is a path pattern (`shell("tools/*.sh")`), relative to the
+    project folder. On Windows, names ignore case and .exe/.cmd/.bat/.com."""
+    raw = os.fsdecode(os.fspath(program))
+    windows = os.name == "nt"
+    name, folder = os.path.basename(raw), os.path.dirname(raw)
+    if windows:
+        name = name.lower()
+        if name.endswith(_WINDOWS_PROGRAM_SUFFIXES):
+            name = name.rsplit(".", 1)[0]
+    if path_dirs is None:
+        path_dirs = os.environ.get("PATH", "").split(os.pathsep)
+    for pattern in patterns:
+        if "/" in pattern or "\\" in pattern:
+            if fnmatch.fnmatchcase(_resolve(raw, cwd), _scope_pattern(pattern, _norm(cwd))):
+                return True
+        elif fnmatch.fnmatchcase(name, pattern.lower() if windows else pattern):
+            if folder:
+                if _norm(folder) in {_norm(d) for d in path_dirs if d}:
+                    return True
+            elif not (windows and _in_folder(name, cwd)):
+                return True
+    return False
+
+
+def _in_folder(name, folder):
+    """Windows looks for a bare program name in the current folder before PATH, so a program the tool could
+    have put there would run instead of the one on PATH."""
+    return any(os.path.isfile(os.path.join(folder, name + suffix)) for suffix in ("",) + _WINDOWS_PROGRAM_SUFFIXES)
+
+
+def _shell_check(spec, event, args, cwd):
+    if spec is None:
+        return "cannot start a subprocess: this tool call holds no shell capability"
+    if spec == "all" or event in ("os.fork", "os.forkpty"):
+        return None                                 # a fork runs this same, still policed, interpreter
+    program = _program(event, args)
+    if program is None:                             # os.startfile: whatever program the file type opens with
+        return f"cannot start a program for {args[0] if args else ''!r}: this tool call holds shell only for " \
+               f"{list(spec)}, and which program would run cannot be told"
+    try:
+        if program_allowed(program, spec, cwd):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return (f"cannot start {os.fsdecode(os.fspath(program))!r}: this tool call holds shell only for {list(spec)}"
+            + (" (a command run through the system shell needs it in the scope too, since the shell can start "
+               "anything)" if event == "os.system" else ""))
 
 
 _NET_EVENTS = ("socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyname_ex", "socket.gethostbyaddr",

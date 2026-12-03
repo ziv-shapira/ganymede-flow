@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import dns from 'node:dns';
 import dgram from 'node:dgram';
+import childProcess from 'node:child_process';
 
 const PROTOCOL = 1;
 const protocolWrite = process.stdout.write.bind(process.stdout);
@@ -218,10 +219,86 @@ function guardNetwork(spec) {
   syncBuiltinESMExports();                           // so `import { lookup } from 'node:dns'` sees the guards too
 }
 
+// ---------------------------------------------------------------- process guard
+// --allow-child-process lets a tool start any program, so for a scoped `shell` grant (`shell("git")`) this worker
+// checks which one, by the rules of program_allowed in worker_py.py: a pattern without a slash is a program
+// name found on PATH (not a copy elsewhere, like ./git); one with a slash is a path pattern in the project.
+let shellSpec;
+const WINDOWS = process.platform === 'win32';
+const systemShell = () => (WINDOWS ? process.env.ComSpec || 'cmd.exe' : '/bin/sh');
+
+function programName(file) {
+  let name = path.basename(file);
+  if (WINDOWS) {
+    name = name.toLowerCase();
+    const ext = path.extname(name);
+    if (['.exe', '.cmd', '.bat', '.com'].includes(ext)) name = name.slice(0, -ext.length);
+  }
+  return name;
+}
+
+function samePath(a, b) {
+  const norm = (p) => (WINDOWS ? path.resolve(p).toLowerCase() : path.resolve(p));
+  return norm(a) === norm(b);
+}
+
+function programAllowed(file) {
+  const name = programName(file);
+  const folder = path.dirname(file) === '.' && !/[\\/]/.test(file) ? '' : path.dirname(file);
+  const pathDirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
+  for (const pattern of shellSpec) {
+    if (/[\\/]/.test(pattern)) {
+      const full = path.resolve(file).replaceAll('\\', '/');
+      const pat = path.resolve(pattern).replaceAll('\\', '/');
+      if (globRegExp(WINDOWS ? pat.toLowerCase() : pat).test(WINDOWS ? full.toLowerCase() : full)) return true;
+    } else if (globRegExp(WINDOWS ? pattern.toLowerCase() : pattern).test(name)) {
+      if (folder) {
+        if (pathDirs.some((d) => samePath(d, folder))) return true;
+      } else if (!(WINDOWS && ['', '.exe', '.cmd', '.bat', '.com'].some((s) => {
+        try { return fs.statSync(path.resolve(name + s)).isFile(); } catch { return false; }
+      }))) {
+        return true;                                 // Windows would run a copy in this folder before PATH's
+      }
+    }
+  }
+  return false;
+}
+
+function checkProgram(file, viaShell) {
+  if (shellSpec === undefined || shellSpec === 'all') return;
+  if (shellSpec === null) throw denied('cannot start a subprocess: this tool call holds no shell capability');
+  const program = viaShell ? (typeof viaShell === 'string' ? viaShell : systemShell()) : String(file ?? '');
+  if (programAllowed(program)) return;
+  throw denied(`cannot start ${JSON.stringify(program)}: this tool call holds shell only for ` +
+    `${JSON.stringify(shellSpec)}` + (viaShell ? ' (a command run through a shell needs the shell in the scope ' +
+    'too, since the shell can start anything)' : ''));
+}
+
+const optionsOf = (args) => args.find((a, i) => i > 0 && a !== null && typeof a === 'object' && !Array.isArray(a));
+
+function guardProcesses(spec) {
+  shellSpec = spec;
+  const wrap = (name, check) => {
+    const original = childProcess[name];
+    childProcess[name] = function (...args) {
+      check(args);
+      return original.apply(this, args);
+    };
+  };
+  // exec(command): always through a shell. spawn and execFile: the file, or the shell when `shell` is set.
+  for (const name of ['exec', 'execSync']) wrap(name, (args) => checkProgram(args[0], optionsOf(args)?.shell || true));
+  for (const name of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
+    wrap(name, (args) => checkProgram(args[0], optionsOf(args)?.shell));
+  }
+  wrap('fork', (args) => checkProgram(optionsOf(args)?.execPath ?? process.execPath));
+  syncBuiltinESMExports();
+}
+
 const ops = {
   async init(msg) {
     hostPaths = (msg.paths ?? []).map(String);
     if ('net' in msg) guardNetwork(msg.net);         // only sandboxed workers get a `net` grant
+    if ('shell' in msg) guardProcesses(msg.shell);
     // The runtime already starts us in the project folder; changing directory needs read access to it,
     // which a sandboxed worker deliberately does not have.
     const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));

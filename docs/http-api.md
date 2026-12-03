@@ -27,6 +27,10 @@ tokens, set in the environment of the `gmd serve` process:
 | admin | `GANYMEDE_SERVE_TOKEN` (or `[serve] token_env`) | everything below |
 | approver | `GANYMEDE_APPROVER_TOKEN` (or `[serve] approver_token_env`) | see a run that is waiting for an approval, only as far as needed to decide ([approver view](#approver-view)), and answer it; nothing else |
 
+If `GANYMEDE_SERVE_TOKEN` is not set, `gmd serve` makes an admin token for that run and writes it to
+`.ganymede/admin-token` in the project. On Linux and macOS only you can read that file. It is removed when the
+server stops, and the token is never printed.
+
 A missing or wrong token is `401 unauthorized`; a valid token for the wrong role is `403 forbidden`. Webhooks
 authenticate with a signature instead (see [Webhooks](#webhooks)).
 

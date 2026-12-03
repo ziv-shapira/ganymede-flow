@@ -194,12 +194,24 @@ def test_E062_scope_on_a_tool_need():
 
 def test_E063_scoped_grant_on_tool_without_path_param():
     decls = prelude() + [
-        N.ToolDecl("net.post", [P("url", "Text")], T("Unit"), spec("net.post")),
-        N.AgentDecl("poster", [P("x", "Text")], T("Unit"),
-                    uses=spec(Cap("net.post", "https://a.example/*")), tools=["net.post"], prompt="{x}"),
+        N.ToolDecl("db.put", [P("row", "Text")], T("Unit"), spec("db.write")),
+        N.AgentDecl("writer", [P("x", "Text")], T("Unit"),
+                    uses=spec(Cap("db.write", "orders/*")), tools=["db.put"], prompt="{x}"),
     ]
     got = check(N.Program(decls))
     assert "E063" in codes(got) and "E031" not in codes(got)
+
+
+def test_net_and_shell_scopes_need_no_path_param():
+    # The workers check these against the hosts a tool reaches and the programs it starts, not its arguments
+    decls = prelude() + [
+        N.ToolDecl("net.post", [P("url", "Text")], T("Unit"), spec("net.post")),
+        N.ToolDecl("git.log", [P("n", "Int")], T("Text"), spec("shell")),
+        N.AgentDecl("worker", [P("x", "Text")], T("Unit"),
+                    uses=spec(Cap("net.post", "api.example.com"), Cap("shell", "git")),
+                    tools=["net.post", "git.log"], prompt="{x}"),
+    ]
+    assert "E063" not in codes(check(N.Program(decls)))
 
 
 def test_covers_kind_ignores_scope():

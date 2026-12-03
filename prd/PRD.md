@@ -168,6 +168,7 @@ the tool*, not left to discipline:
 | R-TOOL-5 | `ganymede.toml` `[capabilities]` maps a capability kind a project makes up (`db.write`) to `fs`/`net`/`shell` grants, or `[]` for none. When a tool declares the kind and its caller holds it, the call gets exactly those grants, enforced like any other; the caller's other grants never widen them. Bad entries are manifest errors. | Shipped 0.12.0 |
 | R-TOOL-6 | A scoped `net` grant holds in both languages: a tool reaches a host by a name the scope matches, and an address only when the scope matches it or a lookup of an allowed name returned it in the same call. A local socket needs unscoped `net`. The Node worker checks every connection (TCP, TLS, HTTP, `fetch`, WebSocket, UDP) and DNS lookup itself, since `--allow-net` is all or nothing and absent on Node 22. | Shipped 0.13.0 |
 | R-TOOL-7 | Accepting connections (a server, or a UDP socket on a port of its own choosing) needs unscoped `net`, in both languages. The Python worker also checks `socket.sendmsg`, reverse lookups (`getnameinfo`, `gethostbyaddr`) and `getaddrinfo(None)` (a lookup of `localhost`), and checks a path relative to a directory descriptor (`dir_fd=`) where it lands, refusing it where the system cannot say. Security review of 2026-12-03, findings 10–13 and 15. | Built |
+| R-TOOL-8 | A scoped `shell` grant names the programs a tool may start, checked by both workers at every process start: a name (`shell("git")`) allows that program found on PATH, not a copy elsewhere; a pattern with a slash is a path in the project. A command run through a shell needs the shell in the scope. `net` and `shell` scopes need no `path` parameter (E063 and the run-time path check apply to `fs` and made-up kinds only). | Built |
 
 ### 5.5 Budgets
 
@@ -217,6 +218,7 @@ the tool*, not left to discipline:
 | R-SRV-7 | `POST /runs/{id}/approve` takes an optional `reason`; a suspended run's `awaiting.kind` says `approval` or `review`. Additive: HTTP API stays version 1. `gmd resume RUN --reject "reason"` does the same from the CLI. | Shipped 0.9.0 |
 | R-SRV-8 | The approver token sees a run only while it waits for an approval, and then only its id, flow, status, times and `awaiting` (never arguments, result, error, file or steps); to it any other run, in `GET` and `approve` alike, is the same `404 unknown_run` as one that does not exist. Narrows R-SRV-2. HTTP API stays version 1 (no users yet). | Built |
 | R-SRV-9 | A `signature = "body"` hook uses its signature as the idempotency key, with no time limit, so a body is run once whatever unsigned delivery id comes with it; senders that mean to send one body twice use `timestamped`. Replaces the delivery-id keys of R-SRV-3's body-only mode. | Built |
+| R-SRV-10 | When no admin token is set, `gmd serve` writes the one it generates to `.ganymede/admin-token` (0600 on POSIX), removed on shutdown, and never prints it. | Built |
 
 ### 5.9 Python API — spec: [python-api.md](../docs/python-api.md)
 
@@ -264,7 +266,7 @@ Summarised from [security.md § Limits](../docs/security.md#limits-to-know-about
 - The Python sandbox is not a boundary against malicious code.
 - Network scopes for TypeScript tools are checked by the Node worker itself (as strong as the Python sandbox,
   not more); Node's own `--allow-net` is all or nothing, and absent on Node 22.
-- `shell` is all-or-nothing.
+- A process a tool starts runs outside the sandbox; a `shell` scope limits which programs, not what they do.
 - Capability kinds a project makes up are enforced only through what `[capabilities]` maps them to (files,
   hosts, processes); a finer scope like a table name is checked statically only, and an unmapped kind is
   static-only (W006).
@@ -485,3 +487,4 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Security review of 2026-12-03: its fixes (findings 10–16) added to §9 as Proposed. |
 | 2026-12-03 | Built the review's fixes: R-TOOL-7 and R-RUN-11 added as Built, the §9 row retired. |
 | 2026-12-03 | Narrowed security limits 5 and 7: R-SRV-8 (approver view) and R-SRV-9 (body-signed hooks run a body once) added as Built; §8 updated. |
+| 2026-12-03 | Narrowed security limits 3 and 8: R-TOOL-8 (scoped `shell`; E063 no longer applies to `net` and `shell`) and R-SRV-10 (generated admin token in a file) added as Built; §8 updated. |

@@ -43,7 +43,7 @@ from typing import Optional
 from . import nodes as N
 from .budget import parse_budget
 from .diagnostics import Diagnostic
-from .sandbox import is_enforced_kind, mapped_grants
+from .sandbox import is_enforced_kind, mapped_grants, scope_is_a_path
 from .typeops import TypeEnv, regex_problem, variants_to_json
 
 PRIMITIVES = {"Text", "Int", "Float", "Bool", "Unit"}
@@ -638,6 +638,8 @@ class Checker:
         if any(p.name == "path" for p in tool.params):
             return
         for need in self.resolve(tool.needs):
+            if not scope_is_a_path(need.name):
+                continue                     # net and shell scopes are checked by the workers as the tool runs
             rel = [g for g in held if covers_kind(g, need)]
             if rel and all(g.scope is not None for g in rel):
                 self.err("E063",

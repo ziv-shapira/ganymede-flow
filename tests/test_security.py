@@ -121,3 +121,17 @@ def test_an_idle_connection_is_dropped():
         server.shutdown()
         server.server_close()
         fx.close()
+
+
+# ---------------------------------------------------------------- limit 8: the generated admin token
+def test_a_generated_admin_token_goes_to_a_file_only_its_owner_can_read(tmp_path):
+    from ganymede_flow_cli.cli import ADMIN_TOKEN_FILE, _write_admin_token
+    stale = tmp_path / ADMIN_TOKEN_FILE
+    stale.parent.mkdir(parents=True)
+    stale.write_text("old token\n", encoding="utf-8")
+    if os.name != "nt":
+        stale.chmod(0o644)                         # an old, readable file is replaced, not reused
+    path = _write_admin_token(tmp_path, "s3cret-token")
+    assert path == stale and path.read_text(encoding="utf-8") == "s3cret-token\n"
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o777 == 0o600
