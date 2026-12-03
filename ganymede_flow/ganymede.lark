@@ -53,7 +53,7 @@ budget_item: NAME ":" (QUANTITY | NUMBER)
 block: "{" stmt* "}"
 
 ?stmt: let_stmt | assign_stmt | if_stmt | match_stmt | loop_stmt | for_stmt | par_stmt
-     | within_stmt | return_stmt | fail_stmt | block | expr_stmt
+     | within_stmt | return_stmt | fail_stmt | break_stmt | block | expr_stmt
 
 let_stmt: "let" MUT? NAME let_type? "=" expr
 let_type: ":" union_type
@@ -68,12 +68,13 @@ par_stmt: "par" "{" let_stmt* "}"
 within_stmt: "within" budget block ("on_exceed" block)?
 return_stmt: "return" expr
 fail_stmt: "fail" ESCAPED_STRING
+break_stmt: "break"                           // leaves the innermost `loop` or `for`
 // Only a call can stand alone as a statement (nothing else has an effect). This also keeps `xs[0]` unambiguous:
 // a line starting with `[` can never be a statement of its own.
 expr_stmt: call | await_call
 
 // ---------- expressions ----------
-// Loosest to tightest: `or`, `and`, `not`, then comparisons, then field and index access.
+// Loosest to tightest: `or`, `and`, `not`, comparisons, `+ -`, `* / %`, unary `-`, then field and index access.
 ?expr: or_expr
 ?or_expr: and_expr
         | or_expr "or" and_expr -> or_
@@ -81,13 +82,22 @@ expr_stmt: call | await_call
          | and_expr "and" not_expr -> and_
 ?not_expr: cmp
          | "not" not_expr -> not_
-?cmp: atom
-    | cmp "==" atom -> eq
-    | cmp "!=" atom -> neq
-    | cmp "<" atom -> lt
-    | cmp "<=" atom -> le
-    | cmp ">" atom -> gt
-    | cmp ">=" atom -> ge
+?cmp: sum
+    | cmp "==" sum -> eq
+    | cmp "!=" sum -> neq
+    | cmp "<" sum -> lt
+    | cmp "<=" sum -> le
+    | cmp ">" sum -> gt
+    | cmp ">=" sum -> ge
+?sum: product
+    | sum "+" product -> add                   // numbers, or two Texts joined
+    | sum "-" product -> sub
+?product: unary
+        | product "*" unary -> mul
+        | product "/" unary -> div             // Int / Int rounds toward zero
+        | product "%" unary -> mod
+?unary: atom
+      | "-" unary -> neg
 
 ?atom: primary
      | atom "[" expr "]" -> index              // `xs[0]`: the first item; out of range fails the run

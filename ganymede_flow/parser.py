@@ -191,6 +191,8 @@ def _stmt(t: Tree):
         return N.Return(_expr(c[0]), p)
     if k == "fail_stmt":
         return N.Fail(_unquote(c[0]), p)
+    if k == "break_stmt":
+        return N.Break(p)
     if k == "block":
         return N.Block(_block(t), p)
     if k == "expr_stmt":
@@ -212,7 +214,8 @@ def _expr(t: Tree):
     if k == "string":
         return N.Str(_unquote(c[0]), p)
     if k == "number":
-        return N.Num(float(str(c[0])), p, is_float="." in str(c[0]))
+        text = str(c[0])                       # an Int literal stays exact: float() would round above 2**53
+        return N.Num(float(text) if "." in text else int(text), p, is_float="." in text)
     if k in ("true", "false"):
         return N.BoolLit(k == "true", p)
     if k == "list_lit":
@@ -235,6 +238,10 @@ def _expr(t: Tree):
         return N.Not(_expr(c[0]), p)
     if k in _COMPARE:
         return N.Compare(_COMPARE[k], _expr(c[0]), _expr(c[1]), p)
+    if k in _ARITH:
+        return N.Arith(_ARITH[k], _expr(c[0]), _expr(c[1]), p)
+    if k == "neg":
+        return N.Neg(_expr(c[0]), p)
     if k == "try_call":
         return N.Try(_expr(c[0]), p)
     if k == "record_lit":
@@ -250,6 +257,7 @@ def _record_field(t: Tree) -> tuple:
 
 
 _COMPARE = {"lt": "<", "le": "<=", "gt": ">", "ge": ">="}
+_ARITH = {"add": "+", "sub": "-", "mul": "*", "div": "/", "mod": "%"}
 
 
 # ---------- entry point ----------

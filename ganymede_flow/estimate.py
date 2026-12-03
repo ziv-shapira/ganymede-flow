@@ -189,9 +189,9 @@ class Estimator:
         return ZERO                                   # Fail
 
     def expr(self, e, stack) -> Est:
-        if isinstance(e, (N.Eq, N.BoolOp, N.Compare)):     # worst case: `and`/`or` run both sides
+        if isinstance(e, (N.Eq, N.BoolOp, N.Compare, N.Arith)):     # worst case: `and`/`or` run both sides
             return self.expr(e.left, stack) + self.expr(e.right, stack)
-        if isinstance(e, N.Not):
+        if isinstance(e, (N.Not, N.Neg)):
             return self.expr(e.operand, stack)
         if isinstance(e, N.Try):                            # catching a failure never adds calls
             return self.expr(e.call, stack)

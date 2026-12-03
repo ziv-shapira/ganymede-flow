@@ -60,7 +60,7 @@ What a version promises:
 - **Numbers** are `12` or `1.5`. **Quantities**, used only in budgets, are `$0.50` or a number with a unit
   (`30s`, `5min`, `60k`).
 - **Keywords**: `import type caps tool agent flow needs idempotent uses tools model within grants let mut if else
-  match loop for in max par on_exceed return fail await effect true false and or not try with`. Keywords cannot be
+  match loop for in max par on_exceed return fail break await effect true false and or not try with`. Keywords cannot be
   used as names.
 
 ## Declarations
@@ -183,12 +183,13 @@ flow triage(message: Text) -> Text
 | `x = e` | Reassign a `mut` binding; the new value must fit its type (E012, E015). |
 | `if e { ... } else { ... }` | `e` must be a `Bool` (E069). `else` is optional. To branch on variants, use `match`. |
 | `match e { variant => stmt  variant(x) => stmt  _ => stmt }` | Must cover every variant, or have `_` (E013). `variant(x)` binds the payload. An arm body is one statement, often a block `{ ... }`. |
-| `loop max N { ... }` | Runs the body `N` times. `max N` is required (E020). Leave early with `return` or `fail`. |
+| `loop max N { ... }` | Runs the body `N` times. `max N` is required (E020). Leave early with `break`, `return` or `fail`. |
 | `for x in xs max N { ... }` | Runs the body once per item of the list `xs`, with `x` bound to it. `max N` is required (E020); a list longer than `N` fails the run before the first item. |
 | `par { let a = e1  let b = e2 }` | Runs the bindings concurrently. |
 | `within { budget } { ... } on_exceed { ... }` | A budget for a block, with an optional fallback. |
 | `return e` | Ends the flow with a value that must fit its return type (E012). |
 | `fail "message"` | Ends the run as failed. |
+| `break` | Leaves the innermost `loop` or `for`, also from inside an `if`, `match` or `within` there. Anywhere else it is E077. A loop that may `break` still needs a `return` after it in a flow that returns a value (E068). |
 | `{ ... }` | A nested block, with its own scope. |
 | `f(...)` | A call for its effect, e.g. `await human.approve(ticket)`. Only a call can stand alone as a statement. |
 
@@ -216,13 +217,25 @@ binding where it was declared.
 | `a == b`, `a != b` | `Bool` |
 | `a and b`, `a or b`, `not a` | `Bool`. Each operand must be a `Bool` (E072). `and` and `or` evaluate `b` only when it decides the result, so an agent call there may not run. |
 | `a < b`, `a <= b`, `a > b`, `a >= b` | `Bool`. Both sides `Int`, or both `Float` (E073); write `0.8`, not `1`, to compare with a `Float`. |
+| `a + b`, `a - b`, `a * b`, `a / b`, `a % b`, `-a` | `Int` for two `Int`s, `Float` for two `Float`s, never mixed (E076). See [Arithmetic](#arithmetic). |
+| `a + b` on two `Text`s | `Text`: the two joined. A number must be turned into `Text` first, with `text.of(n)` (E076). |
+| `text.of(x)` | `Text`. `x` is an `Int`, `Float`, `Bool` or a variant without a payload (E012). |
 | `( e )` | the type of `e`. For grouping: `(a or b) and c`. |
 | `try f(...)` | `ok(T) \| failed(Error)`, where `T` is what `f` returns. See [below](#recoverable-failures-and-reviews). |
 | `human.review(value)` | `approved \| rejected(Text)` |
 
 **Precedence**, loosest first: `or`, then `and`, then `not`, then the comparisons (`==` `!=` `<`
-`<=` `>` `>=`, left to right), then field access and indexing. So `not x < 3 and ok` means
-`(not (x < 3)) and ok`. Use `( )` when in doubt.
+`<=` `>` `>=`), then `+` `-`, then `*` `/` `%`, then unary `-`, then field access and indexing. Operators
+of the same level group left to right. So `not x < 3 and ok` means `(not (x < 3)) and ok`, and
+`1 + 2 * n < 10` means `(1 + (2 * n)) < 10`. Use `( )` when in doubt.
+
+- <a id="arithmetic"></a>**Arithmetic.** Both sides must be `Int`, or both `Float`: write `2.0`, not `2`,
+  next to a `Float`. `Int / Int` rounds toward zero (`-7 / 2` is `-3`), and `%` is the remainder that goes
+  with it, with the sign of the left side (`-7 % 2` is `-1`). An `Int` is a signed 64-bit number. These fail
+  the run: dividing by zero (`/` or `%`), an `Int` result outside the 64-bit range (an `Int` literal too),
+  and a `Float` result too large to represent. `try` does not catch them, because `try` only takes a call.
+- **`text.of(x)`** writes numbers as JSON does (`3`, `1.5`), `Bool`s as `true` or `false`, and a variant as
+  its name (`urgent`). `+` never converts: `"n = " + text.of(n)`.
 
 - Calls take exactly the declared number of arguments (E014), each of which must fit its parameter type
   (E012).
@@ -416,7 +429,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E000 | Syntax error. |
 | E001 | Unknown name: variable, function, tool or variant. |
 | E002 | Unknown type. |
-| E003 | Duplicate declaration (type, capability set, or tool/agent/flow), a declaration of a built-in name (`human.approve`, `human.review`, `list.len`, …, and the type `Error`), or a tool, agent or flow with the same name as a variant that has a payload. |
+| E003 | Duplicate declaration (type, capability set, or tool/agent/flow), a declaration of a built-in name (`human.approve`, `human.review`, `list.len`, `text.of`, …, and the type `Error`), or a tool, agent or flow with the same name as a variant that has a payload. |
 | E004 | Unknown capability set. |
 | E005 | A capability set refers to itself. |
 | E012 | Type mismatch in an argument, assignment or `return`. |
@@ -446,6 +459,8 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E073 | `<`, `<=`, `>` or `>=` on values that are not both `Int` or both `Float`. |
 | E074 | A record literal whose fields are not exactly those of any declared record type, or are those of several with nothing to pick one. |
 | E075 | A record literal gives the same field twice. |
+| E076 | An arithmetic operator on values it does not take: `+ - * / %` and unary `-` need two `Int`s or two `Float`s (one for `-x`), and `+` may also join two `Text`s. |
+| E077 | `break` outside a `loop` or `for`. |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true. |
 | B001 | A flow's worst case can exceed its budget. |

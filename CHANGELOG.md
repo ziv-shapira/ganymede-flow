@@ -15,9 +15,17 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 
 ## 0.9.1 - unreleased
 
-New language features, added to language version 1. `with` is now a keyword, and a tool, agent or flow can no
-longer have the same name as a variant that carries a payload (E003), so a `.gmd` file that does either must
-rename it. The journal format (1), the HTTP API (1) and the Python API are unchanged.
+New language features, added to language version 1. `with` and `break` are now keywords, `text.of` is a
+built-in name, and a tool, agent or flow can no longer have the same name as a variant that carries a payload
+(E003), so a `.gmd` file that does any of these must rename it. The journal format (1), the HTTP API (1) and
+the Python API are unchanged.
+
+- **Arithmetic**: `+ - * / %` and unary `-` on two `Int`s or two `Float`s (never mixed; E076). `Int / Int`
+  rounds toward zero. Dividing by zero, or an `Int` outside the signed 64-bit range, fails the run. See
+  "Arithmetic" in [docs/language.md](docs/language.md).
+- **Joining text**: `"Hi " + name`, with `text.of(n)` to turn a number, `Bool` or variant into `Text`.
+- **`break`** leaves the innermost `loop` or `for` (E077 anywhere else).
+- **Fix**: large `Int` literals (above 2^53) are now exact; they were rounded.
 
 - **Build records and variants in a flow**: `{ summary: s, verdict: approved }` makes a record of the declared
   type with exactly those fields, `{ t with summary: s }` copies one with some fields replaced, and

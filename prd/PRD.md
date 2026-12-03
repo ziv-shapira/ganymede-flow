@@ -119,7 +119,9 @@ the tool*, not left to discipline:
 | R-LANG-14 | Record literals `{ field: value, ... }` take the one declared record type with exactly those fields; when several have them, the destination (declared `let`, assigned variable, parameter, `return`, enclosing field) picks. `{ r with field: value }` copies a record with fields replaced. `with` is a keyword. | Built |
 | R-LANG-15 | `name(value)` builds a declared variant with a payload. | Built |
 | R-LANG-16 | A record going into a union with other members (`Diff \| Abort`) takes the union's tagged form at run time, whether it came from a literal or an agent, so a caller's `match` works on it. | Built |
-
+| R-LANG-17 | `+ - * / %` and unary `-` on two `Int`s or two `Float`s, never mixed. `Int / Int` rounds toward zero and `%` keeps the left side's sign. Dividing by zero, an `Int` outside signed 64 bits and a non-finite `Float` fail the run; `try` does not catch them. | Built |
+| R-LANG-18 | `+` joins two `Text`s; `text.of(x)` turns an `Int`, `Float`, `Bool` or variant without a payload into `Text`. No implicit conversion. | Built |
+| R-LANG-19 | `break` leaves the innermost `loop` or `for`. `break` is a keyword. | Built |
 ### 5.2 Checker — spec: [language.md § Diagnostic codes](../docs/language.md#diagnostic-codes)
 
 | ID | Requirement | Status |
@@ -131,6 +133,7 @@ the tool*, not left to discipline:
 | R-CHK-5 | Warn when a flow's worst case can exceed its budget (B001) or a cost budget lacks prices (B002). | Shipped 0.8.0 |
 | R-CHK-6 | `match` on a `try` or `human.review` value must cover both outcomes (E013); `try` with nothing to catch is E071; non-Bool operands of `and`/`or`/`not` are E072; mismatched ordering comparisons are E073. | Shipped 0.9.0 |
 | R-CHK-7 | A record literal matching no record type, or several with nothing to pick one, is E074; a field given twice is E075; a tool, agent or flow named like a payload variant is E003; `try` on building a variant is E071. | Built |
+| R-CHK-8 | Arithmetic on values the operator does not take is E076; `break` outside a loop is E077. | Built |
 
 ### 5.3 Agents and models
 
@@ -242,8 +245,6 @@ Summarised from [security.md § Limits](../docs/security.md#limits-to-know-about
 - Body-only webhook signatures can be replayed.
 - The journal stores everything in plain text.
 - No TLS, rate limiting or CORS in `gmd serve`.
-- There is still no arithmetic, no string concatenation and no `break`; a loop can only be left with `return`
-  or `fail`.
 
 ## 9. Roadmap and open questions
 
@@ -255,9 +256,8 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~P-1~~ Recoverable outcomes: `human.review` and `try` | Shipped 0.9.0 | Retired; see §5 and the decisions below. |
 | ~~P-2~~ Boolean and ordering operators | Shipped 0.9.0 | Retired; see §5 and the decisions below. |
 | ~~P-3~~ Record and payload-variant literals | Built | Retired; see §5 (R-LANG-14 to R-LANG-16, R-CHK-7) and the decisions below. |
-| P-4 Arithmetic and text concatenation | Proposed | Two of the remaining expression gaps (§8). Sketch below. |
+| ~~P-4~~ Arithmetic, text concatenation and `break` | Built | Retired; see §5 (R-LANG-17 to R-LANG-19, R-CHK-8) and the decisions below. |
 | P-5 Limits and descriptions on types | Proposed | Tighter model answers, checked like types. Sketch below. |
-| `break` | Proposed | The last expression gap (§8) once P-4 ships. |
 | `par for` fan-out over a list | Proposed | Deferred: complicates budget estimates and deterministic replay. |
 | Multi-turn agent memory | Proposed | Deferred: needs a journal and replay design. |
 | Run-time enforcement for capability kinds beyond `fs`, `net`, `shell` | Proposed | Security review finding 8. |
@@ -266,9 +266,9 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | Host-code agents (E067) | Proposed | Reserved in language 1; would need a design and likely a new language version. |
 | Journal encryption at rest | Proposed | Addresses limit "journal is plain text". |
 
-Both sketches below are additive: today each new form is a syntax error or an unknown name, so they fit
-language version 1 under R-LANG-8 and need no journal format change. Diagnostic codes are given as "new
-code"; real codes are assigned, and added to [language.md](../docs/language.md), when a proposal is built.
+The P-5 sketch below is additive: today each new form is a syntax error, so it fits language version 1 under
+R-LANG-8 and needs no journal format change. Diagnostic codes are given as "new code"; real codes are
+assigned, and added to [language.md](../docs/language.md), when a proposal is built.
 
 ### Decisions taken for P-3 (retired; now R-LANG-14 to R-LANG-16, R-CHK-7)
 
@@ -284,37 +284,19 @@ code"; real codes are assigned, and added to [language.md](../docs/language.md),
   (a plain object) returned into a union like `Diff | Abort` was never tagged, so a caller's `match` failed.
   This also affected agent answers. It is fixed for both (R-LANG-16), with no journal format change.
 
-### P-4 Arithmetic and text concatenation
+### Decisions taken for P-4 (retired; now R-LANG-17 to R-LANG-19, R-CHK-8)
 
-**Problem.** A flow cannot count (attempts, a running score) or build text (a message, a file name)
-without calling a tool (§8).
-
-**Sketch.**
-
-```
-let mut attempts = 0
-loop max 3 {
-  attempts = attempts + 1
-  ...
-}
-let note = "Escalated after " + text.of(attempts) + " attempts"
-```
-
-- `+`, `-`, `*`, `/`, `%` and unary `-` on two `Int`s or two `Float`s, never mixed, as with E073
-  (a new code for the arithmetic operators). `Int / Int` rounds toward zero.
-- Dividing by zero, or an `Int` result outside the signed 64-bit range, fails the run. It is not caught by
-  `try`, which takes only calls.
-- `+` on two `Text`s joins them. `text.of(x)` is a new built-in that turns an `Int`, `Float`, `Bool` or bare
-  variant into `Text`. No implicit conversion.
-- Precedence, from loosest to tightest: comparisons, then `+` `-`, then `*` `/` `%`, then unary `-`, then
-  field access and indexing.
-- Text literals in flows do **not** gain `{name}` interpolation: `"{x}"` already means those characters
-  today, so interpolation would change the meaning of valid programs.
-
-**Open questions.**
-- Is `+` for text clear enough, or should joining text have its own operator (`++`)?
-- Should `Int` overflow fail the run (proposed), or should integers be unbounded?
-- Should `break` ship with this, now that counters make it more useful?
+- **`+` joins text**, rather than a separate `++`. Both sides must be `Text`; numbers go through
+  `text.of(x)`, so there is no implicit conversion.
+- **`Int` is signed 64-bit; a result outside fails the run**, rather than unbounded integers, so values stay
+  exact when they reach TypeScript tools and other JSON readers. Int literals are now parsed exactly (they
+  went through a `Float` before, which rounded above 2^53).
+- **`break` ships with P-4**, rather than later. Making it a keyword could reject a program that used `break`
+  as a name; as for `with`, the break is taken in language version 1 and noted in the CHANGELOG.
+- `Int / Int` rounds toward zero and `%` keeps the left side's sign, as in most languages. Arithmetic errors
+  are run-time errors that `try` does not catch, like an index out of range.
+- Text literals in flows did **not** gain `{name}` interpolation: `"{x}"` already means those characters,
+  so interpolation would change the meaning of valid programs.
 
 ### P-5 Limits and descriptions on types
 
@@ -380,3 +362,4 @@ type Ticket = {
 | 2026-12-02 | Released 0.9.0 with P-1 and P-2 added to language version 1 (no users yet, so no new version): new requirements in §5, marked Shipped; §8 updated; P-1/P-2 retired with the decisions taken; current release updated. |
 | 2026-12-03 | Added proposals P-3 (record and payload-variant literals), P-4 (arithmetic and text concatenation) and P-5 (limits and descriptions on types), with sketches in §9; `break` split into its own row. |
 | 2026-12-03 | Built P-3: R-LANG-14 to R-LANG-16 and R-CHK-7 added as Built; P-3 retired with the decisions taken. |
+| 2026-12-03 | Built P-4 with `break`: R-LANG-17 to R-LANG-19 and R-CHK-8 added as Built; P-4 and the `break` row retired with the decisions taken; §8's "no arithmetic" limit removed. |

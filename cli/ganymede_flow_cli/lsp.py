@@ -32,8 +32,8 @@ from ganymede_flow.parser import GanymedeSyntaxError, MissingDependency  # noqa:
 KEYWORDS = ["import", "type", "caps", "tool", "agent", "flow", "needs", "uses", "tools", "model", "within", "grants",
             "idempotent", "let", "mut", "if", "else", "match", "loop", "for", "in", "max", "par", "on_exceed",
             "return", "fail", "await", "effect", "true", "false", "python", "ts",
-            "and", "or", "not", "try", "with"]
-BUILTINS = ["human.approve", "human.review", "list.len", "list.append", "list.contains"]
+            "and", "or", "not", "try", "with", "break"]
+BUILTINS = ["human.approve", "human.review", "list.len", "list.append", "list.contains", "text.of"]
 BUILTIN_DOCS = {
     "human.approve": "```flow\nhuman.approve(value)\n```\nPauses the run until a person approves or rejects. "
                      "With nobody at a console the run suspends; answer with `gmd resume RUN --approve` or "

@@ -17,6 +17,8 @@ Capability rules (all static, nothing is inferred):
   E073  `<`, `<=`, `>` or `>=` on values that are not both Int or both Float
   E074  a record literal whose fields match no declared record type, or several with nothing to pick one
   E075  a record literal that gives the same field twice
+  E076  an arithmetic operator on values it does not take (`+` takes two Ints, two Floats or two Texts)
+  E077  `break` outside a `loop` or `for`
 
 Scopes belong on grants (`uses` / `grants`), never on tools. A tool declares only the kind of
 authority it needs (`needs [fs.write]`); whoever calls it narrows that with a scope
@@ -42,7 +44,8 @@ BOOL, INT, FLOAT = frozenset({"Bool"}), frozenset({"Int"}), frozenset({"Float"})
 BUDGET_KEYS = {"cost", "time", "calls", "tokens"}
 HOST_LANGS = {"python", "ts"}
 LIST_BUILTINS = {"list.len": 1, "list.append": 2, "list.contains": 2}     # name -> arity
-BUILTINS = {"human.approve", "human.review", *LIST_BUILTINS}
+BUILTINS = {"human.approve", "human.review", "text.of", *LIST_BUILTINS}
+TEXT = frozenset({"Text"})
 INTERP = re.compile(r"\{([A-Za-z_][\w.]*)\}")
 
 ERROR_KINDS = ("invalid_answer", "tool_error", "declined", "flow_failed")   # `Error.kind`, see errors.failure_of
@@ -129,6 +132,7 @@ class Checker:
         self.grants: list = []
         self.ret: frozenset = frozenset()
         self.list_elems: dict = {}     # canonical list type name, e.g. "[routine | urgent]" -> its element set
+        self.loops = 0                 # how many `loop`/`for` bodies enclose the statement being checked
 
     # ---------- reporting ----------
     @staticmethod
@@ -395,6 +399,7 @@ class Checker:
         self.grants = self.resolve(f.grants)
         self.ret = self.type_set(f.ret)
         env = {p.name: Var(self.type_set(p.type)) for p in f.params}
+        self.loops = 0
         self.block(f.body, env)
         if self.ret != frozenset({"Unit"}) and not self.ends(f.body):
             self.err("E068", f"flow `{f.name}` can reach its end without `return` or `fail`",
@@ -428,9 +433,9 @@ class Checker:
         elif isinstance(node, N.Call):
             out.add(node.name)
             self._calls_in(node.args, out)
-        elif isinstance(node, (N.Eq, N.BoolOp, N.Compare)):
+        elif isinstance(node, (N.Eq, N.BoolOp, N.Compare, N.Arith)):
             self._calls_in([node.left, node.right], out)
-        elif isinstance(node, N.Not):
+        elif isinstance(node, (N.Not, N.Neg)):
             self._calls_in(node.operand, out)
         elif isinstance(node, N.Try):
             self._calls_in(node.call, out)
@@ -513,7 +518,11 @@ class Checker:
         elif isinstance(s, N.Match):
             self.match(s, env)
         elif isinstance(s, N.Loop):
-            self.block(s.body, env)
+            self.loop_body(s.body, env)
+        elif isinstance(s, N.Break):
+            if self.loops == 0:
+                self.err("E077", "`break` is not inside a `loop` or `for`", s.pos, 5,
+                         help="to end the flow here, use `return` or `fail`")
         elif isinstance(s, N.For):
             t = self.expr(s.items, env)
             elem = None
@@ -522,7 +531,7 @@ class Checker:
                     self.err("E012", f"`for` needs a list, but this value may be {fmt_t(t)}", s.pos, 3)
                 else:
                     elem = self.elems(t)
-            self.block(s.body, {**env, s.name: Var(elem)})
+            self.loop_body(s.body, {**env, s.name: Var(elem)})
         elif isinstance(s, N.Par):
             new = {l.name: Var(self.let_type(l, env), l.mut) for l in s.lets}
             env.update(new)
@@ -541,6 +550,13 @@ class Checker:
             self.expr(s.expr, env)
         elif isinstance(s, N.Block):
             self.block(s.body, env)
+
+    def loop_body(self, stmts, env):
+        self.loops += 1
+        try:
+            self.block(stmts, env)
+        finally:
+            self.loops -= 1
 
     def let_type(self, s: N.Let, env) -> Optional[frozenset]:
         """The binding's type: what `let x: T` declares (the value must fit it), or else the value's own."""
@@ -626,6 +642,14 @@ class Checker:
             return BOOL
         if isinstance(e, N.Compare):
             return self.compare(e, env)
+        if isinstance(e, N.Arith):
+            return self.arith(e, env)
+        if isinstance(e, N.Neg):
+            t = self.expr(e.operand, env)
+            if t is not None and t not in (INT, FLOAT):
+                self.err("E076", f"`-` negates an Int or a Float, not {fmt_t(t)}", e.pos, 1)
+                return None
+            return t
         if isinstance(e, N.Try):
             return self.try_(e, env)
         return None
@@ -643,6 +667,24 @@ class Checker:
                      help="write a Float literal with a decimal point (`0.8`) to compare with a Float"
                      if {lt, rt} == {INT, FLOAT} else None)
         return BOOL
+
+    def arith(self, e: N.Arith, env) -> Optional[frozenset]:
+        """`+ - * / %` on two Ints or two Floats, never mixed; `+` also joins two Texts."""
+        lt, rt = self.expr(e.left, env), self.expr(e.right, env)
+        if lt is None or rt is None:
+            return None
+        ok = (INT, FLOAT, TEXT) if e.op == "+" else (INT, FLOAT)
+        if lt == rt and lt in ok:
+            return lt
+        takes = "two Ints, two Floats or two Texts" if e.op == "+" else "two Ints or two Floats"
+        if {lt, rt} == {INT, FLOAT}:
+            hint = "write a Float literal with a decimal point (`2.0`) to use it with a Float"
+        elif TEXT in (lt, rt) and e.op == "+":
+            hint = "turn the other side into Text first with `text.of(...)`"
+        else:
+            hint = None
+        self.err("E076", f"`{e.op}` takes {takes}, not {fmt_t(lt)} and {fmt_t(rt)}", e.pos, 1, help=hint)
+        return None
 
     def try_(self, e: N.Try, env):
         c = e.call
@@ -796,6 +838,8 @@ class Checker:
             if len(arg_types) != 1:
                 self.err("E014", f"`human.review` takes 1 argument(s), got {len(arg_types)}", c.pos, len(c.name))
             return frozenset({"approved", self.gen("rejected", frozenset({"Text"}))})
+        if c.name == "text.of":
+            return self.text_of(c, arg_types)
         if c.name in self.builtins:
             return None
         if d is None:
@@ -817,6 +861,23 @@ class Checker:
                          help=f"handle {', '.join(extra)} with a `match` before this call")
         self.check_call_caps(c, d)
         return self.type_set(d.ret)
+
+    def text_of(self, c: N.Call, arg_types: list) -> frozenset:
+        """`text.of(x)`: an Int, Float, Bool or variant without a payload, as Text."""
+        if len(arg_types) != 1:
+            self.err("E014", f"`text.of` takes 1 argument(s), got {len(arg_types)}", c.pos, len(c.name))
+            return TEXT
+        t = arg_types[0]
+        if t is None:
+            return TEXT
+        bad = sorted(x for x in t if x not in ("Int", "Float", "Bool") and (
+            x not in self.variants or x in self.payloads or x in self.types or x in self.generic))
+        if bad:
+            self.err("E012", f"`text.of` takes an Int, Float, Bool or a variant without a payload, "
+                             f"but the argument may be {fmt_t(t)}", c.pos, len(c.name),
+                     help="Text needs no conversion" if t == TEXT else
+                     "`match` it first, or pass a field: `text.of(x.count)`")
+        return TEXT
 
     def variant_call(self, c: N.Call, env) -> frozenset:
         """`rejected("too long")`: a declared variant with its payload."""

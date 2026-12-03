@@ -5,6 +5,8 @@ It only does control flow and data. Anything with side effects or nondeterminism
 """
 from __future__ import annotations
 
+import json
+import math
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional
@@ -22,6 +24,13 @@ _COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operato
 class _Return(Exception):
     def __init__(self, value):
         self.value = value
+
+
+class _Break(Exception):
+    """`break`: caught by the innermost `loop` or `for` (the checker, E077, makes sure there is one)."""
+
+
+INT_MIN, INT_MAX = -(2 ** 63), 2 ** 63 - 1          # Int is signed 64-bit; a result outside fails the run
 
 
 class Scope:
@@ -110,7 +119,10 @@ class Interpreter:
         elif isinstance(s, N.Loop):
             for i in range(s.max):
                 self.tracer.note(f"↻ loop {i + 1}/{s.max}")
-                self.exec_block(s.body, scope)
+                try:
+                    self.exec_block(s.body, scope)
+                except _Break:
+                    break
         elif isinstance(s, N.For):
             items = self.eval(s.items, scope)
             if not isinstance(items, list):
@@ -122,7 +134,10 @@ class Interpreter:
                 self.tracer.note(f"↻ {s.name} {i + 1}/{len(items)}")
                 inner = Scope(scope)
                 inner.define(s.name, item)
-                self.exec_block(s.body, inner)
+                try:
+                    self.exec_block(s.body, inner)
+                except _Break:
+                    break
         elif isinstance(s, N.Par):
             self.exec_par(s, scope)
         elif isinstance(s, N.Within):
@@ -131,6 +146,8 @@ class Interpreter:
             raise _Return(self.conform(self.eval(s.value, scope), self.chk.type_set(self.flow_stack[-1].ret)))
         elif isinstance(s, N.Fail):
             raise FlowFail(s.message)
+        elif isinstance(s, N.Break):
+            raise _Break()
         elif isinstance(s, N.ExprStmt):
             self.eval(s.expr, scope)
         elif isinstance(s, N.Block):
@@ -218,7 +235,7 @@ class Interpreter:
         if isinstance(e, N.Str):
             return e.value
         if isinstance(e, N.Num):
-            return float(e.value) if e.is_float else int(e.value)
+            return float(e.value) if e.is_float else self._number(int(e.value), e)
         if isinstance(e, N.BoolLit):
             return e.value
         if isinstance(e, N.ListLit):
@@ -262,7 +279,49 @@ class Interpreter:
             return _COMPARE[e.op](a, b)
         if isinstance(e, N.Try):
             return self.eval_try(e, scope)
+        if isinstance(e, N.Arith):
+            return self.eval_arith(e, self.eval(e.left, scope), self.eval(e.right, scope))
+        if isinstance(e, N.Neg):
+            v = self.eval(e.operand, scope)
+            return self._number(-v, e) if self._is_number(v) else self._bad("-", v, v, e)
         raise RuntimeFlowError(f"unsupported expression {type(e).__name__}")
+
+    # ---------- arithmetic ----------
+    @staticmethod
+    def _is_number(v) -> bool:
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    @staticmethod
+    def _bad(op, a, b, e):                         # the checker (E076) makes this unreachable
+        raise RuntimeFlowError(f"line {e.pos.line}: `{op}` cannot take {a!r} and {b!r}")
+
+    @staticmethod
+    def _number(v, e):
+        """A result must be an Int within signed 64 bits, or a finite Float (JSON has no infinity)."""
+        if isinstance(v, int) and not INT_MIN <= v <= INT_MAX:
+            raise RuntimeFlowError(f"line {e.pos.line}: the result is too large for an Int "
+                                   f"(it must be between {INT_MIN} and {INT_MAX})")
+        if isinstance(v, float) and not math.isfinite(v):
+            raise RuntimeFlowError(f"line {e.pos.line}: the result is too large for a Float")
+        return v
+
+    def eval_arith(self, e: N.Arith, a, b):
+        if e.op == "+" and isinstance(a, str) and isinstance(b, str):
+            return a + b
+        if not (self._is_number(a) and self._is_number(b) and type(a) is type(b)):
+            self._bad(e.op, a, b, e)
+        if e.op in ("/", "%") and b == 0:
+            raise RuntimeFlowError(f"line {e.pos.line}: division by zero")
+        if e.op == "+":
+            return self._number(a + b, e)
+        if e.op == "-":
+            return self._number(a - b, e)
+        if e.op == "*":
+            return self._number(a * b, e)
+        if isinstance(a, float):
+            return self._number(a / b if e.op == "/" else math.fmod(a, b), e)
+        q = abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1)     # Int / Int rounds toward zero
+        return self._number(q if e.op == "/" else a - b * q, e)    # and % keeps the sign of `a`
 
     # ---------- records and variants ----------
     def eval_record(self, e: N.RecordLit, scope: Scope) -> dict:
@@ -348,6 +407,15 @@ class Interpreter:
             return args[1] in xs
         raise RuntimeFlowError(f"unknown built-in `{c.name}`")
 
+    @staticmethod
+    def text_of(v) -> str:
+        """`text.of`: `true`/`false` as Ganymede writes them, numbers as JSON does (`2`, `1.5`), a variant by name."""
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        if isinstance(v, Variant):
+            return v.name
+        return json.dumps(v)
+
     def eval_ident(self, e: N.Ident, scope: Scope) -> Any:
         root, *path = e.name.split(".")
         if scope.lookup(root) is not None:
@@ -371,6 +439,8 @@ class Interpreter:
             return Variant("approved") if approved else Variant("rejected", reason or "")
         if c.name.startswith("list."):
             return self.list_call(c, args)
+        if c.name == "text.of":
+            return self.text_of(args[0])
         decl = self.chk.callables.get(c.name)
         if decl is None and c.name in self.chk.payloads:       # `rejected("reason")`: a variant, not a call
             return self.conform(Variant(c.name, args[0]), frozenset({c.name}))

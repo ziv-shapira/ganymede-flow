@@ -207,6 +207,20 @@ class Compare:
 
 
 @dataclass
+class Arith:
+    op: str                            # "+" | "-" | "*" | "/" | "%"; "+" also joins two Texts
+    left: object
+    right: object
+    pos: Pos = NOPOS
+
+
+@dataclass
+class Neg:
+    operand: object                    # an Int or a Float
+    pos: Pos = NOPOS
+
+
+@dataclass
 class RecordLit:
     """`{ a: e, b: e }`, or `{ base with a: e }` (a copy of the record `base` with those fields replaced)."""
     fields: list                       # list[(name, expr, Pos)], in the order written
@@ -302,6 +316,11 @@ class Return:
 class Fail:
     message: str
     pos: Pos = NOPOS
+
+
+@dataclass
+class Break:
+    pos: Pos = NOPOS                   # leaves the innermost `loop` or `for`
 
 
 @dataclass
