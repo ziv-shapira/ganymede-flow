@@ -1,0 +1,6 @@
+- Never paste an API key or webhook secret into issues or other shared text.
+- Add a line to CHANGELOG.md under the `unreleased` section, written for people who use Ganymede.
+- Update prd/PRD.md in the same change when a requirement is added, removed or changed.
+- Every diagnostic code and keyword must also appear in docs/language.md.
+- Run `python -m pytest` and make sure it passes before opening a pull request.
+- Use pathlib for paths and avoid assuming `/` separators or a POSIX shell.

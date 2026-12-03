@@ -13,6 +13,10 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 0.9.1 - unreleased
+
+- The README now calls the project ganymede-flow, the name it is installed under, instead of only Ganymede, and its VS Code install command no longer names an old extension version.
+
 ## 0.9.0 - 2026-12-02
 
 New language features, added to language version 1. `and`, `or`, `not` and `try` are now keywords and `Error`
