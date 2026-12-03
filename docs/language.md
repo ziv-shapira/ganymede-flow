@@ -61,7 +61,7 @@ What a version promises:
   (`30s`, `5min`, `60k`).
 - **Keywords**: `import type caps tool agent flow needs idempotent uses tools model within grants let mut if else
   match loop for in max par on_exceed return fail break await effect true false and or not try with
-  matching`. Keywords cannot be
+  matching min`. Keywords cannot be
   used as names.
 
 ## Declarations
@@ -325,13 +325,16 @@ type Ticket = {
 | Limit | On | Means | JSON Schema |
 |---|---|---|---|
 | `max N` | `Text` | at most `N` characters | `maxLength` |
+| `min N` | `Text` | at least `N` characters; `Text min 1` is never empty | `minLength` |
 | `max N` | a list | at most `N` items | `maxItems` |
+| `min N` | a list | at least `N` items | `minItems` |
 | `in A..B` | `Int`, `Float` | between `A` and `B`, both included. An `Int` range has whole-number ends, a `Float` range ends with decimal points (`0.0..1.0`). | `minimum`, `maximum` |
 | `matching "re"` | `Text` | contains a match of the regex; use `^` and `$` to match the whole text | `pattern` |
 
 - A limit goes right after a type name, anywhere a type is written: a field, a parameter, a return type, a
-  `let x: T`, a `type` alias. Several limits can be combined (`Text max 12 matching "^[A-Z]"`), each at
-  most once. A limit that does not fit its type, or on a variant rather than a type, is E078.
+  `let x: T`, a `type` alias. Several limits can be combined (`Text min 1 max 12 matching "^[A-Z]"`), each
+  at most once. A limit that does not fit its type, a `min` above its `max`, or a limit on a variant rather
+  than a type, is E078.
 - To limit the items of a list or a variant's payload, name the limited type first:
   `type Tag = Text max 20`, then `[Tag]` or `rejected(Tag)`. An alias with a limit of its own keeps both:
   with `type Tiny = Tag max 5`, both limits hold.
@@ -513,7 +516,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E075 | A record literal gives the same field twice. |
 | E076 | An arithmetic operator on values it does not take: `+ - * / %` and unary `-` need two `Int`s or two `Float`s (one for `-x`), and `+` may also join two `Text`s. |
 | E077 | `break` outside a `loop` or `for`. |
-| E078 | A limit that does not fit its type: `max` on something other than a `Text` or a list, `in` on something other than an `Int` or a `Float` (or with the wrong kind of numbers, or an empty range), `matching` on something other than a `Text`, or any limit on a variant. |
+| E078 | A limit that does not fit its type: `max` or `min` on something other than a `Text` or a list, a `min` above its `max`, `in` on something other than an `Int` or a `Float` (or with the wrong kind of numbers, or an empty range), `matching` on something other than a `Text`, or any limit on a variant. |
 | E079 | A `matching` regex that is not valid, or uses something JSON Schema and Python read differently. |
 | E080 | A literal outside the limits of the type it goes into. |
 | W001 | An agent declares a capability none of its tools need. |

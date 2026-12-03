@@ -19,7 +19,7 @@ Capability rules (all static, nothing is inferred):
   E075  a record literal that gives the same field twice
   E076  an arithmetic operator on values it does not take (`+` takes two Ints, two Floats or two Texts)
   E077  `break` outside a `loop` or `for`
-  E078  a limit that does not fit its type (`Int max 5`, `Text in 1..5`, `Float in 0..1`, `in 5..1`)
+  E078  a limit that does not fit its type (`Int max 5`, `Text in 1..5`, `Float in 0..1`, `in 5..1`, `min 5 max 1`)
   E079  a `matching` regex that is invalid, or outside the subset JSON Schema and Python read the same way
   E080  a literal value outside the limits of the type it goes into
 
@@ -301,9 +301,13 @@ class Checker:
                               "`type Reason = Text max 200`, then `rejected(Reason)`")
                 continue
             base = self.tenv.base(v.name)
-            if lims.max is not None and base != "Text" and not is_list(base):
-                self.err("E078", f"`max` limits a Text or a list, not {base}", lims.pos, 3,
-                         help="for a number, use a range: `Int in 0..10`" if base in ("Int", "Float") else None)
+            for word, n in (("max", lims.max), ("min", lims.min)):
+                if n is not None and base != "Text" and not is_list(base):
+                    self.err("E078", f"`{word}` limits a Text or a list, not {base}", lims.pos, 3,
+                             help="for a number, use a range: `Int in 0..10`" if base in ("Int", "Float") else None)
+            if lims.min is not None and lims.max is not None and lims.min > lims.max:
+                self.err("E078", f"`min {lims.min}` is above `max {lims.max}`, so no value fits", lims.pos, 3,
+                         help=f"write `min {lims.max} max {lims.min}`")
             if lims.range is not None:
                 lo, hi = lims.range
                 if base not in ("Int", "Float"):

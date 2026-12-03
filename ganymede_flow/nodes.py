@@ -35,9 +35,10 @@ class Limits:
     range: Optional[tuple] = None      # (low, high), both included; ints for Int, floats for Float
     pattern: Optional[str] = None      # Text: a regex the value must contain a match of (JSON Schema `pattern`)
     pos: Pos = NOPOS
+    min: Optional[int] = None          # Text: characters; a list: items
 
     def __bool__(self) -> bool:
-        return self.max is not None or self.range is not None or self.pattern is not None
+        return any(x is not None for x in (self.max, self.min, self.range, self.pattern))
 
 
 @dataclass

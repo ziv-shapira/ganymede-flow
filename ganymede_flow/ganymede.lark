@@ -19,8 +19,9 @@ record_type: "{" field ("," field)* "}"
 field: NAME ":" union_type ESCAPED_STRING?
 union_type: variant ("|" variant)*
 variant: type_ref limit* ("(" type_ref ")")?
-// Limits on the values a type takes: `Text max 280`, `Int in 1..5`, `Text matching "^[A-Z]+$"`, `[T] max 5`
+// Limits on the values a type takes: `Text min 1 max 280`, `Int in 1..5`, `Text matching "^[A-Z]+$"`, `[T] max 5`
 limit: "max" NUMBER -> lim_max
+     | "min" NUMBER -> lim_min
      | "in" bound ".." bound -> lim_range
      | "matching" ESCAPED_STRING -> lim_matching
 bound: NUMBER

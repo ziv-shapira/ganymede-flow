@@ -159,6 +159,47 @@ def test_validation_applies_limits():
             e.validate([N.Variant("Ticket")], {**good, field: bad})
 
 
+# ---------------------------------------------------------------- min
+MIN = 'type Name = Text min 1 max 10\ntype Few = [Text] min 2\n'
+
+
+def test_min_is_reserved_but_budgets_in_minutes_still_parse():
+    with pytest.raises(GanymedeSyntaxError):
+        parse("flow f(x: Text) -> Text {\n  let min = x\n  return x\n}")
+    assert codes('flow f(x: Text) -> Text within { time: 5min } { return x }') == []
+
+
+def test_min_limits_a_text_or_a_list():
+    assert codes(MIN) == []
+    for decl, word in (("type B = Int min 1", "`min` limits"), ("type B = Text min 5 max 2", "above")):
+        diags = [d for d in check(parse(decl)) if d.code == "E078"]
+        assert diags and word in diags[0].message, decl
+
+
+def test_min_goes_into_the_schema_and_validation():
+    c = Checker(parse(MIN))
+    c.run()
+    e = TypeEnv(c.types)
+    assert e.schema([N.Variant("Name")]) == {"type": "string", "minLength": 1, "maxLength": 10}
+    assert e.schema([N.Variant("Few")]) == {"type": "array", "items": {"type": "string"}, "minItems": 2}
+    e.validate([N.Variant("Name")], "a")
+    for tx, bad in (("Name", ""), ("Few", ["a"])):
+        with pytest.raises(ValidationError, match="fewer than the minimum"):
+            e.validate([N.Variant(tx)], bad)
+
+
+def test_min_is_checked_before_and_during_the_run():
+    src = MIN + 'flow f(x: Text) -> Name {\n%s\n}'
+    assert "E080" in sorted(d.code for d in check(parse(src % 'return ""')))
+    assert "E080" in sorted(d.code for d in check(parse(src % 'let xs: Few = ["a"]\nreturn x')))
+    d = tempfile.mkdtemp()
+    (Path(d) / "main.gmd").write_text(src % "return x", encoding="utf-8")
+    with ganymede_flow.load(d, mock={}, journal=":memory:") as app:
+        assert app.run("f", "ok").value() == "ok"
+        r = app.run("f", "")
+        assert r.status == "error" and "fewer than the minimum of 1" in r.message
+
+
 # ---------------------------------------------------------------- running
 RUN = """
 agent classify(m: Text) -> Ticket { "Classify {m}" }

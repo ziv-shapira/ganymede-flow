@@ -85,14 +85,14 @@ def _variant(t: Tree) -> N.Variant:
 
 
 def _limits(trees: list) -> N.Limits:
-    """`max N`, `in A..B` and `matching "re"`, in any order. Giving one twice is a syntax error (E000)."""
+    """`min N`, `max N`, `in A..B` and `matching "re"`, in any order. Giving one twice is a syntax error (E000)."""
     out = N.Limits(pos=_pos(trees[0]))
     for t in trees:
-        key = {"lim_max": "max", "lim_range": "range", "lim_matching": "pattern"}[str(t.data)]
+        key = {"lim_max": "max", "lim_min": "min", "lim_range": "range", "lim_matching": "pattern"}[str(t.data)]
         if getattr(out, key) is not None:
             raise GanymedeSyntaxError(Diagnostic("error", "E000", f"`{_LIMIT_WORD[key]}` is given twice",
                                                  _pos(t), len(_LIMIT_WORD[key])))
-        if key == "max":
+        if key in ("max", "min"):
             setattr(out, key, int(float(str(t.children[0]))))
         elif key == "range":
             lo, hi = (("-" if b.data == "neg_bound" else "") + str(b.children[0]) for b in t.children)
@@ -103,7 +103,7 @@ def _limits(trees: list) -> N.Limits:
     return out
 
 
-_LIMIT_WORD = {"max": "max", "range": "in", "pattern": "matching"}
+_LIMIT_WORD = {"max": "max", "min": "min", "range": "in", "pattern": "matching"}
 
 
 def _union(t: Tree) -> list:

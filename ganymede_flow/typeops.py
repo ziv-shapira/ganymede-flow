@@ -141,8 +141,11 @@ class TypeEnv:
         out = {}
         if not lims:
             return out
+        is_list = self._is_list(self.base(name))
+        if lims.min is not None:
+            out["minItems" if is_list else "minLength"] = lims.min
         if lims.max is not None:
-            out["maxItems" if self._is_list(self.base(name)) else "maxLength"] = lims.max
+            out["maxItems" if is_list else "maxLength"] = lims.max
         if lims.range is not None:
             out["minimum"], out["maximum"] = lims.range
         if lims.pattern is not None:
@@ -163,9 +166,12 @@ class TypeEnv:
         """Raise ValidationError if `value` is outside `lims`. Only the limits that fit the value's kind apply."""
         if not lims:
             return
-        if lims.max is not None and isinstance(value, (str, list)) and len(value) > lims.max:
+        if isinstance(value, (str, list)):
             what = "characters" if isinstance(value, str) else "items"
-            raise ValidationError(f"{path}: has {len(value)} {what}, more than the limit of {lims.max}")
+            if lims.max is not None and len(value) > lims.max:
+                raise ValidationError(f"{path}: has {len(value)} {what}, more than the limit of {lims.max}")
+            if lims.min is not None and len(value) < lims.min:
+                raise ValidationError(f"{path}: has {len(value)} {what}, fewer than the minimum of {lims.min}")
         if lims.range is not None and isinstance(value, (int, float)) and not isinstance(value, bool):
             lo, hi = lims.range
             if not lo <= value <= hi:

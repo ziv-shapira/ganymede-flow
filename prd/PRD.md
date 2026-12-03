@@ -122,7 +122,7 @@ the tool*, not left to discipline:
 | R-LANG-17 | `+ - * / %` and unary `-` on two `Int`s or two `Float`s, never mixed. `Int / Int` rounds toward zero and `%` keeps the left side's sign. Dividing by zero, an `Int` outside signed 64 bits and a non-finite `Float` fail the run; `try` does not catch them. | Built |
 | R-LANG-18 | `+` joins two `Text`s; `text.of(x)` turns an `Int`, `Float`, `Bool` or variant without a payload into `Text`. No implicit conversion. | Built |
 | R-LANG-19 | `break` leaves the innermost `loop` or `for`. `break` is a keyword. | Built |
-| R-LANG-20 | Limits on types, anywhere a type is written: `Text max N`, `[T] max N`, `Int in A..B`, `Float in A..B`, `Text matching "re"`, combinable; an alias's own limits also hold. `matching` is a keyword. Regexes are limited to a subset JSON Schema and Python read the same way. | Built |
+| R-LANG-20 | Limits on types, anywhere a type is written: `Text max N`, `[T] max N`, `Text min N`, `[T] min N`, `Int in A..B`, `Float in A..B`, `Text matching "re"`, combinable; an alias's own limits also hold. `matching` and `min` are keywords. Regexes are limited to a subset JSON Schema and Python read the same way. | Built |
 | R-LANG-21 | A text after a type or a record field's type describes it; it is sent as the JSON Schema `description`. Not on single variants. | Built |
 | R-LANG-22 | Limits are checked at run time wherever a value enters a limited type: agent answers (invalid answer, retried), tool arguments and results (tool error), flow inputs (refused), and inside a flow at sub-flow arguments, `return`, typed `let`, assignment, record fields and payloads (the run fails; `try` does not catch it). Types without limits are not checked again. | Built |
 ### 5.2 Checker — spec: [language.md § Diagnostic codes](../docs/language.md#diagnostic-codes)
@@ -307,6 +307,8 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
   descriptions, so that would change the schema's shape.
 - **Limits are checked at every typed boundary at run time**, including values built inside a flow, so a
   declared limit always holds. Only types with limits are checked, so programs without them behave as before.
+- **`min N` was added** for `Text` and lists (`minLength`, `minItems`), so a field can say it is never empty;
+  `min` became a keyword like `matching`. A `min` above its `max` is E078.
 - **`for` still needs its own `max`** over a limited list. Relaxing that later would not break anything.
 - Limits go on a type name. To limit a list's items or a variant's payload, name a limited type first
   (`type Tag = Text max 20`, then `[Tag]`). `matching` became a keyword; as for `with` and `break`, the break is
@@ -344,3 +346,4 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Built P-3: R-LANG-14 to R-LANG-16 and R-CHK-7 added as Built; P-3 retired with the decisions taken. |
 | 2026-12-03 | Built P-4 with `break`: R-LANG-17 to R-LANG-19 and R-CHK-8 added as Built; P-4 and the `break` row retired with the decisions taken; §8's "no arithmetic" limit removed. |
 | 2026-12-03 | Built P-5: R-LANG-20 to R-LANG-22 and R-CHK-9 added as Built; P-5 retired with the decisions taken. |
+| 2026-12-03 | Added the `min N` limit to R-LANG-20. |

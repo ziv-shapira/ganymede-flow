@@ -15,7 +15,7 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 
 ## 0.9.1 - unreleased
 
-New language features, added to language version 1. `with`, `break` and `matching` are now keywords, `text.of`
+New language features, added to language version 1. `with`, `break`, `matching` and `min` are now keywords, `text.of`
 is a built-in name, and a tool, agent or flow can no longer have the same name as a variant that carries a payload
 (E003), so a `.gmd` file that does any of these must rename it. The journal format (1), the HTTP API (1) and
 the Python API are unchanged.
@@ -25,8 +25,8 @@ the Python API are unchanged.
   "Arithmetic" in [docs/language.md](docs/language.md).
 - **Joining text**: `"Hi " + name`, with `text.of(n)` to turn a number, `Bool` or variant into `Text`.
 - **`break`** leaves the innermost `loop` or `for` (E077 anywhere else).
-- **Limits on types**: `Text max 280`, `Int in 1..5`, `Float in 0.0..1.0`, `Text matching "^[A-Z]+$"` and
-  `[T] max 5`, anywhere a type is written. They go to the model in the JSON Schema. An agent answer outside a
+- **Limits on types**: `Text max 280`, `Text min 1` (never empty), `Int in 1..5`, `Float in 0.0..1.0`, `Text matching "^[A-Z]+$"` and
+  `[T] min 1 max 5`, anywhere a type is written. They go to the model in the JSON Schema. An agent answer outside a
   limit is retried like any invalid answer. Tool arguments and results, flow inputs, and values passed inside
   a flow are checked too. New checks: E078 (a limit that does not fit its type), E079 (a regex JSON Schema
   and Python would read differently) and E080 (a literal outside a limit). W004 now also warns about
