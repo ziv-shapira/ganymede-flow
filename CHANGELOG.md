@@ -17,7 +17,8 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 
 New language features, added to language version 1. `with`, `break`, `matching` and `min` are now keywords, `text.of`
 is a built-in name, and a tool, agent or flow can no longer have the same name as a variant that carries a payload
-(E003), so a `.gmd` file that does any of these must rename it. The journal format (1), the HTTP API (1) and
+(E003), so a `.gmd` file that does any of these must rename it. Variant names in a `type` declaration must
+now start with a lowercase letter (see the last fix below). The journal format (1), the HTTP API (1) and
 the Python API are unchanged.
 
 - **Arithmetic**: `+ - * / %` and unary `-` on two `Int`s or two `Float`s (never mixed; E076). `Int / Int`
@@ -34,6 +35,9 @@ the Python API are unchanged.
 - **Descriptions**: a text after a type or a record field's type (`summary: Text "One sentence"`) is sent to
   the model as the field's description.
 - **Fix**: in a project with imports, an error inside a record literal's field now points at the right file.
+- **Fix**: a misspelled type in a `type` declaration, such as `summary: Txet`, was silently taken as a new
+  variant called `Txet`. Capitalized names there are now always types, so it is E002 with "did you mean
+  `Text`?". Write variants in lowercase (`yes | no`, `done(Text)`).
 - **Fix**: large `Int` literals (above 2^53) are now exact; they were rounded.
 
 - **Build records and variants in a flow**: `{ summary: s, verdict: approved }` makes a record of the declared

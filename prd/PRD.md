@@ -137,6 +137,7 @@ the tool*, not left to discipline:
 | R-CHK-6 | `match` on a `try` or `human.review` value must cover both outcomes (E013); `try` with nothing to catch is E071; non-Bool operands of `and`/`or`/`not` are E072; mismatched ordering comparisons are E073. | Shipped 0.9.0 |
 | R-CHK-7 | A record literal matching no record type, or several with nothing to pick one, is E074; a field given twice is E075; a tool, agent or flow named like a payload variant is E003; `try` on building a variant is E071. | Built |
 | R-CHK-8 | Arithmetic on values the operator does not take is E076; `break` outside a loop is E077. | Built |
+| R-CHK-10 | Names in `type` bodies are checked like other types: a capitalized name must be a declared or built-in type (E002), and only lowercase names declare variants. | Built |
 | R-CHK-9 | A limit that does not fit its type is E078; a regex outside the portable subset is E079; a literal outside a limit is E080; a comparison a declared range makes impossible is W004. | Built |
 
 ### 5.3 Agents and models
@@ -347,3 +348,4 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Built P-4 with `break`: R-LANG-17 to R-LANG-19 and R-CHK-8 added as Built; P-4 and the `break` row retired with the decisions taken; §8's "no arithmetic" limit removed. |
 | 2026-12-03 | Built P-5: R-LANG-20 to R-LANG-22 and R-CHK-9 added as Built; P-5 retired with the decisions taken. |
 | 2026-12-03 | Added the `min N` limit to R-LANG-20. |
+| 2026-12-03 | Added R-CHK-10: capitalized names in `type` bodies are types, so typos are E002 instead of new variants (a break taken in language version 1 while there are no users). |

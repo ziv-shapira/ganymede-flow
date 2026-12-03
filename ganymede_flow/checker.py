@@ -112,6 +112,11 @@ def is_list(name: str) -> bool:
     return name.startswith("[") and name.endswith("]")
 
 
+def is_type_name(name: str) -> bool:
+    """Types start with a capital letter (`Text`, `Ticket`); variants with a lowercase one (`urgent`)."""
+    return name[:1].isupper()
+
+
 @dataclass
 class Var:
     type: Optional[frozenset]          # None = unknown
@@ -157,9 +162,15 @@ class Checker:
     def run(self) -> list:
         self.collect()
         for d in self.program.decls:
-            if isinstance(d, N.TypeDecl):
+            if isinstance(d, N.TypeDecl):                  # names (E002) and limits (E078, E079) in its body
                 for vs in [d.variants or []] + list((d.fields or {}).values()):
-                    self.check_limits_decl(vs)
+                    self.check_type(vs, d.pos)
+                    for v in vs:
+                        if v.payload is not None and is_type_name(v.name):
+                            self.err("E002", f"`{v.name}` starts with a capital letter, so it names a type, "
+                                             f"but a variant with a payload is declared here", d.pos, len(d.name),
+                                     help=f"variants start with a lowercase letter: "
+                                          f"`{v.name[:1].lower() + v.name[1:]}({v.payload})`")
             if isinstance(d, N.CapsDecl):
                 self.resolve(d.spec, seen=(d.name,))
             elif isinstance(d, N.ToolDecl):
@@ -222,7 +233,9 @@ class Checker:
             table[d.name] = d
 
     def _add_variant(self, v: N.Variant):
-        self.known.update(leaves(v.name))
+        # A name starting with a capital letter is a type, never a new variant: `summary: Txet` is a typo of a
+        # type (E002), not a variant called `Txet`. Declared types are known already (see `collect`).
+        self.known.update(n for n in leaves(v.name) if not is_type_name(n))
         if not is_list(v.name):
             self.variants.add(v.name)
         if v.payload:
@@ -280,11 +293,15 @@ class Checker:
 
     def check_type(self, variants, pos):
         for v in variants:
-            for n in (v.name, v.payload):
+            # with a payload, `v.name` is a variant being declared, not a type (a capital there is reported apart)
+            for n in (v.payload,) if v.payload is not None else (v.name,):
                 for leaf in leaves(n) if n else []:
                     if leaf not in self.known:
+                        lower = leaf[:1].lower() + leaf[1:]
                         self.err("E002", f"unknown type `{leaf}`", pos, len(leaf),
-                                 help=self.dym(leaf, self.known))
+                                 help=self.dym(leaf, self.known) or (
+                                     f"declare it with `type {leaf} = ...`, or for a variant write `{lower}`: "
+                                     f"variants start with a lowercase letter" if is_type_name(leaf) else None))
         self.check_limits_decl(variants)
 
     # ---------- limits ----------

@@ -126,6 +126,25 @@ flow yes(x: Text) -> Bool { return true }
             assert got == expected and type(got) is kind, (flow, arg, got)
 
 
+def test_capitalized_names_in_a_type_body_are_types():
+    """A typo of a type (`Txet`) used to become a new variant silently; capitalized names are types now."""
+    assert codes("type T = { a: Txet }") == ["E002"]
+    assert codes("type U = Nope | other") == ["E002"]
+    assert codes("type W = { tags: [Tikcet] }") == ["E002"]
+    assert codes("type V = ok | Bad(Text)") == ["E002"]
+    assert codes("type V = ok | bad(Txet)") == ["E002"]
+    # declared types (in any order), built-ins and lowercase variants are fine
+    assert codes("type X = { l: Level, xs: [Level], r: R, e: Error, u: up | down }\n"
+                 "type Level = low | high\ntype R = { n: Int }\ntype O = R | timeout") == []
+
+
+def test_an_unknown_capitalized_name_hints_at_a_lowercase_variant():
+    from ganymede_flow.checker import check
+    from ganymede_flow.parser import parse
+    (d,) = check(parse("type U = Zebra | other"))
+    assert "`zebra`" in d.help and "lowercase" in d.help
+
+
 def test_host_agents_are_reserved():
     assert "E067" in codes('agent a(x: Text) -> Text = python "m:f"\nflow f(x: Text) -> Text { return a(x) }')
 

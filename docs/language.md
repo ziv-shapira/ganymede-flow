@@ -105,6 +105,9 @@ type Levels   = [low | high]                              // a list whose items 
 - `[T]` is a list of `T`. Lists are written as literals (`[a, b]`, `[]`; see [Expressions](#expressions)),
   or come from agents, tools and the list built-ins.
 - Variant names are global within a file: `urgent` means the same variant wherever it appears.
+- **Types start with a capital letter, variants with a lowercase one.** In a `type` body, a lowercase name
+  that is not a type declares a variant (`urgency: routine | urgent`), and a capitalized name must be a
+  declared or built-in type, so a typo like `summary: Txet` is E002 rather than a new variant called `Txet`.
 - A text after the type, or after a record field's type, **describes** it. Descriptions go to the model in
   the JSON Schema and help it answer: `type Ticket = { summary: Text "One sentence" } "A support ticket"`.
   Single variants cannot have one. See [Limits and descriptions](#limits-and-descriptions).
@@ -483,7 +486,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 |---|---|
 | E000 | Syntax error. |
 | E001 | Unknown name: variable, function, tool or variant. |
-| E002 | Unknown type. |
+| E002 | Unknown type, including a capitalized name in a `type` body that is not a declared type, and a variant with a payload whose name starts with a capital letter. |
 | E003 | Duplicate declaration (type, capability set, or tool/agent/flow), a declaration of a built-in name (`human.approve`, `human.review`, `list.len`, `text.of`, …, and the type `Error`), or a tool, agent or flow with the same name as a variant that has a payload. |
 | E004 | Unknown capability set. |
 | E005 | A capability set refers to itself. |
