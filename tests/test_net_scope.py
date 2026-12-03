@@ -182,6 +182,15 @@ def test_node_checks_fetch_dns_and_udp_against_the_scope(pr):
 
 
 @needs_node
+def test_node_lookups_of_ip_addresses_are_not_checked_and_open_nothing(pr):
+    # Some Node versions look up the address a UDP socket binds to (0.0.0.0) through dns.lookup; that does no
+    # network I/O, so it must not be refused...
+    assert pr.call("jsnet:lookup", {"host": "0.0.0.0"}, LOOPBACK, lang="ts") == "allowed"
+    # ...and must not count as a lookup of an allowed name, or it would open the way to that address
+    assert pr.call("jsnet:lookupThenTcp", {"host": "127.0.0.1"}, LOCAL, lang="ts") == "denied"
+
+
+@needs_node
 def test_node_refuses_local_sockets_unless_the_network_is_unrestricted(pr):
     where = r"\\.\pipe\ganymede-test-none" if sys.platform == "win32" else "/tmp/ganymede-test-none.sock"
     assert pr.call("jsnet:local", {"where": where}, LOCAL, lang="ts") == "denied"

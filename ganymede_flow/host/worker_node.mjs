@@ -137,6 +137,10 @@ function guardLookups(target, promises) {
     const original = target[name];
     if (!LOOKUPS.test(name) || typeof original !== 'function') continue;
     target[name] = function (...args) {
+      // Looking up an address that is already an IP (dgram binding to 0.0.0.0, say) does no network I/O, so
+      // it is not checked; nor is it remembered, so it never opens the way to that address. Connecting to it
+      // is checked as usual.
+      if (name === 'lookup' && net.isIP(String(args[0] ?? ''))) return original.apply(this, args);
       checkHost(args[0]);
       if (name !== 'lookup') return original.apply(this, args);
       if (promises) return original.apply(this, args).then((r) => (remember(r), r));
