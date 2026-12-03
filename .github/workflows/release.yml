@@ -108,7 +108,7 @@ jobs:
           if-no-files-found: error
 
   # Trusted publishing: no API token is stored anywhere. PyPI trusts this workflow, in this repository, running
-  # in a given environment (set up once per project on PyPI; see README.md). Each package has its own
+  # in a given environment (set up once per project on PyPI; see CONTRIBUTING.md). Each package has its own
   # environment because PyPI allows one pending publisher per repository + workflow + environment. Add required
   # reviewers to the environments on GitHub to make every release wait for a click.
   pypi-engine:
