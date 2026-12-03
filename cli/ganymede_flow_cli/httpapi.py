@@ -6,7 +6,8 @@
     POST /runs                      admin     {"flow": "triage", "args": [...] | {...}, "file": "src/x.gmd"?}
                                               header Idempotency-Key: dedupes client retries
     GET  /runs/{id}                 admin or approver   (includes the journal's steps)
-    POST /runs/{id}/approve         admin or approver   {"approved": true | false, "reason": "..." (optional)}
+    POST /runs/{id}/approve         admin or approver   {"approved": true | false, "reason": "..." (optional),
+                                                         "value": <a changed value for a human.review> (optional)}
     POST /runs/{id}/resume          admin               {"rerun": false}
     POST /hooks/{name}              HMAC signature, no token: X-Ganymede-Timestamp: <unix seconds> and
                                               X-Ganymede-Signature: sha256=<hex of HMAC("<timestamp>." + body)>
@@ -28,6 +29,8 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 from urllib.parse import parse_qs, urlparse
+
+from ganymede_flow.effects import NO_EDIT
 
 from . import __version__
 from .serve import Service, ServiceError
@@ -251,7 +254,11 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
                 if reason is not None and not isinstance(reason, str):
                     raise ServiceError(400, "bad_request", '`reason` must be a string, e.g. {"approved": false, '
                                                            '"reason": "cite the policy"}')
-                return 202, service.approve(run_id, body["approved"], role, reason or None)
+                edit = body.get("value", NO_EDIT)          # `human.review`: approve with a changed value
+                if edit is not NO_EDIT and not body["approved"]:
+                    raise ServiceError(400, "bad_request", '`value` approves a review with a changed value, so it '
+                                                           'needs "approved": true')
+                return 202, service.approve(run_id, body["approved"], role, reason or None, edit)
             if path.endswith("/resume"):
                 body = self._json_body()
                 return 202, service.resume(run_id, role, bool(body.get("rerun", False)))

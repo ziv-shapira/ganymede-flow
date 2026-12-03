@@ -44,7 +44,9 @@ A step's `status` is `started`, `ok`, `error` (it may be retried on resume), `pe
 `breach` (a budget stopped it; replay raises the same breach) or `caught`: the step failed
 inside a `try`, and the failure the flow saw (`{"kind", "message"}`, in `error`) is raised again on replay, so a
 resumed run takes the same path. A human decision's output is `{"approved", "source"}`, plus `"reason"` when a
-rejection gave one.
+rejection gave one, and `"edited": true` with the new `"value"` when a `human.review` was approved with an edit.
+A `human.review` step's input is `{"value", "type"}`: the type an edit must fit (null when the value cannot be
+edited), so an edit can be checked before the run continues.
 
 Neither `caught` nor `reason` is a format change: no table changed. A `caught` step only appears in a run whose
 source uses `try`, which a `gmd` older than 0.9.0 cannot parse, so it never resumes such a run; an older `gmd`

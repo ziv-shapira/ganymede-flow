@@ -61,7 +61,7 @@ What a version promises:
   (`30s`, `5min`, `60k`).
 - **Keywords**: `import type caps tool agent flow needs idempotent uses tools model within grants let mut if else
   match loop for in max par on_exceed return fail break await effect true false and or not try with
-  matching min`. Keywords cannot be
+  matching min memory`. Keywords cannot be
   used as names.
 
 ## Declarations
@@ -165,11 +165,25 @@ agent coder(plan: Plan) -> Diff
   - `uses CAPS`: the authority the agent holds.
   - `tools [a, b]`: the tools the model may call.
   - `model NAME`: a model alias (`fast`, `large`, `default`, or any alias in `[models]`) or a model id.
+  - `memory N`: the agent remembers its last `N` questions and answers in this run (see below).
   - `within { ... }`: a budget.
 - `= python "module:function"` in place of the prompt is reserved for agents written in host code, which
   language 1 does not have (E067). Put host code in a `tool` and call that instead.
 - The model's answer must match the return type. Invalid answers are retried (`[run] max_retries`) and then
   fail the run.
+- **Memory.** Without `memory`, every call starts a new conversation. With `memory N`, every call of the agent
+  in the same run, from any flow, continues one conversation: the model sees the agent's last `N` questions
+  (its prompt, filled in) and answers before the new question. Only finished calls are remembered, as the
+  question and the final answer (a structured answer as JSON). Tool calls, tool results and invalid answers
+  that were retried are not. `N` must be at least 1 (E085). Each run starts with empty memory, and a resumed
+  run rebuilds it from the calls it replays. Calls running at the same time would race to add to one
+  conversation, so a memory agent cannot be called inside `par` or `par for`, even through a flow (E084).
+
+  ```
+  agent tutor(question: Text) -> Text
+    memory 10
+    { "Answer the student's question: {question}" }
+  ```
 
 ### `flow`
 
@@ -237,7 +251,8 @@ hides the old one from there on (shadowing).
 | `text.of(x)` | `Text`. `x` is an `Int`, `Float`, `Bool` or a variant without a payload (E012). |
 | `( e )` | the type of `e`. For grouping: `(a or b) and c`. |
 | `try f(...)` | `ok(T) \| failed(Error)`, where `T` is what `f` returns. See [below](#recoverable-failures-and-reviews). |
-| `human.review(value)` | `approved \| rejected(Text)` |
+| `par for x in xs max N { e }` | a list of the type of `e`: `e` once per item of the list `xs`, in parallel, in the list's order. `max N` is required (E020). See [Run-time behaviour](#run-time-behaviour). |
+| `human.review(value)` | `approved \| edited(T) \| rejected(Text)`, where `T` is the type of `value` |
 
 **Precedence**, loosest first: `or`, then `and`, then `not`, then the comparisons (`==` `!=` `<`
 `<=` `>` `>=`), then `+` `-`, then `*` `/` `%`, then unary `-`, then field access and indexing. Operators
@@ -378,8 +393,9 @@ handle these as values instead, and `match` makes sure it handles every case.
 ### `human.review`
 
 ```
-match await human.review(draft) {           // approved | rejected(Text)
+match await human.review(draft) {           // approved | edited(Text) | rejected(Text)
   approved       => return draft
+  edited(better) => return better            // the person changed it and approved their version
   rejected(note) => feedback = note          // the person's reason, or "" if they gave none
 }
 ```
@@ -388,6 +404,15 @@ match await human.review(draft) {           // approved | rejected(Text)
 - A rejection does **not** fail the run: the flow gets `rejected(reason)`. A reason is given with
   `gmd resume RUN --reject "reason"`, `POST /runs/RUN/approve {"approved": false, "reason": "..."}`,
   `Project.resume(run, approve=False, reason="...")`, or typed at the console prompt.
+- The person may instead **approve a changed value**: the flow gets `edited(value)`, where `value` has the
+  type of the value under review, so a `match` must handle it (E013). An edit is given with
+  `gmd resume RUN --edit VALUE` (or `--edit-file FILE`), `POST /runs/RUN/approve {"approved": true, "value": ...}`,
+  `Project.resume(run, edit=...)`, or by answering `e` at the console prompt. For a `Text` value the edit is the
+  text itself; for anything else it is JSON, as an agent would answer.
+- An edit must fit the reviewed value's type, including its limits: the declared type when the value is a
+  typed binding or field (`let d: Draft = ...`), else the value's own type. An edit that does not fit is refused
+  before the run continues, and the run keeps waiting; the console asks again. Only `human.review` takes an
+  edit.
 - `human.approve` keeps its meaning: a rejection fails the run (or, inside `try`, is caught as `declined`).
 
 ### `try`
@@ -479,9 +504,17 @@ capabilities its caller holds, with scopes checked against the actual `path` arg
 - **`loop max N`** runs its body up to `N` times. Falling out of the loop continues with the next statement.
 - **`for x in xs max N`** checks the list's length first: more than `N` items fails the run before any item is
   processed. `gmd estimate` and budget checks count `N` iterations, so `max` is what bounds cost.
-- **`par`** runs every binding to completion, or until it suspends or fails, before continuing. If several
-  fail, the lowest-numbered branch's error is the one reported, so the outcome never depends on timing.
+- **`par`** runs its bindings at the same time, at most `[run] max_parallel` (default 8) at once, starting
+  them in order. Once a branch fails, branches not started yet are skipped; the others run until they finish,
+  suspend or fail. Then the lowest-numbered branch's error is the one reported: every branch before it has
+  run, so the outcome never depends on timing. A branch waiting for a person does not stop the others.
   Branches read the enclosing scope and cannot see each other's results.
+- **`par for x in xs max N { e }`** checks the list's length first, like `for`. Then it evaluates `e` once per
+  item, as the branches of a `par`, and gives the list of results in the list's order. `e` is one expression;
+  for several steps, call a flow. To keep going when an item fails, write `try` in it:
+  `par for t in tickets max 20 { try summarize(t) }` gives a list of `ok(Summary) | failed(Error)`. Each item's
+  steps are journaled under the `par for`, so a resumed run replays them whatever order they finished in.
+  `gmd estimate` counts `N` items, and time in rounds of `max_parallel`.
 - **Journaling**: every model call, tool call and human decision is recorded. On resume, recorded steps are
   replayed rather than re-run, so a flow must not depend on anything outside those steps.
 
@@ -504,7 +537,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E015 | Assignment to a binding not declared `mut`. |
 | E017 | A `match` arm names a variant the value can never be. |
 | E018 | Unknown record field, in a flow or in a prompt's `{name.field}`. |
-| E020 | `loop` or `for` without `max N`. |
+| E020 | `loop`, `for` or `par for` without `max N`. |
 | E031 | A tool needs a capability its agent's `uses` does not cover. |
 | E032 | An agent needs a capability the flow does not grant. |
 | E033 | A sub-flow needs a capability the calling flow does not grant. |
@@ -533,6 +566,8 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E081 | A type that contains itself, directly or through other types. |
 | E082 | A `match` arm binds a payload (`low(x)`, `_(x)`) that the variant does not have. |
 | E083 | A type name that does not start with a capital letter. |
+| E084 | An agent with `memory` called inside `par` or `par for`, directly or through a flow. |
+| E085 | `memory 0`: an agent must remember at least 1 exchange. |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true, because of the types or a declared range (`priority > 5` with `priority: Int in 1..5`). |
 | W005 | A `match` arm that never runs: it comes after `_`, or names a variant an earlier arm matches. |

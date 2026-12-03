@@ -116,6 +116,7 @@ the tool*, not left to discipline:
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
 | R-LANG-13 | `human.review(value)` returns `approved \| rejected(Text)`; a rejection, with the person's reason, is a value rather than a failure. | Shipped 0.9.0 |
+| R-LANG-24 | `human.review(value: T)` returns `approved \| edited(T) \| rejected(Text)`: the reviewer may approve a changed value. The edit must fit `T`, limits included (the declared type of a typed binding or field); one that does not is refused before the run continues, which keeps waiting. Edits come from the console (`e`), `gmd resume --edit` / `--edit-file` (plain text for `Text`, JSON otherwise), `POST /runs/{id}/approve {"approved": true, "value": ...}` (400 `invalid_edit`) and `Project.resume(..., edit=...)`. Additive for the HTTP API and the journal format. | Built |
 | R-LANG-14 | Record literals `{ field: value, ... }` take the one declared record type with exactly those fields; when several have them, the destination (declared `let`, assigned variable, parameter, `return`, enclosing field) picks. `{ r with field: value }` copies a record with fields replaced. `with` is a keyword. | Built |
 | R-LANG-15 | `name(value)` builds a declared variant with a payload. | Built |
 | R-LANG-16 | A record going into a union with other members (`Diff \| Abort`) takes the union's tagged form at run time, whether it came from a literal or an agent, so a caller's `match` works on it. | Built |
@@ -125,6 +126,7 @@ the tool*, not left to discipline:
 | R-LANG-20 | Limits on types, anywhere a type is written: `Text max N`, `[T] max N`, `Text min N`, `[T] min N`, `Int in A..B`, `Float in A..B`, `Text matching "re"`, combinable; an alias's own limits also hold. `matching` and `min` are keywords. Regexes are limited to a subset JSON Schema and Python read the same way. | Built |
 | R-LANG-21 | A text after a type or a record field's type describes it; it is sent as the JSON Schema `description`. Not on single variants. | Built |
 | R-LANG-22 | Limits are checked at run time wherever a value enters a limited type: agent answers (invalid answer, retried), tool arguments and results (tool error), flow inputs (refused), and inside a flow at sub-flow arguments, `return`, typed `let`, assignment, record fields and payloads (the run fails; `try` does not catch it). Types without limits are not checked again. | Built |
+| R-LANG-23 | `par for x in xs max N { e }` evaluates the expression `e` once per item of a list, in parallel, and gives the list of results in the list's order. `max N` is required (E020); a longer list fails the run before any item starts. | Built |
 ### 5.2 Checker — spec: [language.md § Diagnostic codes](../docs/language.md#diagnostic-codes)
 
 | ID | Requirement | Status |
@@ -152,6 +154,7 @@ the tool*, not left to discipline:
 | R-AGT-2 | Model selection by alias (`fast`, `large`, `default`, or `[models]` aliases) or by id. | Shipped 0.8.0 |
 | R-AGT-3 | Agents may call declared tools (`tools [...]`) within their `uses` authority. | Shipped 0.8.0 |
 | R-AGT-4 | Mock mode: replay a recorded model script (`--mock mock.json`) so flows run with no API key. | Shipped 0.8.0 |
+| R-AGT-5 | `memory N` on an agent: every call of it in a run continues one conversation that holds its last N questions and final answers. Resume rebuilds it from replayed steps, with no journal format change. `memory` is a keyword; N ≥ 1 (E085); a memory agent cannot be called inside `par` or `par for` (E084). | Built |
 
 ### 5.4 Tools and sandbox — spec: [security.md](../docs/security.md)
 
@@ -182,6 +185,7 @@ the tool*, not left to discipline:
 | R-RUN-4 | Each run records its engine version and language version; resume refuses a language version it cannot run. | Shipped 0.8.0 |
 | R-RUN-5 | Journal format is versioned; older formats are backed up and migrated forward atomically; newer formats are refused without modification. | Shipped 0.8.0 |
 | R-RUN-6 | `par` is deterministic in outcome: with several failures, the lowest-numbered branch's error is reported. | Shipped 0.8.0 |
+| R-RUN-8 | `par` branches and `par for` items run at most `[run] max_parallel` (default 8) at a time, starting in order. Once one fails, those not started are skipped; R-RUN-6 still holds. Each item's steps are journaled under the `par for`, so resume replays them. | Built |
 | R-RUN-7 | A failure caught by `try` is journaled as the step's outcome (`caught`) and replayed on resume, so the flow takes the same path. A rejection's reason is journaled with the decision. Neither changes the journal format. | Shipped 0.9.0 |
 
 ### 5.7 Command line (`gmd`)
@@ -267,8 +271,8 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~P-3~~ Record and payload-variant literals | Built | Retired; see §5 (R-LANG-14 to R-LANG-16, R-CHK-7) and the decisions below. |
 | ~~P-4~~ Arithmetic, text concatenation and `break` | Built | Retired; see §5 (R-LANG-17 to R-LANG-19, R-CHK-8) and the decisions below. |
 | ~~P-5~~ Limits and descriptions on types | Built | Retired; see §5 (R-LANG-20 to R-LANG-22, R-CHK-9) and the decisions below. |
-| `par for` fan-out over a list | Proposed | Deferred: complicates budget estimates and deterministic replay. |
-| Multi-turn agent memory | Proposed | Deferred: needs a journal and replay design. |
+| ~~`par for` fan-out over a list~~ | Built | Moved to §5 (R-LANG-23, R-RUN-8); see the decisions below. |
+| ~~Multi-turn agent memory~~ | Built | Moved to §5 (R-AGT-5); see the decisions below. |
 | Run-time enforcement for capability kinds beyond `fs`, `net`, `shell` | Proposed | Security review finding 8. |
 | Network scoping for TypeScript tools | Proposed | Depends on Node's permission model (finding 9). |
 | Publish the VS Code extension to the Marketplace | Proposed | Currently only attached to GitHub releases. |
@@ -302,6 +306,34 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
   are run-time errors that `try` does not catch, like an index out of range.
 - Text literals in flows did **not** gain `{name}` interpolation: `"{x}"` already means those characters,
   so interpolation would change the meaning of valid programs.
+
+### Decisions taken for agent memory (now R-AGT-5)
+
+- **Memory belongs to an agent within one run**, declared with `memory N`, rather than a conversation value
+  passed between calls (that needs calls returning two values) or memory reset per flow call. Sub-flows share
+  it.
+- **The last N exchanges are kept**, and N is required, so `gmd estimate` can bound the extra input
+  (N × (input_tokens + max_tokens) per model call).
+- **Only the question and the final answer are remembered**, not tool calls or retried answers. Both come
+  from the step's journaled input and output, so a resumed run rebuilds memory from replayed steps and the
+  journal format is unchanged. A failed call, caught by `try` or not, adds nothing.
+- **A memory agent inside `par` or `par for` is E084**, even through a called flow, because parallel calls
+  would make what each saw depend on timing.
+- `memory` became a keyword; as before, the break is taken in language version 1 and noted in the CHANGELOG.
+
+### Decisions taken for `par for` (now R-LANG-23, R-RUN-8)
+
+- **The body is one expression**, and `par for` is an expression giving a list, rather than a block with
+  `return` or a statement without a result. For several steps, call a flow. Branches cannot assign to
+  shared variables, so items cannot interfere, as in `par`.
+- **`[run] max_parallel` in `ganymede.toml` (default 8)** limits how many items run at once, rather than a
+  number in the syntax or no limit. It applies to `par` too, which used to start every branch at once.
+  Results and the journal do not depend on it.
+- **A failure behaves as in `par`**: items start in order; after a failure, items not started are skipped,
+  started ones finish, and the lowest-numbered failure is raised, so the outcome never depends on timing.
+  `try` in the body keeps each item's failure as a value. A suspended item does not stop the others.
+- The two deferral reasons turned out small: the estimate counts `max N` items (time in rounds of
+  `max_parallel`), and replay reuses `par`'s structural step ids, one branch per item.
 
 ### Decisions taken for P-5 (retired; now R-LANG-20 to R-LANG-22, R-CHK-9)
 
@@ -338,7 +370,21 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
   change (a `gmd` older than 0.9.0 cannot parse `try`, so it never resumes such a run).
 - **`human.review` asks for a reason at the console** on rejection; `human.approve` does not, so its
   console behaviour is unchanged.
-- Still open: should `human.review` allow an edited value back (`approved(T)`)?
+- ~~Still open: should `human.review` allow an edited value back (`approved(T)`)?~~ Answered in 0.11.0; see the
+  decisions for review edits below (R-LANG-24).
+
+### Decisions taken for review edits (now R-LANG-24)
+
+- **A third variant, `edited(T)`**, rather than `approved(T)` on every approval or a separate built-in. A
+  `match` must handle it (E013), so an edit is never silently dropped; matches without `_` had to add the arm,
+  a break taken in language version 1 and noted in the CHANGELOG.
+- **A `Text` edit is the text itself; anything else is JSON**, on the CLI and at the console. The HTTP API
+  and Python take the value as JSON / a Python value.
+- **The console offers approve / edit / reject**, and asks again when an edit does not fit.
+- **A bad edit is refused and the run keeps waiting** (CLI error, HTTP 400 `invalid_edit`,
+  `GanymedeUsageError`), rather than failing the run. To check it before the run continues, the review step's
+  journaled input keeps the type an edit must fit; an edit applies only to the review step it was checked
+  against.
 
 ## 10. Change log of this document
 
@@ -354,3 +400,6 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Added the `min N` limit to R-LANG-20. |
 | 2026-12-03 | Added R-CHK-10: capitalized names in `type` bodies are types, so typos are E002 instead of new variants (a break taken in language version 1 while there are no users). |
 | 2026-12-03 | Review of the spec against the code and tests: added R-CHK-11 to R-CHK-14 (duplicates, recursive types, `match` bindings and unreachable arms, prompt fields), all Built. |
+| 2026-12-03 | Built `par for`: R-LANG-23 and R-RUN-8 added as Built, the §9 row retired with the decisions taken. |
+| 2026-12-03 | Built agent memory: R-AGT-5 added as Built, the §9 row retired with the decisions taken. |
+| 2026-12-03 | Built review edits: R-LANG-24 added as Built, answering the question left open for P-1, with the decisions taken. |

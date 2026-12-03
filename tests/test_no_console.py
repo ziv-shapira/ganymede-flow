@@ -19,7 +19,7 @@ from ganymede_flow.trace import Tracer  # noqa: E402
 
 REVIEW = """
 flow f(x: Text) -> Text {
-  match human.review(x) { approved => return x  rejected(why) => return why }
+  match human.review(x) { approved => return x  edited(y) => return y  rejected(why) => return why }
 }
 """
 

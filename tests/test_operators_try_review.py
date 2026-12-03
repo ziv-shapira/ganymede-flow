@@ -196,7 +196,7 @@ flow f(m: Text) -> Text {
   let verdict = human.review(m)
   match r {
     ok(t) => return "ok"
-    failed(e) => { match verdict { approved => return e.message  rejected(why) => return why } }
+    failed(e) => { match verdict { approved => return e.message  edited(v) => return v  rejected(why) => return why } }
   }
 }
 """
@@ -222,6 +222,7 @@ flow write_doc(spec: Text) -> Text within { calls: 20 } {
     let draft = writer(spec, feedback)
     match await human.review(draft) {
       approved       => return draft
+      edited(better) => return better
       rejected(note) => feedback = note
     }
   }

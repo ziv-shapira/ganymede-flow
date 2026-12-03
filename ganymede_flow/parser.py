@@ -169,6 +169,8 @@ def _decl(t: Tree):
                 a.tools = [str(n) for n in x.children]
             elif d == "model_clause":
                 a.model = str(x.children[0])
+            elif d == "memory_clause":
+                a.memory = int(float(str(x.children[0])))
             elif d == "within_clause":
                 a.budget = _budget(x.children[0])
             elif d == "prompt_body":
@@ -276,6 +278,8 @@ def _expr(t: Tree):
         return N.Neg(_expr(c[0]), p)
     if k == "try_call":
         return N.Try(_expr(c[0]), p)
+    if k == "par_for":
+        return N.ParFor(str(c[0]), _expr(c[1]), int(float(str(c[2]))), _expr(c[3]), p)
     if k == "record_lit":
         return N.RecordLit([_record_field(x) for x in c], None, p)
     if k == "record_with":
@@ -325,6 +329,11 @@ def _syntax_diag(e: UnexpectedInput, source: str) -> Diagnostic:
         return Diagnostic("error", "E020", "`loop` requires an explicit bound",
                           N.Pos(line, text.index("loop") + 1), 4,
                           help="write `loop max N { ... }`")
+    m = re.search(r"\bpar\s+for\b", text)
+    if m and not re.search(r"\bmax\s+[0-9]", text[m.start():]):
+        return Diagnostic("error", "E020", "`par for` requires an explicit bound",
+                          N.Pos(line, m.start() + 1), 7,
+                          help="write `par for item in items max N { ... }`; a longer list fails the run")
     if re.match(r"\s*for\b", text) and not re.search(r"\bmax\s+[0-9]", text):
         return Diagnostic("error", "E020", "`for` requires an explicit bound",
                           N.Pos(line, text.index("for") + 1), 3,

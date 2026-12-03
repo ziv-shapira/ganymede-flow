@@ -13,6 +13,36 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 0.11.0 - 2026-12-03
+
+New language features, added to language version 1. `memory` is now a keyword, so a `.gmd` file that uses it as
+a name must rename it, and a `match` on `human.review(...)` without a `_` arm must add an `edited(x)` arm (E013).
+The journal format (1) and the HTTP API (1) are unchanged; their additions are optional. The Python API gains
+an optional `edit=` on `resume`.
+
+- **Reviewers can edit**: `human.review(draft)` now returns `approved | edited(T) | rejected(Text)`, so a
+  person can approve their own changed version and the flow gets `edited(value)`. Edit at the console (`e`),
+  with `gmd resume RUN --edit "new text"` (JSON for non-`Text` values, or `--edit-file FILE`),
+  `{"approved": true, "value": ...}` on `POST /runs/RUN/approve`, or `resume(..., edit=value)`. The edit must
+  fit the reviewed value's type and limits; one that does not is refused and the run keeps waiting (HTTP 400
+  `invalid_edit`).
+
+- **Agents that remember**: `agent tutor(q: Text) -> Text memory 10 { "..." }` makes every call of `tutor` in
+  a run continue one conversation, so the model sees its last 10 questions and answers. Only finished calls
+  are remembered, as the question and the final answer; tool calls and retried answers are not. A resumed run
+  rebuilds the memory from the journal. A memory agent cannot be called inside `par` or `par for` (E084), and
+  `memory 0` is E085. `gmd estimate` counts the extra input.
+
+- **`par for`**: `let summaries = par for t in tickets max 20 { summarize(t) }` runs the body once per item of a
+  list, in parallel, and gives back the list of results in the list's order. The body is one expression; for
+  more steps, call a flow. As with `for`, `max N` is required (E020) and a longer list fails the run before
+  any item starts. If an item fails, items not started yet are skipped and the run fails with the first
+  failing item's error; write `try` in the body (`{ try summarize(t) }`) to keep each item's failure as a
+  value instead. A resumed run replays each item's steps, whatever order they finished in.
+- **`[run] max_parallel`** in `ganymede.toml` (default 8) limits how many `par` branches and `par for` items
+  run at the same time, to stay within provider rate limits. `par` used to start every branch at once.
+  `gmd estimate` takes it into account for time.
+
 ## 0.10.0 - 2026-12-03
 
 New language features, added to language version 1. `with`, `break`, `matching` and `min` are now keywords, `text.of`

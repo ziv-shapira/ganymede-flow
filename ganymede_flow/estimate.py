@@ -10,10 +10,12 @@ How statements combine
     sequence          add
     if / match        the most expensive branch
     loop max N        N x the body
-    par               calls, tokens and cost add up; time is the slowest branch
+    par               calls, tokens and cost add up; time is the slowest branch, once per `max_parallel` branches
+    par for ... max N N x the body for calls, tokens and cost; time as for `par` with N branches
     within { ... }    the body is capped by its own budget (a hard cap), then the on_exceed handler is added
     sub-flow          its body, capped by its own budget if it has one
     human.approve     free (and waiting for a person is not counted as running time)
+    memory N          each model call of that agent also carries N earlier questions and answers as input
 """
 from __future__ import annotations
 
@@ -34,6 +36,7 @@ class EstimateConfig:
     max_tokens: int = 4096
     max_rounds: int = 8
     max_retries: int = 2
+    max_parallel: int = 8             # `par` branches / `par for` items at once: only affects time
     # these are assumptions about your data and tools ([estimate] in ganymede.toml)
     input_tokens: int = 4000          # fresh context per model call (prompt + interpolated values)
     tool_result_tokens: int = 1000    # what one tool result adds to the conversation
@@ -122,7 +125,8 @@ class Estimator:
         else:
             calls = min(c.max_rounds, 1 + c.max_retries)
         growth = c.max_tokens + (c.tool_result_tokens * c.tools_per_round if a.tools else 0)
-        tin = sum(c.input_tokens + k * growth for k in range(calls))
+        remembered = (a.memory or 0) * (c.input_tokens + c.max_tokens)   # `memory N`: N earlier exchanges
+        tin = sum(c.input_tokens + remembered + k * growth for k in range(calls))
         tout = calls * c.max_tokens
         ms = calls * c.model_seconds * 1000 + (calls * c.tools_per_round * c.tool_seconds * 1000 if a.tools else 0)
         model = self.model_of(a)
@@ -180,7 +184,7 @@ class Estimator:
             total = ZERO
             for let in s.lets:
                 total = total.par(self.expr(let.value, stack))
-            return total
+            return self.waves(total, len(s.lets))
         if isinstance(s, N.Within):
             body = sub(s.body).capped(parse_budget(s.budget)[0])
             return body + (sub(s.on_exceed) if s.on_exceed else ZERO)
@@ -195,6 +199,9 @@ class Estimator:
             return self.expr(e.operand, stack)
         if isinstance(e, N.Try):                            # catching a failure never adds calls
             return self.expr(e.call, stack)
+        if isinstance(e, N.ParFor):                         # at most `max` items, or the run fails before any
+            body = self.expr(e.body, stack)
+            return self.expr(e.items, stack) + self.waves(body.times(e.max), e.max, body.ms)
         if isinstance(e, (N.ListLit, N.Index, N.Field, N.RecordLit)):
             parts = (e.items if isinstance(e, N.ListLit) else
                      [e.target, e.index] if isinstance(e, N.Index) else
@@ -218,6 +225,12 @@ class Estimator:
             return total + self.flow(decl, cap=True, _stack=stack)
         return total                                  # human.approve and unknown names
 
+    def waves(self, total: Est, n: int, slowest: Optional[int] = None) -> Est:
+        """`n` branches run `max_parallel` at a time: the time is that many rounds of the slowest branch."""
+        slowest = total.ms if slowest is None else slowest
+        rounds = -(-n // max(1, self.cfg.max_parallel))
+        return replace(total, ms=slowest * max(1, rounds))
+
     @staticmethod
     def label(s) -> str:
         def what(e):
@@ -225,6 +238,8 @@ class Estimator:
                 return "try " + what(e.call)
             if isinstance(e, N.Call):
                 return f"{e.name}(…)"
+            if isinstance(e, N.ParFor):
+                return f"par for {e.name} in … max {e.max} {{ {what(e.body)} }}"
             return getattr(e, "name", "…") if isinstance(e, N.Ident) else "…"
         if isinstance(s, N.Let):
             return f"let {'mut ' if s.mut else ''}{s.name} = {what(s.value)}"

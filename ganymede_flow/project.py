@@ -9,6 +9,7 @@
     max_tokens = 4096                   # output tokens allowed per model call
     max_rounds = 8                      # model calls one agent may make
     max_retries = 2                     # validation retries per agent
+    max_parallel = 8                    # `par` branches and `par for` items running at the same time
 
     [models]                            # aliases for `model fast` / `model large` in .gmd files
     default = "claude-sonnet-5-5"
@@ -66,7 +67,7 @@ from .errors import GanymedeError
 MANIFEST_NAME = "ganymede.toml"
 LANGUAGE_VERSIONS = ("1",)               # language versions this engine can check and run (docs/language.md)
 LANGUAGE_DEFAULT = "1"                  # what a project without `language`, or a lone .gmd file, is written in
-RUN_LIMITS = ("max_tokens", "max_rounds", "max_retries")
+RUN_LIMITS = ("max_tokens", "max_rounds", "max_retries", "max_parallel")
 ESTIMATE_KEYS = ("input_tokens", "tool_result_tokens", "tools_per_round", "model_seconds", "tool_seconds")
 SERVE_KEYS = {"host", "port", "max_concurrent_runs", "resume_interrupted", "token_env", "approver_token_env",
               "max_body_bytes", "hooks", "schedules"}
@@ -128,7 +129,7 @@ class Manifest:
     host_env: list = field(default_factory=list)
     serve: ServeConfig = field(default_factory=ServeConfig)
     prices: dict = field(default_factory=dict)        # model id -> Price
-    run_limits: dict = field(default_factory=dict)    # max_tokens / max_rounds / max_retries
+    run_limits: dict = field(default_factory=dict)    # max_tokens / max_rounds / max_retries / max_parallel
     estimate: dict = field(default_factory=dict)      # assumptions for `gmd estimate`
     warnings: list = field(default_factory=list)
 

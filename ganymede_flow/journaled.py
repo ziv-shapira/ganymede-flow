@@ -29,8 +29,9 @@ import time
 from contextlib import ExitStack, contextmanager
 from typing import Any, Optional
 
-from .effects import Effects, LiveEffects, NoOneThere, declined_message
-from .errors import AmbiguousEffect, BudgetExceeded, FlowFail, RecordedFailure, ReplayMismatch, Suspended, failure_of
+from .effects import NO_EDIT, Effects, LiveEffects, NoOneThere, declined_message, review_verdict
+from .errors import (AmbiguousEffect, BudgetExceeded, FlowFail, RecordedFailure, ReplayMismatch, RuntimeFlowError,
+                     Suspended, failure_of)
 from .journal import Journal, digest, loads
 from .trace import Tracer
 
@@ -38,12 +39,14 @@ from .trace import Tracer
 class JournaledEffects(Effects):
     def __init__(self, inner: LiveEffects, journal: Journal, run_id: str, tracer: Tracer, *,
                  rerun: bool = False, decision: Optional[bool] = None, decision_source: str = "resume flag",
-                 reason: Optional[str] = None):
+                 reason: Optional[str] = None, edit: Any = NO_EDIT, edit_step: Optional[str] = None):
         self.inner, self.j, self.run_id, self.tracer = inner, journal, run_id, tracer
         self.rerun = rerun                  # allow re-executing tool calls that may have run already
         self.decision = decision            # True/False from `resume --approve/--reject`, else None
         self.decision_source = decision_source   # who decided, recorded with the decision (audit)
         self.reason = reason                # why, for a rejection (recorded; `human.review` returns it)
+        self.edit = edit                    # a reviewer's changed value (JSON) from resume, already checked...
+        self.edit_step = edit_step          # ...for this pending review step (other pending steps just get `decision`)
         self.interp = None                  # set by the runner; used to label steps with their flow
         self.replayed = 0
         self._tl = threading.local()        # per-thread step counter and current step (par branches)
@@ -186,7 +189,9 @@ class JournaledEffects(Effects):
         if p["caught"]:
             self._raise_caught(p)
         if p["done"]:
-            return self._replay(p)
+            value = self._replay(p)
+            self.inner.remember(agent, args, value)      # `memory N`: rebuilt exactly as the live call kept it
+            return value
         return self._run(p, lambda: self.inner.call_agent(agent, args))
 
     def call_tool(self, tool, args: dict, held=None, holder: str = "flow") -> Any:
@@ -200,48 +205,60 @@ class JournaledEffects(Effects):
         return self._run(p, lambda: self.inner.call_tool(tool, args, held, holder))
 
     def human_approve(self, value: Any) -> None:
-        approved, reason = self._decide("human.approve", value)
+        approved, reason, _ = self._decide("human.approve", value)
         if not approved:
             raise FlowFail(declined_message(reason), kind="declined")
 
-    def human_review(self, value: Any) -> tuple:
-        return self._decide("human.review", value)
+    def human_review(self, value: Any, edit=None) -> tuple:
+        return review_verdict(*self._decide("human.review", value, edit))
 
-    def _decide(self, name: str, value: Any) -> tuple:
-        """A person's decision on `value`: (approved, reason), journaled, replayed, or waited for."""
-        p = self._prepare("human", name, {"value": value})
+    def _decide(self, name: str, value: Any, edit=None) -> tuple:
+        """A person's decision on `value`: (approved, reason, edited), journaled, replayed, or waited for.
+        `edited` is NO_EDIT unless a `human.review` reviewer sent back a changed value (checked against
+        `edit`). The step's input keeps the type an edit must fit, so `gmd resume --edit` and the APIs can
+        check an edit before the run continues (see `check_edit`)."""
+        review = name == "human.review"
+        p = self._prepare("human", name, {"value": value, "type": edit.spec if edit else None} if review
+                          else {"value": value})
         if p["done"]:
             out = loads(p["row"]["output"])
-            self._replay(p, shown="approved" if out["approved"] else "rejected")
-            return bool(out["approved"]), out.get("reason")
+            edited = out["value"] if out.get("edited") else NO_EDIT
+            self._replay(p, shown="edited" if edited is not NO_EDIT else "approved" if out["approved"] else "rejected")
+            return bool(out["approved"]), out.get("reason"), edited
 
         inner, row = self.inner, p["row"]
-        reason = None
+        reason, edited = None, NO_EDIT
         if inner.auto_yes:
             approved, source = True, "auto (--yes)"
         elif row is not None and row["status"] == "pending" and self.decision is not None:
             approved, source = self.decision, self.decision_source
             reason = None if approved else self.reason
+            if approved and review and self.edit is not NO_EDIT and p["step"] == self.edit_step:
+                if edit is None:            # check_edit refuses this before the run continues
+                    raise RuntimeFlowError("this value cannot be edited")
+                edited = edit.check(self.edit)
         else:
             answer = None
             if inner.interactive:
                 with self._prompt_lock:     # one question at a time, even from parallel branches
                     try:
-                        answer = inner.ask_person(value, ask_reason=name == "human.review")
+                        answer = inner.ask_person(value, ask_reason=review, edit=edit if review else None)
                     except NoOneThere:      # stdin claimed a console but gave no answer (e.g. NUL on Windows)
                         inner.interactive = False
             if answer is None:              # nobody to ask: wait for a decision from resume / the API
                 self.j.pend(self.run_id, p["step"], "human", name, self._flow(), p["hash"], p["input"])
                 raise Suspended(self.run_id, p["step"], value)
-            (approved, reason), source = answer, "prompt"
+            (approved, reason, edited), source = answer, "prompt"
 
         out = {"approved": approved, "source": source}
         if reason:
             out["reason"] = reason
+        if edited is not NO_EDIT:
+            out["edited"], out["value"] = True, edited
         self.j.record(self.run_id, p["step"], "human", name, self._flow(), p["hash"], p["input"], out)
-        self.tracer.note(f"{name} → {'approved' if approved else 'rejected'} · {source}"
-                         + (f" · {reason}" if reason else ""))
-        return approved, reason
+        what = "edited" if edited is not NO_EDIT else "approved" if approved else "rejected"
+        self.tracer.note(f"{name} → {what} · {source}" + (f" · {reason}" if reason else ""))
+        return approved, reason, edited
 
     # ------------------------------------------------------------------ recorder (used by LiveEffects)
     def _cur(self) -> str:

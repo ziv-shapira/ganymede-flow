@@ -41,7 +41,7 @@ from typing import Optional
 from . import nodes as N
 from .budget import parse_budget
 from .diagnostics import Diagnostic
-from .typeops import TypeEnv, regex_problem
+from .typeops import TypeEnv, regex_problem, variants_to_json
 
 PRIMITIVES = {"Text", "Int", "Float", "Bool", "Unit"}
 BOOL, INT, FLOAT = frozenset({"Bool"}), frozenset({"Int"}), frozenset({"Float"})
@@ -568,6 +568,9 @@ class Checker:
     def check_agent(self, a: N.AgentDecl):
         self.check_sig(a)
         self.check_budget(a.budget, a.pos)
+        if a.memory is not None and a.memory < 1:
+            self.err("E085", f"agent `{a.name}` has `memory {a.memory}`; it must remember at least 1 exchange",
+                     a.pos, len(a.name), help="write `memory 1` or more, or leave `memory` out")
         uses = self.resolve(a.uses)
         needs_all = []
         for tname in a.tools:
@@ -689,7 +692,7 @@ class Checker:
             self._calls_in([node.subject] + [a.body for a in node.arms], out)
         elif isinstance(node, (N.Loop, N.Block)):
             self._calls_in(node.body, out)
-        elif isinstance(node, N.For):
+        elif isinstance(node, (N.For, N.ParFor)):
             self._calls_in([node.items, node.body], out)
         elif isinstance(node, N.ListLit):
             self._calls_in(node.items, out)
@@ -703,6 +706,29 @@ class Checker:
             self._calls_in(node.lets, out)
         elif isinstance(node, N.Within):
             self._calls_in([node.body, node.on_exceed or []], out)
+
+    def memory_agent_in(self, node) -> Optional[str]:
+        """A memory agent that `node` may call, directly or through the flows it calls, or None."""
+        todo, seen = set(), set()
+        self._calls_in(node, todo)
+        while todo:
+            name = todo.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            d = self.callables.get(name)
+            if isinstance(d, N.AgentDecl) and d.memory:
+                return name
+            if isinstance(d, N.FlowDecl):
+                self._calls_in(d.body, todo)
+        return None
+
+    def check_parallel_memory(self, node, what: str, pos) -> None:
+        """E084: parallel calls would race to add to one conversation, so what each saw would depend on timing."""
+        name = self.memory_agent_in(node)
+        if name is not None:
+            self.err("E084", f"agent `{name}` has `memory`, so it cannot be called inside {what}", pos, 3,
+                     help="call it before or after, or drop `memory` from it")
 
     def check_recursion(self) -> None:
         flows = {n: d for n, d in self.callables.items() if isinstance(d, N.FlowDecl)}
@@ -779,7 +805,8 @@ class Checker:
                     self.err("E003", f"`par` binds `{l.name}` twice", l.pos, len(l.name),
                              help="the branches run at the same time, so give each its own name")
                 names.add(l.name)
-            new = {l.name: Var(self.let_type(l, env), l.mut, l.type) for l in s.lets}
+            self.check_parallel_memory([l.value for l in s.lets], "`par`", s.pos)
+            new ={l.name: Var(self.let_type(l, env), l.mut, l.type) for l in s.lets}
             env.update(new)
         elif isinstance(s, N.Within):
             self.check_budget(s.budget, s.pos)
@@ -914,7 +941,23 @@ class Checker:
             return t
         if isinstance(e, N.Try):
             return self.try_(e, env)
+        if isinstance(e, N.ParFor):
+            return self.par_for(e, env, expected)
         return None
+
+    def par_for(self, e: N.ParFor, env, expected: Optional[frozenset]) -> Optional[frozenset]:
+        """`par for x in xs max N { body }`: the list of what `body` gives for each item."""
+        t = self.expr(e.items, env)
+        elem = None
+        if t is not None:
+            if not t or not all(map(is_list, t)):
+                self.err("E012", f"`par for` needs a list, but this value may be {fmt_t(t)}", e.pos, 3)
+            else:
+                elem = self.elems(t)
+        inner = self.elems(expected) if expected and any(map(is_list, expected)) else None
+        body = self.expr(e.body, {**env, e.name: Var(elem)}, inner)
+        self.check_parallel_memory(e.body, "`par for`", e.pos)
+        return None if body is None else frozenset({self.list_of(body)})
 
     def need_bool(self, t, what, which, pos):
         if t is not None and t != BOOL:
@@ -1104,7 +1147,11 @@ class Checker:
         if c.name == "human.review":
             if len(arg_types) != 1:
                 self.err("E014", f"`human.review` takes 1 argument(s), got {len(arg_types)}", c.pos, len(c.name))
-            return frozenset({"approved", self.gen("rejected", frozenset({"Text"}))})
+                return None
+            t = arg_types[0]
+            c.review_type = self.review_type(c.args[0], t, env)
+            out = {"approved", self.gen("rejected", frozenset({"Text"}))}
+            return frozenset(out | {self.gen("edited", t)}) if t is not None else None
         if c.name == "text.of":
             return self.text_of(c, arg_types)
         if c.name in self.builtins:
@@ -1130,6 +1177,22 @@ class Checker:
                          help=f"handle {', '.join(extra)} with a `match` before this call")
         self.check_call_caps(c, d)
         return self.type_set(d.ret)
+
+    def review_type(self, arg, t: Optional[frozenset], env) -> Optional[list]:
+        """The type a reviewer's edit of `arg` must fit, as JSON for the journal (see typeops.variants_to_json):
+        the declared type when `arg` names a typed binding or field, so its limits hold too; otherwise the
+        value's type. None when it cannot be written down (unknown, or `ok(T)`-style variants)."""
+        decl = None
+        if isinstance(arg, N.Ident):
+            root, *path = arg.name.split(".")
+            v = env.get(root)
+            if v is not None:
+                decl = v.decl if not path else self.field_decl(v.type, path)
+        if decl:
+            return variants_to_json(decl)
+        if t is None or not t or any(x in self.generic for x in t):
+            return None
+        return variants_to_json([N.Variant(n) for n in sorted(t)])
 
     def text_of(self, c: N.Call, arg_types: list) -> frozenset:
         """`text.of(x)`: an Int, Float, Bool or variant without a payload, as Text."""

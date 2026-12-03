@@ -114,6 +114,7 @@ class AgentDecl:
     prompt_pos: Pos = NOPOS
     host: Optional[tuple] = None
     pos: Pos = NOPOS
+    memory: Optional[int] = None       # `memory N`: earlier questions and answers in this run it sees, at most N
 
 
 @dataclass
@@ -190,6 +191,7 @@ class Call:
     args: list = field(default_factory=list)
     awaited: bool = False
     pos: Pos = NOPOS
+    review_type: Optional[list] = None  # `human.review(x)`: the type an edit must fit, as JSON (set by the checker)
 
 
 @dataclass
@@ -251,6 +253,17 @@ class RecordLit:
     base: object = None                # the `with` form's record, or None
     pos: Pos = NOPOS
     type_name: Optional[str] = None    # the record type the checker found for it (set by the checker)
+
+
+@dataclass
+class ParFor:
+    """`par for x in items max N { body }`: `body` once per item, in parallel, giving the list of results in the
+    items' order."""
+    name: str                          # bound to the item, inside `body` only
+    items: object                      # an expression of list type
+    max: int                           # a longer list fails the run before any item starts
+    body: object                       # one expression
+    pos: Pos = NOPOS
 
 
 @dataclass

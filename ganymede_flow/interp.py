@@ -14,9 +14,9 @@ from typing import Any, Optional
 from . import nodes as N
 import operator
 
-from .errors import BudgetExceeded, FlowFail, RuntimeFlowError, failure_of
+from .errors import BudgetExceeded, FlowFail, RuntimeFlowError, Suspended, failure_of
 from .trace import Tracer
-from .typeops import ValidationError
+from .typeops import EditType, ValidationError
 from .values import Variant
 
 _COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
@@ -64,10 +64,11 @@ class Scope:
 
 
 class Interpreter:
-    def __init__(self, checker, effects, tracer: Tracer):
+    def __init__(self, checker, effects, tracer: Tracer, max_parallel: int = 8):
         self.chk = checker                     # a Checker that has already run()
         self.fx = effects
         self.tracer = tracer
+        self.max_parallel = max_parallel       # `par` branches and `par for` items running at once ([run])
         self.variants = checker.variants
         self._has_limits: dict = {}            # id(declared type) -> whether it has limits to check
         self._payload_types: dict = {}         # variant name -> its payload type, kept so its id stays stable
@@ -186,36 +187,68 @@ class Interpreter:
             self.exec_block(s.on_exceed, scope)
 
     def exec_par(self, s: N.Par, scope: Scope) -> None:
-        """Run the bindings concurrently.
+        """Run the bindings concurrently (see `run_parallel`), then bind each one's result."""
+        results = self.run_parallel(len(s.lets), lambda i: self.eval(s.lets[i].value, scope))
+        for let, v in zip(s.lets, results):
+            scope.define(let.name, v)
 
-        Every branch reads the enclosing scope and only its own result is bound afterwards, so
-        branches cannot interfere. Effects inside branch i get structural step ids under this
-        node's slot, which keeps the journal replayable whatever order the branches finish in.
-        All branches run until they finish or stop (suspend / fail); then the failure of the
-        lowest-numbered branch, if any, is raised, so the outcome never depends on timing.
+    def eval_par_for(self, e: N.ParFor, scope: Scope) -> list:
+        """`par for x in xs max N { body }`: `body` once per item, in parallel, as the branches of a `par`."""
+        items = self.eval(e.items, scope)
+        if not isinstance(items, list):
+            raise RuntimeFlowError(f"`par for` at line {e.pos.line} needs a list, got {type(items).__name__}")
+        if len(items) > e.max:                         # checked up front, so no item is half-processed
+            raise RuntimeFlowError(f"`par for {e.name} in ... max {e.max}` at line {e.pos.line}: the list has "
+                                   f"{len(items)} items, more than {e.max}")
+        self.tracer.note(f"⇉ par for {e.name}: {len(items)} item(s), up to {self.max_parallel} at a time")
+
+        def item(i: int):
+            inner = Scope(scope)
+            inner.define(e.name, items[i])
+            return self.eval(e.body, inner)
+        return self.run_parallel(len(items), item)
+
+    def run_parallel(self, n: int, fn) -> list:
+        """Run `fn(0) .. fn(n-1)` as the branches of a `par`, at most `max_parallel` at a time, and return the
+        results in order.
+
+        Every branch reads the enclosing scope and only its own result is kept, so branches cannot interfere.
+        Effects inside branch i get structural step ids under this node's slot, which keeps the journal
+        replayable whatever order the branches finish in. Branches start in order; once one fails, the ones not
+        started yet are skipped (a branch waiting for a person does not count as failing), and the started ones
+        run until they finish or stop. Then the failure of the lowest-numbered branch is raised. Every branch
+        before a failed one has started, so which failure that is never depends on timing.
         """
-        n = len(s.lets)
         if n == 0:
-            return
+            return []
         token = self.fx.par_begin(n)
         depth, stack, catching = self.tracer.depth, list(self.flow_stack), self.catching
+        stop = threading.Event()
+        skipped = object()
 
         def work(i: int):
+            if stop.is_set():
+                return skipped
             self._tl.stack = list(stack)
             self._tl.catching = catching               # a `par` inside `try`: its branches' failures are caught
             self.tracer.depth = depth
-            with self.fx.branch(token, i):
-                return self.eval(s.lets[i].value, scope)
+            try:
+                with self.fx.branch(token, i):
+                    return fn(i)
+            except Suspended:
+                raise
+            except BaseException:
+                stop.set()
+                raise
 
         results, errors = [None] * n, [None] * n
         if n == 1:
-            futures = None
             try:
                 results[0] = work(0)
             except BaseException as e:  # noqa: BLE001
                 errors[0] = e
         else:
-            with ThreadPoolExecutor(max_workers=n) as pool:
+            with ThreadPoolExecutor(max_workers=min(n, self.max_parallel)) as pool:   # runs them in order
                 futures = [pool.submit(work, i) for i in range(n)]
             for i, f in enumerate(futures):
                 try:
@@ -225,8 +258,7 @@ class Interpreter:
         first = next((e for e in errors if e is not None), None)
         if first is not None:
             raise first
-        for let, v in zip(s.lets, results):
-            scope.define(let.name, v)
+        return results
 
     def exec_match(self, m: N.Match, scope: Scope) -> None:
         subject = self.eval(m.subject, scope)
@@ -290,6 +322,8 @@ class Interpreter:
             return _COMPARE[e.op](a, b)
         if isinstance(e, N.Try):
             return self.eval_try(e, scope)
+        if isinstance(e, N.ParFor):
+            return self.eval_par_for(e, scope)
         if isinstance(e, N.Arith):
             return self.eval_arith(e, self.eval(e.left, scope), self.eval(e.right, scope))
         if isinstance(e, N.Neg):
@@ -466,8 +500,11 @@ class Interpreter:
             self.fx.human_approve(args[0] if args else None)
             return None
         if c.name == "human.review":
-            approved, reason = self.fx.human_review(args[0] if args else None)
-            return Variant("approved") if approved else Variant("rejected", reason or "")
+            edit = EditType(self.chk.tenv, c.review_type) if c.review_type else None
+            verdict, payload = self.fx.human_review(args[0] if args else None, edit)
+            if verdict == "approved":
+                return Variant("approved")
+            return Variant("edited", payload) if verdict == "edited" else Variant("rejected", payload or "")
         if c.name.startswith("list."):
             return self.list_call(c, args)
         if c.name == "text.of":
