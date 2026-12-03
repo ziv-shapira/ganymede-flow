@@ -13,7 +13,7 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
-## 0.12.0 - unreleased
+## 0.12.0 - 2026-12-03
 
 Security work. The language version (1), the journal format (1) and the Python API are unchanged. The HTTP API
 (1) gains one error code, `journal_key`. `gmd` gains `gmd journal keygen` and `gmd journal encrypt`.
