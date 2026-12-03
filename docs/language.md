@@ -474,6 +474,20 @@ An agent that declares a capability none of its tools use gets a least-privilege
 At run time, each tool runs in a separate worker process with a clean environment, limited to the
 capabilities its caller holds, with scopes checked against the actual `path` argument.
 
+The workers police files (`fs.read`, `fs.write`, `fs.delete`), the network (`net`) and processes
+(`shell`). Any other name, like `db.write` or `email.send`, is yours to make up. Say in `ganymede.toml`
+what it may touch, as grants of those three kinds:
+
+```toml
+[capabilities]
+"db.write" = ['net("db.internal")']    # a tool needing db.write may reach db.internal, nothing else
+"pricing.override" = []                # needs no file, network or process access
+```
+
+When a tool declares such a kind and its caller holds it, the call gets exactly the mapped grants. They are
+not widened by anything else the caller holds, and an entry covers narrower names (`db` covers `db.write`).
+A made-up kind with no entry is checked only before the run (W006).
+
 ## Budgets
 
 `within { key: value, ... }` may appear on an agent, a flow, or a block.
@@ -571,5 +585,6 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true, because of the types or a declared range (`priority > 5` with `priority: Int in 1..5`). |
 | W005 | A `match` arm that never runs: it comes after `_`, or names a variant an earlier arm matches. |
+| W006 | A tool needs a capability kind other than `fs`, `net` or `shell` (`db.write`) that `ganymede.toml` `[capabilities]` does not map, so it is checked before the run but not limited while the tool runs. Map it to the grants it needs, or to `[]`. Reported once per kind. |
 | B001 | A flow's worst case can exceed its budget. |
 | B002 | A `cost` budget is declared but a model has no price. |

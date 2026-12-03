@@ -52,6 +52,36 @@ Neither `caught` nor `reason` is a format change: no table changed. A `caught` s
 source uses `try`, which a `gmd` older than 0.9.0 cannot parse, so it never resumes such a run; an older `gmd`
 ignores `reason`.
 
+## Encryption
+
+The journal holds everything a run handled. To keep that unreadable to anyone who gets the file, set a key:
+
+```powershell
+pip install "ganymede-flow[encrypt]"
+gmd journal keygen                    # prints a new random key
+$env:GANYMEDE_JOURNAL_KEY = "..."     # export GANYMEDE_JOURNAL_KEY=... in a POSIX shell
+```
+
+With the key set, `gmd`, `gmd serve` and the Python API encrypt every run from then on. To read the key from
+another variable, name it in `ganymede.toml`: `[run] journal_key_env = "MY_JOURNAL_KEY"`.
+
+- **What is encrypted:** a run's arguments, source, result and error, and each step's input, output, error,
+  conversation checkpoint and tool result, with AES-256-GCM. Each value is bound to its run, step and column, so
+  it cannot be copied to another place in the journal without failing to decrypt.
+- **What is not:** run ids, flow names, statuses, times, file paths, step names and kinds, token counts and
+  costs. `gmd runs` works without the key, but `gmd show`, `gmd resume` and anything that reads a run's
+  contents need it. The hashes kept to check a replay (`input_hash`, `source_hash`) are keyed too
+  (`hmac-sha256:`), so short values cannot be guessed by hashing candidates.
+- **Runs written before the key was set stay readable** and resumable. `gmd journal encrypt` encrypts them in
+  place, in one transaction; running it again does nothing new.
+- **Keep the key apart from the journal, and keep a copy.** If it is lost, encrypted runs cannot be read or
+  resumed by anyone. A wrong key is refused with an error, never used to write. There is no key rotation yet.
+- The key must be at least 32 characters; `gmd journal keygen` makes one with 256 random bits.
+
+Encryption is not a format change: no table changed, and a journal without encrypted runs is exactly as before.
+An encrypted value is text starting with `gmd-enc1:`. A `gmd` older than 0.12.0 can still open the file and
+read plain runs, but cannot read encrypted ones.
+
 ## Rules for changing the format
 
 For whoever changes `ganymede_flow/journal.py`:

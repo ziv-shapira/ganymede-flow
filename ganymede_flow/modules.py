@@ -172,11 +172,24 @@ def _compile(main: str, path: Optional[Path], read: Callable, parse: Optional[Ca
     if not broken:
         unit.program = N.Program([d for k in unit.sources for d in programs[k].decls
                                   if not isinstance(d, N.ImportDecl)])
-        unit.chk = Checker(unit.program)
+        unit.chk = Checker(unit.program, _capabilities(path))
         unit.diagnostics += unit.chk.run()
     order = {k: i for i, k in enumerate(unit.sources)}
     unit.diagnostics.sort(key=lambda d: (order.get(d.pos.file or main, 0), d.pos.line, d.pos.col))
     return unit
+
+
+def _capabilities(path: Optional[Path]) -> Optional[dict]:
+    """ganymede.toml [capabilities] for the project the entry file is in (for W006), or None. A manifest that does
+    not load is reported by whatever loads it to run; checking goes on without it."""
+    from .project import ManifestError, discover
+    if path is None:
+        return None
+    try:
+        m = discover(Path(path).parent)
+    except (ManifestError, OSError):
+        return None
+    return m.capabilities if m else None
 
 
 def _read(p: Path) -> Optional[str]:

@@ -45,6 +45,7 @@ class RunOptions:
     max_retries: Optional[int] = None
     max_parallel: Optional[int] = None  # `par` branches / `par for` items at once; None = built-in default (8)
     host: Optional[HostSettings] = None  # how tools run; None = in this process (tests, debugging)
+    capabilities: Optional[dict] = None  # ganymede.toml [capabilities]: made-up kind -> the fs/net/shell grants it gets
     language: str = LANGUAGE_DEFAULT    # the source's language version (ganymede.toml [project] language)
 
 
@@ -137,7 +138,8 @@ def execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, o
                                 ("max_retries", opts.max_retries)) if v is not None}
     inner = LiveEffects(chk, provider, tracer, auto_yes=opts.auto_yes, base_dirs=base_dirs,
                         model=opts.model, interactive=opts.interactive, input_fn=opts.input_fn,
-                        models=opts.models, meter=meter, host=make_bridge(opts.host, base_dirs), **limits)
+                        models=opts.models, meter=meter, host=make_bridge(opts.host, base_dirs),
+                        capabilities=opts.capabilities, **limits)
     fx = JournaledEffects(inner, journal, run_id, tracer, rerun=opts.rerun, decision=opts.decision,
                           decision_source=opts.decision_source or "resume flag", reason=opts.reason,
                           edit=opts.edit, edit_step=opts.edit_step)

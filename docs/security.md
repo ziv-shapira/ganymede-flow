@@ -33,16 +33,28 @@ what it says. But each is a place where a stronger guarantee could be wrongly as
    - on Node 22, which has no `--allow-net`, the network is not restricted at all
 3. **`shell` is all or nothing.** A tool granted `shell` can start any process, and that process is outside
    the sandbox.
-4. **Only `fs.*`, `net` and `shell` are enforced at run time.** Other capability names you invent
-   (`db.write`, `email.send`) are checked statically by the checker, but nothing stops a tool from doing the
-   thing at run time. Give such tools only the `fs`, `net` and `shell` grants they need.
+4. **A capability kind you invent is enforced only as what `[capabilities]` maps it to.** The sandbox
+   polices files, hosts and processes, not tables or mailboxes. Say in `ganymede.toml` what a kind like
+   `db.write` may touch:
+
+   ```toml
+   [capabilities]
+   "db.write" = ['net("db.internal")']    # may reach db.internal, and no other host, file or process
+   "pricing.override" = []                # pure computation: nothing at all
+   ```
+
+   A tool that declares the kind, called by someone who holds it, then runs with exactly those grants. A scope
+   on the kind itself (`db.write("orders")`) is still checked only before the run. A kind with no entry is
+   checked only before the run too, and `gmd check` says so (W006).
 5. **Webhooks set to `signature = "body"` can be replayed.** That mode exists for senders like GitHub, which
    sign the body alone. The signature covers no timestamp, and the redelivery headers are not signed, so
    someone who captures one delivery can resend it, with a new `X-Delivery-Id`, to start another run. Use it
    only behind TLS. The default mode, `timestamped`, is not affected.
-6. **The journal holds everything in plain text**: arguments, results, model conversations and tool inputs.
-   It is created with your default file permissions. Treat `.ganymede/` as sensitive, and keep it out of
-   backups and shared folders that others can read.
+6. **The journal holds everything a run handled**: arguments, results, model conversations and tool inputs.
+   Unless you set a journal key, that is plain text, created with your default file permissions. With
+   `GANYMEDE_JOURNAL_KEY` set it is encrypted ([journal.md § Encryption](journal.md#encryption)), but run
+   ids, flow names, statuses and times stay readable, and the key protects only a journal file that is
+   copied or stolen, not one read by a process that has the key. Either way, treat `.ganymede/` as sensitive.
 7. **The approver token can read any run whose id it knows**, including its arguments and result. It cannot
    list runs. Run ids are 32 random bits, so they should not be treated as secrets either.
 8. **A generated admin token is printed to stderr** when `GANYMEDE_SERVE_TOKEN` is not set. Set the variable
@@ -67,8 +79,11 @@ test in `tests/test_security.py`.
 | 5 | With `--no-auth`, DNS rebinding let a web page read the API (runs, results), because the `Host` header was not checked. | High | **Fixed**: without tokens, the `Host` header must be loopback. |
 | 6 | The server set no socket timeout, so a client that connected and sent nothing held a thread forever. Enough of them would exhaust the server. | Medium | **Fixed**: 30-second timeout. Fixing it exposed a crash in logging a request that timed out before its first line, which is fixed too. |
 | 7 | Signed webhooks could be replayed: the signature covered the body only, and the redelivery headers that deduplicate runs are not signed. | Medium | **Fixed**: hooks now sign `"<timestamp>." + body` by default. Timestamps must be within 5 minutes, and the signature is the idempotency key. A GitHub-compatible `signature = "body"` mode remains, documented as replayable (limit 5). |
-| 8 | Capability kinds beyond `fs`, `net`, `shell` not enforced at run time (limit 4). | Medium | Open: documented |
+| 8 | Capability kinds beyond `fs`, `net`, `shell` not enforced at run time (limit 4). | Medium | **Fixed in 0.12.0**: `[capabilities]` in `ganymede.toml` maps each kind to the `fs`, `net` and `shell` grants it gets, enforced by the workers; an unmapped kind is warning W006. Tests in `tests/test_capability_map.py`. |
 | 9 | Node cannot scope the network (limit 2). | Medium | Open: documented |
+
+Added in 0.12.0, outside the review: journal encryption at rest (limit 6), tested in
+`tests/test_journal_encryption.py`.
 
 Checked and found sound:
 - tokens compared with `hmac.compare_digest`

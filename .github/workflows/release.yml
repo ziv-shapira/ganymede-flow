@@ -51,7 +51,7 @@ jobs:
           node-version: "lts/*"
       - run: |
           python -m pip install --upgrade pip
-          python -m pip install -e . -e cli pytest
+          python -m pip install -e ".[encrypt]" -e cli pytest
       - run: python -m pytest -ra
 
   build:

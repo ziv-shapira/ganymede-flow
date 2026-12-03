@@ -13,6 +13,26 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 0.12.0 - unreleased
+
+Security work. The language version (1), the journal format (1) and the Python API are unchanged. The HTTP API
+(1) gains one error code, `journal_key`. `gmd` gains `gmd journal keygen` and `gmd journal encrypt`.
+
+- **Capability kinds you make up are enforced while tools run.** A new `[capabilities]` table in
+  `ganymede.toml` says what a kind like `db.write` may touch, as `fs`, `net` and `shell` grants:
+  `"db.write" = ['net("db.internal")']`. A tool that declares `needs [db.write]` then runs with exactly that:
+  it can reach `db.internal` and no other host, file or process. Map a kind to `[]` when it needs none of
+  them. This fixes finding 8 of the security review ([docs/security.md](docs/security.md)).
+- **New warning W006** when a tool needs a made-up kind that `[capabilities]` does not map: such a kind is
+  checked before the run but nothing limits the tool while it runs. The warning shows the line to add.
+  Existing projects keep running.
+- **The journal can be encrypted.** Install `pip install "ganymede-flow[encrypt]"`, make a key with
+  `gmd journal keygen` and set it as `GANYMEDE_JOURNAL_KEY` (or the variable `[run] journal_key_env` names).
+  Every run from then on keeps its arguments, results, model conversations and tool inputs encrypted;
+  `gmd runs` still lists runs without the key. Runs written before stay readable, and `gmd journal encrypt`
+  encrypts them. Keep a copy of the key: without it, encrypted runs cannot be read or resumed. The journal
+  format is unchanged, but a `gmd` older than 0.12.0 cannot read encrypted runs.
+
 ## 0.11.0 - 2026-12-03
 
 New language features, added to language version 1. `memory` is now a keyword, so a `.gmd` file that uses it as

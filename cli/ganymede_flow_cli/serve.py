@@ -207,7 +207,8 @@ class Service:
     def _opts(self, **extra) -> RunOptions:
         m = self.manifest
         return RunOptions(interactive=False, models=m.models if m else None, prices=m.prices if m else None,
-                          host=self.host_settings, **(m.run_limits if m else {}), **extra)
+                          host=self.host_settings, capabilities=m.capabilities if m else None,
+                          **(m.run_limits if m else {}), **extra)
 
     def _run_new(self, run_id, entry, flow, values, base) -> None:
         execute_run(self.journal, run_id, entry.chk, flow, values, self.provider_factory(), Tracer(enabled=False),
