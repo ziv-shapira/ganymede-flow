@@ -30,6 +30,19 @@ _COST = re.compile(r"^\$(\d+(?:\.\d+)?)$")
 _TIME = re.compile(r"^(\d+(?:\.\d+)?)(ms|s|min|h)$")
 _COUNT = re.compile(r"^\d+$")
 _TOKENS = re.compile(r"^(\d+(?:\.\d+)?)([km]?)$")
+_WAIT = re.compile(r"^(\d+(?:\.\d+)?)(s|min|h|d)$")
+_WAIT_UNITS_S = {"s": 1, "min": 60, "h": 3600, "d": 86400}
+
+
+def wait_seconds(text: str) -> float:
+    """A wait's length (`time.sleep(24h)`, `event.wait(name, 2d)`) in seconds; ValueError if it is not one."""
+    m = _WAIT.match(str(text).strip())
+    if not m:
+        raise ValueError(f"a wait needs a number and a unit (s, min, h or d), like 30s, 48h or 7d, not `{text}`")
+    seconds = float(m.group(1)) * _WAIT_UNITS_S[m.group(2)]
+    if seconds <= 0:
+        raise ValueError(f"a wait must be longer than zero, not `{text}`")
+    return seconds
 
 
 @dataclass(frozen=True)
@@ -46,13 +59,36 @@ class Limits:
 
 @dataclass(frozen=True)
 class Price:
-    """USD per million tokens."""
+    """USD per million tokens. `cache_read` and `cache_write` price input read from or written to a provider's
+    prompt cache; Ganymede asks a provider to cache only for models that have both (or no price at all)."""
     input: Decimal
     output: Decimal
+    cache_read: Optional[Decimal] = None
+    cache_write: Optional[Decimal] = None
+
+    @property
+    def caches(self) -> bool:
+        return self.cache_read is not None and self.cache_write is not None
+
+    @property
+    def worst_input(self) -> Decimal:
+        """The most one input token can cost: writing it to the cache may cost more than plain input."""
+        return max(self.input, self.cache_write) if self.cache_write is not None else self.input
 
 
-def cost_micro(price: Price, tokens_in: int, tokens_out: int) -> int:
-    return int(math.ceil(Decimal(tokens_in) * price.input + Decimal(tokens_out) * price.output))
+def cost_micro(price: Price, tokens_in: int, tokens_out: int, cache_read: int = 0, cache_write: int = 0) -> int:
+    """`tokens_in` is all input, cached or not; `cache_read` and `cache_write` are the parts of it that were read
+    from or written to the cache. Without a cache price, those tokens cost what plain input does (never less)."""
+    plain = max(0, tokens_in - cache_read - cache_write)
+    total = (Decimal(plain) * price.input + Decimal(tokens_out) * price.output
+             + Decimal(cache_read) * (price.cache_read if price.cache_read is not None else price.input)
+             + Decimal(cache_write) * (price.cache_write if price.cache_write is not None else price.input))
+    return int(math.ceil(total))
+
+
+def worst_cost_micro(price: Price, tokens_in: int, tokens_out: int) -> int:
+    """An upper bound for a call not made yet: every input token at its most expensive (see Price.worst_input)."""
+    return int(math.ceil(Decimal(tokens_in) * price.worst_input + Decimal(tokens_out) * price.output))
 
 
 # ---------------------------------------------------------------- formatting
@@ -178,10 +214,18 @@ class BudgetMeter:
                 target.cost += cost
                 target.time_ms += ms
 
-    def record(self, model: str, tokens_in: int, tokens_out: int, ms: int = 0) -> Optional[int]:
+    def caching_allowed(self, model: str) -> bool:
+        """Cache only where its cost is known exactly: a model priced with cache prices, or not priced at all
+        (then cost is not tracked). A model with only input and output prices is never cached, so a cache write,
+        dearer than plain input, can never cost more than was accounted for."""
+        price = self.prices.get(model)
+        return price is None or price.caches
+
+    def record(self, model: str, tokens_in: int, tokens_out: int, ms: int = 0,
+               cache_read: int = 0, cache_write: int = 0) -> Optional[int]:
         """Record one model call. Returns its cost in micro-USD, or None if this model has no configured price."""
         price = self.prices.get(model)
-        cost = cost_micro(price, tokens_in, tokens_out) if price else 0
+        cost = cost_micro(price, tokens_in, tokens_out, cache_read, cache_write) if price else 0
         self._add(1, tokens_in + tokens_out, cost, ms)
         return cost if price else None
 
@@ -214,7 +258,7 @@ class BudgetMeter:
                 if price is None:
                     raise BudgetConfigError(f"{sc.label} has a cost budget but no price is configured for model "
                                             f"`{model}` (add [prices.\"{model}\"] to ganymede.toml)")
-                worst = cost_micro(price, input_tokens_est, max_out)
+                worst = worst_cost_micro(price, input_tokens_est, max_out)
                 if sc.cost + worst > lim.cost:
                     raise self._breach(sc, "cost", sc.cost, lim.cost, extra=worst)
             if lim.time_ms is not None and sc.time_ms >= lim.time_ms:
@@ -231,6 +275,16 @@ class BudgetMeter:
 
 
 def estimate_input_tokens(system: str, messages: list) -> int:
-    """A deliberately pessimistic token count (characters / 3) used only for the pre-call worst case."""
+    """A deliberately pessimistic token count (characters / 3) used only for the pre-call worst case. Images and
+    documents count as media.tokens_of says, not by the length of their base64."""
     import json
-    return int(math.ceil((len(system) + len(json.dumps(messages, ensure_ascii=False))) / 3))
+
+    from .media import is_media_block, tokens_of
+    extra, plain = 0, []
+    for m in messages:
+        content = m.get("content") if isinstance(m, dict) else None
+        if isinstance(content, list) and any(map(is_media_block, content)):
+            extra += sum(tokens_of(b) for b in content if is_media_block(b))
+            m = {**m, "content": [b for b in content if not is_media_block(b)]}
+        plain.append(m)
+    return extra + int(math.ceil((len(system) + len(json.dumps(plain, ensure_ascii=False))) / 3))

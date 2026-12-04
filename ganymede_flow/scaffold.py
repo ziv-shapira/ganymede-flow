@@ -21,6 +21,7 @@ journal = ".ganymede/journal.db"
 # max_rounds = 8           # model calls one agent may make
 # max_retries = 2          # validation retries per agent
 # max_parallel = 8         # par branches / par for items running at once
+# thread_ttl = "30d"       # forget a thread's memory once it has been idle this long
 
 # Aliases for `model fast` / `model large` in .gmd files. `default` applies to agents with no
 # `model` clause. Use model ids your account can access.

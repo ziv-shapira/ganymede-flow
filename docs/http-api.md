@@ -55,10 +55,18 @@ token:
 | `GET /health` | none | `200` |
 | `GET /flows` | admin | `200` |
 | `GET /runs` | admin | `200` |
-| `POST /runs` | admin | `202`, or `200` for a repeated `Idempotency-Key` |
+| `POST /runs` | admin | `202`, or `200` for a repeated `Idempotency-Key` or with `"stream": true` |
 | `GET /runs/{run_id}` | admin, approver | `200` |
+| `GET /runs/{run_id}/stream` | admin | `200`, [server-sent events](#get-runsrun_idstream) |
 | `POST /runs/{run_id}/approve` | admin, approver | `202` |
 | `POST /runs/{run_id}/resume` | admin | `202` |
+| `POST /runs/{run_id}/answer` | admin, approver | `202` |
+| `POST /runs/{run_id}/events/{name}` | admin | `202` |
+| `POST /runs/{run_id}/cancel` | admin | `200` |
+| `GET /threads` | admin | `200` |
+| `GET /threads/{thread}` | admin | `200` |
+| `DELETE /threads/{thread}` | admin | `200` |
+| `PUT /threads/{thread}/state/{name}` | admin | `200` |
 | `POST /hooks/{name}` | [signature](#webhooks) | `202` (a repeated delivery also gets `202`, with `"duplicate": true`) |
 
 `{run_id}` looks like `run_` followed by 8 hex digits. Request bodies are JSON objects with
@@ -92,27 +100,34 @@ The flows in files that check cleanly, and the files that do not.
 - `budget` is `null` when the flow has none. Its values are the budget's text as written in the source.
 - `errors` holds the message of each error (run `gmd check` for codes and locations).
 
-### `GET /runs?status=&limit=`
+### `GET /runs?status=&limit=&thread=`
 
-Most recent first. `status` filters by run status; `limit` defaults to 50 and is clamped to 1–500.
+Most recent first. `status` filters by run status, `thread` by [thread](#threads); `limit` defaults to 50 and
+is clamped to 1–500.
 
 ```json
 {"runs": [{"run_id": "run_1a2b3c4d", "flow": "triage", "status": "done", "trigger": "api",
-           "created": "2026-11-30T21:28:49+00:00", "updated": "2026-11-30T21:28:50+00:00"}]}
+           "created": "2026-11-30T21:28:49+00:00", "updated": "2026-11-30T21:28:50+00:00", "thread": null}]}
 ```
 
 ### `POST /runs`
 
 ```json
-{"flow": "triage", "args": ["I was charged twice!"], "file": "src/main.gmd"}
+{"flow": "triage", "args": ["I was charged twice!"], "file": "src/main.gmd", "thread": "customer-1093"}
 ```
 
 - `flow` is required. `args` is a list in parameter order or an object keyed by parameter name, and
   defaults to `[]`. `file` is needed only when two files define a flow with the same name.
+- `thread` starts the run in a [thread](#threads). It is required when the flow may call an agent with
+  `memory N per thread`; without it, or with one that is not printable text of 1 to 200 characters, the
+  answer is `400 bad_thread` and no run starts.
 - An `Idempotency-Key` header makes retries safe: a key already used returns that run with `200` and
   `"duplicate": true` instead of starting another.
 - The response is a [run summary](#run-summary) with status `queued`. The run continues in the background;
   poll `GET /runs/{run_id}` to follow it.
+- With `"stream": true`, the response is instead the run's [events](#get-runsrun_idstream) as they happen,
+  from the first, ending with `finished`. A repeated `Idempotency-Key` streams the run it started. Anything
+  but `true` or `false` is `400 bad_request`.
 
 ### `GET /runs/{run_id}`
 
@@ -127,6 +142,32 @@ For the admin, a [run summary](#run-summary) plus its steps (for the approver, s
 that step. `error` is set only for steps with status `error`, `breach` or `caught` (a failure a `try` turned
 into a value).
 
+### `GET /runs/{run_id}/stream`
+
+The run's events from now on, as [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
+(`Content-Type: text/event-stream`). Each event is one `event:` line naming its type and one `data:` line holding
+it as JSON:
+
+```text
+event: agent_start
+data: {"type": "agent_start", "run_id": "run_1a2b3c4d", "agent": "classify", "model": "claude-sonnet-5-5"}
+
+event: text
+data: {"type": "text", "run_id": "run_1a2b3c4d", "agent": "classify", "text": "Billing"}
+
+event: finished
+data: {"type": "finished", "run_id": "run_1a2b3c4d", "status": "done", "result": "billing", "message": ""}
+```
+
+- The event types and their fields are listed in [streaming.md](streaming.md#events). `text` carries the
+  model's words as they are generated.
+- The stream ends after `finished`, whose `status` is the run's: `done`, `suspended`, `failed`, `error`,
+  `cancelled` and so on. A run that is not being worked on when the stream is opened (finished, or waiting for
+  an approval) gets its `finished` event at once. A resumed run is a new stream.
+- A comment line (`: keep-alive`) is sent every 15 seconds when nothing else is, so proxies do not close a quiet
+  stream. Proxies that buffer (nginx) are told not to with `X-Accel-Buffering: no`.
+- Events are not stored: open the stream before the part you want to see, or start the run with
+  `POST /runs` and `"stream": true` to miss nothing. Closing the connection does not stop the run.
 ### `POST /runs/{run_id}/approve`
 
 ```json
@@ -158,6 +199,36 @@ Continues a run whose status is `error` or `interrupted`. Finished steps are rep
 `rerun: true` also re-runs a tool call that was interrupted midway and is not marked `idempotent`. The body is
 optional. Use `approve`, not `resume`, for a `suspended` run.
 
+### `POST /runs/{run_id}/answer`
+
+```json
+{"value": 3}
+```
+
+Answers the `human.ask` a `suspended` run is waiting at, and continues it in the background. `value` is the
+answer as JSON, and must fit the type the flow expects, limits included; the run's `awaiting.schema` gives it
+as a JSON Schema. An answer that does not fit is `400 invalid_answer`, a missing `value` is `400 bad_request`,
+and a run not waiting for an answer is `409 not_awaiting_answer`; in each case the run keeps waiting. The
+approver token may answer too (see the [approver view](#approver-view)).
+
+### `POST /runs/{run_id}/events/{name}`
+
+```json
+{"value": {"amount": 4200, "ref": "PAY-881"}}
+```
+
+Sends the event `name` (declared `event name: Type` in the run's source) to a run. `value` must fit the
+event's type; for a `Unit` event it may be left out. If the run is waiting for that event in `event.wait`, it
+continues in the background and the answer has `"delivered": true`. Otherwise the event is kept for the run
+until it waits for it, and the answer has `"delivered": false`. An event the run does not declare, or a value
+that does not fit, is `400 bad_event` and nothing is kept; a run that has ended is `409 run_ended`.
+
+### `POST /runs/{run_id}/cancel`
+
+Cancels a run for good, whatever it is doing; the body is optional. A waiting or queued run is `cancelled` at
+once. A running one stops at its next step, and tool workers it started are stopped. A cancelled run cannot be
+resumed and takes no events or answers. A run that has already ended is `409 run_ended`.
+
 ### Run summary
 
 The body of `POST /runs`, `approve`, `resume`, hooks, and the top of `GET /runs/{run_id}`:
@@ -168,24 +239,73 @@ The body of `POST /runs`, `approve`, `resume`, hooks, and the top of `GET /runs/
   "file": "/srv/app/src/main.gmd",
   "created": "2026-11-30T21:28:49+00:00", "updated": "2026-11-30T21:28:50+00:00",
   "args": {"message": "I was charged twice!"},
-  "result": null, "error": null,
+  "result": null, "error": null, "thread": null,
   "awaiting": {"step": "1", "kind": "approval", "asking": {"category": "billing", "urgency": "urgent"}}
 }
 ```
 
-- `status` is one of `queued`, `running`, `suspended`, `done`, `failed`, `error`, `interrupted`. `done` and
-  `failed` are final; `error` and `interrupted` can be resumed; `suspended` waits for `approve`.
+- `status` is one of `queued`, `running`, `suspended`, `done`, `failed`, `error`, `interrupted`, `cancelled`.
+  `done`, `failed` and `cancelled` are final; `error` and `interrupted` can be resumed; `suspended` waits for
+  what `awaiting` says.
 - `trigger` says what started it: `api`, `hook:<name>`, `schedule:<name>`, `cli`, or `recovery`.
 - `file` is the absolute path of the `.gmd` file on the server.
 - `result` is the flow's return value once `done`. `error` explains a run that stopped without one.
-- `awaiting` is present only while `suspended`. `asking` is the value passed to `human.approve`, or to
-  `human.review`, in which case `kind` is `"review"` (otherwise `"approval"`).
+- `thread` is the [thread](#threads) the run was started in, or `null`.
+- `awaiting` is present only while `suspended`, and says what the run waits for. Its `kind` is one of:
+
+  | `kind` | Waiting at | `asking` | Continue it with |
+  |---|---|---|---|
+  | `approval` | `human.approve` | the value to approve | `approve` |
+  | `review` | `human.review` | the value to review | `approve` |
+  | `input` | `human.ask` | the question | `answer`; `schema` is the JSON Schema of the answer |
+  | `event` | `event.wait` | `{"event": "<name>"}` | `events/<name>`, or the time running out |
+  | `time` | `time.sleep` | `null` | nothing: the server wakes it |
+
+  For `event` and `time`, `until` is when the wait ends (ISO 8601). The server resumes such a run by itself
+  then; for `event.wait` the flow gets `timed_out`.
 - Times are ISO 8601 in UTC, to the second.
+
+### Threads
+
+Agents declared with `memory N per thread` remember their questions and answers across every run started
+with the same `thread` (see the [language reference](language.md#agent)), and a thread keeps the value of each
+[`state`](language.md#state) its runs write. These endpoints show, set and clear what threads hold. In the path, the thread id is URL-encoded (`customer%201093`).
+
+`GET /threads` lists every thread that has runs, memory or state, most recently used first (`state`: the
+names of the states it holds):
+
+```json
+{"threads": [{"thread": "customer-1093", "runs": 4, "exchanges": 7, "agents": ["assistant"],
+              "state": ["profile"], "last": "2026-12-04T09:12:03+00:00"}]}
+```
+
+`GET /threads/{thread}?agent=` shows what the thread remembers: its memory, oldest first (only one agent's
+part, with `agent`), and its state by name. Each agent is shown only its own last `N` exchanges. A state's
+`run_id` is the run that wrote it, or `null` when it was set from outside (`source` then says how). A thread
+with no runs, no memory and no state is `404 unknown_thread`.
+
+```json
+{"thread": "customer-1093",
+ "memory": [{"agent": "assistant", "run_id": "run_1a2b3c4d", "question": "You are a support assistant...",
+             "answer": "Sorry about that! ...", "at": "2026-12-04T09:12:03+00:00"}],
+ "state": [{"name": "profile", "value": {"name": "Dana", "plan": "pro", "escalations": 1},
+            "run_id": "run_1a2b3c4d", "source": "run", "at": "2026-12-04T09:12:03+00:00"}]}
+```
+
+`PUT /threads/{thread}/state/{name}` sets the thread's value of a state, for example a CRM id before its first
+run. The body is `{"value": ...}`; the value replaces the whole state and must fit the type the served files
+declare for it (`404 unknown_state` if none does, `400 bad_state` if it does not fit). The answer is
+`{"thread": ..., "name": ..., "value": ...}`.
+
+`DELETE /threads/{thread}?agent=&state=` forgets what the thread remembers, memory and state, or only one
+agent's memory (`agent`) and one state (`state`), and says how much it forgot:
+`{"thread": "customer-1093", "forgotten": 8}`. Its runs and their steps stay. Later runs of the thread start
+from nothing, and read each state's default.
 
 ### Approver view
 
 The approver token sees only what it needs in order to decide. `GET /runs/{run_id}` and its answer to
-`approve` give the run's id, flow, status, times and `awaiting`:
+`approve` or `answer` give the run's id, flow, status, times and `awaiting`:
 
 ```json
 {"run_id": "run_1a2b3c4d", "flow": "triage", "status": "suspended",
@@ -194,13 +314,15 @@ The approver token sees only what it needs in order to decide. `GET /runs/{run_i
 ```
 
 They never include the run's arguments, result, error, file or steps. For the approver, a run that is not
-waiting for an approval is `404 unknown_run`, just like a run that does not exist, so the token learns
-nothing about runs it is not asked to decide. That includes `approve` on such a run. The answer to `approve`
-shows the status `queued`, without `awaiting`.
+waiting for a person (an approval, a review or a `human.ask` answer) is `404 unknown_run`, just like a run that
+does not exist, so the token learns nothing about runs it is not asked to decide. That includes `approve` and
+`answer` on such a run, and runs waiting for an event or for time. The answer to `approve` or `answer` shows
+the status `queued`, without `awaiting`.
 
 ## Webhooks
 
-`[[serve.hooks]]` in `ganymede.toml` defines `POST /hooks/{name}`, which starts that hook's flow.
+`[[serve.hooks]]` in `ganymede.toml` defines `POST /hooks/{name}`, which starts that hook's flow, or sends
+an event to a run (see [Hooks that send an event](#hooks-that-send-an-event)).
 
 Hooks are never unsigned. Each hook signs one of two ways, set by `signature` in its `[[serve.hooks]]` entry.
 
@@ -242,6 +364,35 @@ curl -X POST http://127.0.0.1:8787/hooks/ticket -H "X-Ganymede-Timestamp: $ts" \
 **Body.** If the flow takes a single `Text` parameter, the whole body is that argument. Otherwise the body
 must be a JSON object keyed by parameter name.
 
+### Hooks that send an event
+
+A hook with `event` instead of only `flow` sends that event to a waiting run, the way
+[`POST /runs/{run_id}/events/{name}`](#post-runsrun_ideventsname) does, instead of starting one. This is for a
+payment provider, a CI system or a signing service that calls back about something a run started:
+
+```toml
+[[serve.hooks]]
+name = "paid"
+event = "paid"                    # declared in the flow's file as `event paid: Payment`
+run_field = "metadata.run_id"     # where in the JSON body the run id is
+value_field = "data"              # the event's value; leave it out to send the whole body
+flow = "checkout"                 # optional: only runs of this flow take it
+secret_env = "PAYMENT_HOOK_SECRET"
+```
+
+- The body must be JSON. `run_field` and `value_field` are dotted paths into it; a number picks an item of a
+  list (`items.0.id`). The run id is put into the payment or job when the run starts it, so the sender
+  returns it.
+- It is signed and checked exactly like any hook, and its signature is its idempotency key too: a resent
+  delivery sends nothing again and answers with the run and `"duplicate": true`.
+- The answer is the run's summary with `"delivered"`, as for `POST /runs/{run_id}/events/{name}`: `true` when
+  the run was waiting for the event and continues now, `false` when it is kept until the run waits for it.
+- No run id at `run_field`, or nothing at `value_field`, is `400 bad_body`. A run that does not exist (or, with
+  `flow`, is not a run of that flow) is `404 unknown_run`. A value that does not fit the event's type is
+  `400 bad_event`, and a run that has ended is `409 run_ended`. In all of these nothing is kept.
+- `gmd serve` refuses to start when no served file declares the event (or, with `flow`, when that flow's file
+  does not).
+
 ## Errors
 
 Every error is JSON with a stable `code`:
@@ -253,13 +404,17 @@ Every error is JSON with a stable `code`:
 | Status | Code | Meaning |
 |---|---|---|
 | 400 | `bad_request` | A required field is missing or has the wrong type. |
+| 400 | `invalid_answer` | `answer` with a `value` that does not fit the question's type. The run keeps waiting. |
+| 400 | `bad_event` | An event the run's source does not declare, or a value that does not fit its type (sent directly or by an event hook). Nothing is kept. |
 | 400 | `invalid_edit` | `approve` with a `value` that does not fit the reviewed value's type, or for a run waiting on `human.approve`. The run keeps waiting. |
 | 400 | `bad_json` | The body is not a JSON object. |
 | 400 | `bad_length` | `Content-Length` is missing or invalid. |
 | 400 | `bad_query` | A query parameter is malformed (e.g. `limit`). |
 | 400 | `bad_args` | The flow's arguments do not match its parameters or types. |
+| 400 | `bad_thread` | `thread` is not a string of 1 to 200 printable characters, or is missing for a flow that may call a `memory N per thread` agent or use a `state`. |
+| 400 | `bad_state` | `PUT /threads/{thread}/state/{name}` with a value that does not fit the state's type. Nothing is kept. |
 | 400 | `bad_file` | `file` is outside the project folder. |
-| 400 | `bad_body` | A webhook body is not UTF-8, or not the JSON object the flow needs. |
+| 400 | `bad_body` | A webhook body is not UTF-8, or not the JSON object the flow needs, or an event hook's body has no run id at `run_field` or nothing at `value_field`. |
 | 401 | `unauthorized` | No valid bearer token. |
 | 401 | `bad_signature` | A webhook's signature is missing or wrong. |
 | 401 | `bad_timestamp` | A timestamped webhook's `X-Ganymede-Timestamp` is missing, malformed, or more than 5 minutes off. |
@@ -269,10 +424,14 @@ Every error is JSON with a stable `code`:
 | 404 | `unknown_flow` | No served flow has that name. |
 | 404 | `unknown_run` | No run has that id. |
 | 404 | `unknown_hook` | No hook has that name. |
+| 404 | `unknown_thread` | No run, memory or state has that thread id. |
+| 404 | `unknown_state` | No served file declares a `state` with that name. |
 | 405 | `method_not_allowed` | The path exists, but not with this method. |
 | 409 | `ambiguous_flow` | Several files define that flow; pass `file`. |
 | 409 | `run_busy` | The run is being worked on right now; retry shortly. |
 | 409 | `not_awaiting_approval` | `approve` on a run that is not waiting for one. |
+| 409 | `not_awaiting_answer` | `answer` on a run that is not waiting at a `human.ask`. |
+| 409 | `run_ended` | An event sent to, or `cancel` of, a run that is `done`, `failed` or `cancelled`. |
 | 409 | `not_resumable` | `resume` on a run that is not `error` or `interrupted`. |
 | 411 | `length_required` | The body was sent chunked; send `Content-Length`. |
 | 413 | `too_large` | The body is larger than `max_body_bytes`. |

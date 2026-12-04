@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from . import journal_pg
 from . import nodes as N
 from .effects import MODEL_ALIASES
 from .estimate import missing_prices
@@ -64,6 +65,19 @@ def check_api_key(env) -> Check:
                  "set it, e.g.  export ANTHROPIC_API_KEY=...   (Windows cmd: set ANTHROPIC_API_KEY=...)")
 
 
+def check_providers(manifest: Optional[Manifest], env) -> list:
+    """One line per `[providers.NAME]`: is the variable holding its key set? (The key is never shown.)"""
+    out = []
+    for name, p in sorted((manifest.providers if manifest else {}).items()):
+        where = f" at {p.base_url}" if p.base_url else ""
+        if (env.get(p.key_env) or "").strip():
+            out.append(Check(OK, f"provider {name} ({p.kind}{where}): {p.key_env} is set"))
+        else:
+            out.append(Check(WARN, f"provider {name} ({p.kind}{where}): {p.key_env} is not set, so its models "
+                                   f"cannot be called", f"set {p.key_env} to its API key"))
+    return out
+
+
 def check_models(manifest: Optional[Manifest], env) -> Check:
     models = {**MODEL_ALIASES, **(manifest.models if manifest else {})}
     shown = []
@@ -74,7 +88,33 @@ def check_models(manifest: Optional[Manifest], env) -> Check:
                  "if a model id is rejected by the API, change it in [models] or set GANYMEDE_MODEL_<ALIAS>")
 
 
-def check_journal(path: Path) -> Check:
+def check_postgres_journal(url: str) -> Check:
+    """A postgresql:// journal: reachable, its format, its runs. Read only: nothing is created."""
+    shown = journal_pg.redact(url)
+    try:
+        fmt, rows = journal_pg.summary(url)
+    except journal_pg.JournalDatabaseError as e:
+        return Check(FAIL, str(e), 'pip install "ganymede-flow[postgres]", and check the URL, the server and the '
+                                   'password (PGPASSWORD or ~/.pgpass keep it out of the URL)')
+    except Exception as e:                              # psycopg's errors: a missing permission, say
+        return Check(FAIL, f"journal {shown} is unreadable: {str(e).strip().splitlines()[0] if str(e).strip() else e!r}",
+                     "check the database user's permissions on the journal's schema")
+    if fmt > JOURNAL_FORMAT:
+        return Check(FAIL, f"journal {shown} uses format {fmt}, newer than this version reads ({JOURNAL_FORMAT})",
+                     "upgrade ganymede-flow and ganymede-flow-cli, or use another --journal")
+    if fmt == 0:
+        return Check(OK, f"journal {shown}: no journal there yet (its tables are created on your first run)")
+    total = sum(n for _, n in rows)
+    detail = ", ".join(f"{n} {s}" for s, n in rows)
+    waiting = dict(rows).get("suspended", 0)
+    return Check(WARN if waiting else OK, f"journal {shown} (PostgreSQL, format {fmt}): {total} run(s)"
+                 + (f" ({detail})" if detail else ""), f"{waiting} run(s) waiting for approval: `gmd runs`" if waiting else "")
+
+
+def check_journal(path) -> Check:
+    if journal_pg.is_database_url(path):
+        return check_postgres_journal(path)
+    path = Path(path)
     if not path.exists():
         return Check(OK, f"journal {path}: not created yet (it appears on your first run)")
     fmt = file_format(path)
@@ -115,16 +155,29 @@ def check_host_mode(settings: HostSettings) -> Check:
                      + (f", passing through {', '.join(settings.env)}" if settings.env else "") + ")")
 
 
-def check_host_tools(program: N.Program, base_dirs, label: str, settings: Optional[HostSettings] = None) -> list:
-    """Can every `tool` actually be loaded, by the same kind of worker that will run it?"""
+def check_host_tools(program: N.Program, base_dirs, label: str, settings: Optional[HostSettings] = None,
+                     tenv=None) -> list:
+    """Can every `tool` actually be loaded, by the same kind of worker that will run it? An MCP tool: does its
+    server start, list it, and agree with its declaration (parameter names and JSON types)?"""
+    from .mcp import McpHub
     tools = [t for t in program.decls if isinstance(t, N.ToolDecl)]
     if not tools:
         return []
     settings = settings or HostSettings(mode="subprocess")
     bridge = SubprocessBridge(settings, base_dirs)
+    hub = McpHub(settings.mcp, settings.timeout, settings.max_result_bytes)
     out = []
     try:
         for t in tools:
+            if t.host_lang == "mcp":
+                problem = hub.probe(t, tenv)
+                if problem is None:
+                    out.append(Check(OK, f"{label}: tool `{t.name}` -> MCP {t.host_target}"))
+                else:
+                    out.append(Check(FAIL, f"{label}: tool `{t.name}` -> MCP {t.host_target}: {problem}",
+                                     "check [mcp] in ganymede.toml and the tool's declaration against what the "
+                                     "server lists"))
+                continue
             if t.host_lang in ("ts", "js") and not (settings.node or shutil.which("node")):
                 out.append(Check(FAIL, f"{label}: tool `{t.name}` is a `{t.host_lang}` tool but Node.js was not found",
                                  'install Node 22.6 or newer, or set `node = "path"` under [host] in ganymede.toml'))
@@ -137,6 +190,7 @@ def check_host_tools(program: N.Program, base_dirs, label: str, settings: Option
                                  "check the module path and that its folder is listed under [host] paths in "
                                  "ganymede.toml (Python tools run in their own worker; set `python` there to use a venv)"))
     finally:
+        hub.close()
         bridge.close()
     return out
 
@@ -169,7 +223,7 @@ def check_flow_file(path: Path, parse_fn, root: Path, base_dirs, manifest: Optio
                          f'add [prices."{absent[0]}"] with input and output (USD per million tokens) to ganymede.toml; '
                          f"until then `run` refuses to start"))
     own = N.Program([d for d in program.decls if unit.owns(d)])      # imported tools are checked in their own file
-    return out + check_host_tools(own, base_dirs, label, settings)
+    return out + check_host_tools(own, base_dirs, label, settings, chk.tenv if chk is not None else None)
 
 
 def flow_files(root: Path) -> list:

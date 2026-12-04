@@ -55,7 +55,17 @@ def test_a_matching_tag_with_a_dated_changelog_passes(repo):
     v = current_version()
     date_changelog(repo, v)
     version, notes = check_release.check(f"v{v}", repo)
-    assert version == v and notes and "## " not in notes                     # just this version's section
+    assert version == v and notes and not re.search(r"^## ", notes, re.M)     # just this version's section
+    assert "](docs/" not in notes                                              # links work on the release page
+
+
+def test_release_notes_link_to_the_files_at_the_tag():
+    base = "https://github.com/o/r/blob/v1.2.3"
+    notes = check_release.absolute_links(
+        "See [the journal](docs/journal.md#a-journal-in-postgresql), [site](https://x.example/a) and [below](#fixed).",
+        base)
+    assert notes == (f"See [the journal]({base}/docs/journal.md#a-journal-in-postgresql), "
+                     "[site](https://x.example/a) and [below](#fixed).")
 
 
 def test_an_undated_changelog_section_is_refused(repo):

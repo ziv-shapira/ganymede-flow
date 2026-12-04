@@ -11,6 +11,10 @@
 
     reply = ganymede_flow.run("my-app", "triage", "I was charged twice!", auto_approve=True)   # one call, value or raise
 
+    for event in app.stream("triage", "I was charged twice!"):      # the run's events as they happen
+        if event["type"] == "text":
+            print(event["text"], end="")                         # the model's text, as it is written
+
 Nothing here prompts on the console or prints unless you pass `trace=True`; a run that needs a person comes
 back `suspended` and you decide when to resume it. Runs are journaled exactly like CLI runs (in the project's
 journal by default), so `gmd runs`, `gmd show` and `gmd serve` see them too.
@@ -21,10 +25,12 @@ import copy
 import difflib
 import json
 import os
+import queue
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Callable, Iterator, Optional, Union
 
 from . import nodes as N
 from .checker import Checker
@@ -34,7 +40,7 @@ from .effects import NO_EDIT
 from .errors import GanymedeError, InvalidEdit
 from .estimate import EstimateConfig, Estimator, missing_prices
 from .host import settings_for
-from .journal import Journal, loads
+from .journal import Journal, ThreadError, check_thread_id, loads
 from .journal_crypto import DEFAULT_KEY_ENV
 from .modules import Unit, compile_file, compile_stored
 from .parser import parse
@@ -43,9 +49,13 @@ from .parser import parse
 def _parse(source: str):
     # looked up on each call, so tests can substitute `api.parse`
     return parse(source)
-from .project import Manifest, discover
-from .providers import AnthropicProvider, MockProvider
-from .runner import RunOptions, resume_run, start_run
+from .project import Manifest, discover, journal_location
+from .providers import MockProvider, build_provider
+from .testing import FlowFailed, FlowTester, TestResult  # noqa: F401  (public: ganymede_flow.TestResult, ...)
+from .errors import MockError  # noqa: F401  (public: ganymede_flow.MockError)
+from .evals import EvalResult  # noqa: F401  (public: ganymede_flow.EvalResult)
+from .runner import (RunOptions, StateError, awaiting, cancel_run, check_state_value, deliver_event, require_thread,
+                     resume_run, start_run)
 from .trace import Tracer
 from .typeops import TypeEnv, ValidationError
 from .values import to_jsonable
@@ -82,10 +92,10 @@ class RunFailed(GanymedeError):
 @dataclass
 class RunResult:
     run_id: str
-    status: str                       # done | suspended | failed | error | interrupted
+    status: str                       # done | suspended | failed | error | interrupted | cancelled
     result: Any = None                # plain Python data when status == "done"
     message: str = ""                 # why it stopped, when it did not finish
-    awaiting: Optional[dict] = None   # {"step": "1", "asking": ...} when suspended
+    awaiting: Optional[dict] = None   # {"step": "1", "kind": "approval", "asking": ...} when suspended
     replayed: int = 0                 # steps answered from the journal instead of being run again
 
     @property
@@ -108,6 +118,9 @@ class Project:
 
     Model access, in order: `provider` (any object with the provider interface), `mock` (a dict or the path of
     a JSON script, as for --mock), `api_key`, else the ANTHROPIC_API_KEY environment variable.
+
+    Journal: `journal` (a file, ":memory:", or a postgresql:// URL), else the GANYMEDE_JOURNAL environment variable,
+    else `journal` in ganymede.toml, else .ganymede/journal.db.
     """
 
     def __init__(self, path: Union[str, os.PathLike] = ".", *, api_key: Optional[str] = None, provider=None,
@@ -123,11 +136,8 @@ class Project:
         self._api_key, self._provider, self._model = api_key, provider, model
         self._mock = self._load_mock(mock)
         self._trace = trace
-        if journal is None:
-            jp = (self.manifest.journal_path() if self.manifest and self.manifest.journal_path()
-                  else self.root / DEFAULT_JOURNAL)
-        else:
-            jp = journal if str(journal) == ":memory:" else Path(journal)
+        # journal=, else GANYMEDE_JOURNAL, else ganymede.toml, else the default; a postgresql:// URL stays a string
+        jp = journal_location(journal, self.manifest, self.root / DEFAULT_JOURNAL)
         env = self.manifest.journal_key_env if self.manifest else DEFAULT_KEY_ENV
         self.journal = Journal(jp, os.environ.get(env) or None, env)    # encrypted when that variable is set
         self._files: dict = {}
@@ -238,34 +248,77 @@ class Project:
             return self._provider
         if self._mock is not None:
             return MockProvider(copy.deepcopy(self._mock))       # a fresh script for every run
-        key = self._api_key or os.environ.get("ANTHROPIC_API_KEY")
-        if not key:
+        provider = build_provider(self.manifest.providers if self.manifest else None, api_key=self._api_key)
+        if provider is None:
             raise GanymedeUsageError("no model access: pass api_key=, provider= or mock=, or set ANTHROPIC_API_KEY")
-        return AnthropicProvider(key)
+        return provider
 
-    def _tracer(self) -> Tracer:
+    def _tracer(self, on_event=None) -> Tracer:
+        listeners = [on_event] if on_event is not None else []
         if self._trace is True:
-            return Tracer(stream=sys.stderr)
+            return Tracer(stream=sys.stderr, listeners=listeners)
         if self._trace:
-            return Tracer(stream=self._trace)                    # a file-like object to write the trace to
-        return Tracer(enabled=False)
+            return Tracer(stream=self._trace, listeners=listeners)   # a file-like object to write the trace to
+        return Tracer(enabled=False, listeners=listeners)
 
     def _opts(self, **extra) -> RunOptions:
         m = self.manifest
         return RunOptions(interactive=False, model=self._model, models=m.models if m else None,
                           prices=m.prices if m else None, host=settings_for(m, self.root),
                           language=m.language if m else "1", capabilities=m.capabilities if m else None,
-                          **(m.run_limits if m else {}), **extra)
+                          thread_ttl=m.thread_ttl if m else None, **(m.run_limits if m else {}), **extra)
 
     def _result(self, outcome) -> RunResult:
         r = RunResult(outcome.run_id, outcome.status, to_jsonable(outcome.result) if outcome.status == "done" else None,
                       outcome.message, None, outcome.replayed)
         if outcome.status == "suspended":
-            r.awaiting = {"step": outcome.step, "asking": to_jsonable(outcome.value)}
+            r.awaiting = self._awaiting(outcome.run_id)
         return r
 
-    def run(self, flow: str, *args, file: Optional[str] = None, auto_approve: bool = False, **kwargs) -> RunResult:
-        """Start a run and carry it as far as it goes: to a result, a failure, or a pause for a person."""
+    def _awaiting(self, run_id: str) -> Optional[dict]:
+        a = awaiting(self.journal, run_id)
+        return None if a is None else {k: to_jsonable(v) for k, v in a.items() if k != "type"}
+
+    def stream(self, flow: str, *args, **kwargs) -> Iterator[dict]:
+        """Start a run like `run()`, and yield its events as they happen (docs/streaming.md): plain dicts with a
+        "type", ending with {"type": "finished", "status", "result", "message"}. Each agent's text arrives in
+        pieces ({"type": "text", "agent", "text"}) as the model writes it. A problem `run()` would raise before
+        the run starts is raised from the first `next()`. Stopping early does not stop the run: it goes on in
+        the background, as it would after `run()`."""
+        events: queue.Queue = queue.Queue()
+        end = object()
+        failure: list = []
+
+        def work():
+            try:
+                self.run(flow, *args, on_event=events.put, **kwargs)
+            except BaseException as e:          # noqa: BLE001 - handed to the caller below
+                failure.append(e)
+            finally:
+                events.put(end)
+
+        worker = threading.Thread(target=work, daemon=True, name=f"ganymede-run-{flow}")
+        worker.start()
+        while True:
+            ev = events.get()
+            if ev is end:
+                break
+            yield ev
+        worker.join()
+        if failure:
+            raise failure[0]
+
+    def run(self, flow: str, *args, file: Optional[str] = None, auto_approve: bool = False,
+            thread: Optional[str] = None, on_event: Optional[Callable[[dict], None]] = None,
+            **kwargs) -> RunResult:
+        """Start a run and carry it as far as it goes: to a result, a failure, or a pause for a person.
+
+        `thread="..."` starts it in a thread: agents with `memory N per thread` remember what they were asked and
+        answered in earlier runs with the same thread id (a user or conversation id, say). A flow that may call
+        such an agent needs one.
+
+        `on_event=f` calls `f(event)` with each of the run's events as it happens, on the thread that made it
+        (see `stream()` and docs/streaming.md); model text is then streamed from the provider."""
         entry, decl = self._find(flow, file)
         values = self._args(decl, entry.chk, args, kwargs)
         m = self.manifest
@@ -273,19 +326,26 @@ class Project:
         if absent:
             raise GanymedeUsageError("a budget limits `cost`, but no price is configured for: " + ", ".join(absent)
                                  + ' (add [prices."<model>"] with input and output to ganymede.toml)')
+        try:
+            require_thread(entry.chk, decl, thread)
+        except ThreadError as e:
+            raise GanymedeUsageError(str(e)) from None
         base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
         outcome = start_run(self.journal, entry.chk, decl, values, entry.stored, entry.path, base,
-                            self._provider_now(), self._tracer(), self._opts(auto_yes=auto_approve))
+                            self._provider_now(), self._tracer(on_event),
+                            self._opts(auto_yes=auto_approve, thread=thread))
         return self._result(outcome)
 
     def resume(self, run_id: str, *, approve: Optional[bool] = None, rerun: bool = False,
-               by: str = "python", reason: Optional[str] = None, edit: Any = NO_EDIT) -> RunResult:
+               by: str = "python", reason: Optional[str] = None, edit: Any = NO_EDIT,
+               answer: Any = NO_EDIT, on_event: Optional[Callable[[dict], None]] = None) -> RunResult:
         """Continue a run: answer its pending approval (approve=True/False, with an optional `reason` for a
         rejection, which `human.review` hands to the flow), or retry one that errored.
 
         `edit=value` answers a pending `human.review` with a changed value (the flow gets `edited(value)`). The
         value is JSON-shaped (dicts, lists, str, int, float, bool, None) and must fit the reviewed value's type;
-        if it does not, GanymedeUsageError is raised and the run keeps waiting."""
+        if it does not, GanymedeUsageError is raised and the run keeps waiting. `answer=value` answers a pending
+        `human.ask` the same way."""
         run = self.journal.get_run(run_id)
         if run is None:
             raise GanymedeUsageError(f"no run `{run_id}` in {self.journal.path}")
@@ -293,20 +353,22 @@ class Project:
             raise GanymedeUsageError("reason must be a str")
         if edit is not NO_EDIT and approve is False:
             raise GanymedeUsageError("edit= approves the review with a changed value; it cannot go with approve=False")
-
-        def loader(source: str) -> Checker:
-            unit = compile_stored(source, run["file_path"] or None, parse=_parse)
-            if unit.errors:
-                raise GanymedeCheckError(Path(unit.path or "stored source"), unit.source, unit.errors, unit)
-            return unit.chk
-
         try:
-            outcome = resume_run(self.journal, run_id, loader, self._provider_now(), self._tracer(),
+            outcome = resume_run(self.journal, run_id, lambda source: self._stored(run), self._provider_now(),
+                                 self._tracer(on_event),
                                  self._opts(decision=approve, decision_source=f"api:{by}", rerun=rerun, reason=reason,
-                                            edit=to_jsonable(edit) if edit is not NO_EDIT else NO_EDIT))
+                                            edit=to_jsonable(edit) if edit is not NO_EDIT else NO_EDIT,
+                                            answer=to_jsonable(answer) if answer is not NO_EDIT else NO_EDIT))
         except InvalidEdit as e:
             raise GanymedeUsageError(str(e)) from None
         return self._result(outcome)
+
+    def _stored(self, run: dict) -> Checker:
+        """The checked source a run started with (it replays that, whatever the files say now)."""
+        unit = compile_stored(run["source"], run["file_path"] or None, parse=_parse)
+        if unit.errors:
+            raise GanymedeCheckError(Path(unit.path or "stored source"), unit.source, unit.errors, unit)
+        return unit.chk
 
     def get(self, run_id: str) -> RunResult:
         """The current state of a run, without running anything."""
@@ -315,14 +377,180 @@ class Project:
             raise GanymedeUsageError(f"no run `{run_id}` in {self.journal.path}")
         r = RunResult(run_id, run["status"], to_jsonable(loads(run["result"])) if run["result"] else None,
                       run["error"] or "")
-        pending = self.journal.pending_step(run_id) if run["status"] == "suspended" else None
-        if pending:
-            r.awaiting = {"step": pending["step"], "asking": to_jsonable((loads(pending["input"]) or {}).get("value"))}
+        if run["status"] == "suspended":
+            r.awaiting = self._awaiting(run_id)
         return r
 
-    def runs(self, status: Optional[str] = None, limit: int = 50) -> list:
-        return [{k: r[k] for k in ("run_id", "flow", "status", "trigger", "created")}
-                for r in self.journal.list_runs(status, limit)]
+    def signal(self, run_id: str, event: str, value: Any = None) -> RunResult:
+        """Send `event` (declared `event NAME: Type` in the run's source) to a run, with a value that fits its type.
+        If the run is waiting for it in `event.wait`, it continues now, and the result says how far it got;
+        otherwise the event is kept until the run waits for it. GanymedeUsageError if the run has ended, does not
+        declare the event, or the value does not fit."""
+        run = self.journal.get_run(run_id)
+        if run is None:
+            raise GanymedeUsageError(f"no run `{run_id}` in {self.journal.path}")
+        try:
+            waiting = deliver_event(self.journal, run_id, self._stored(run), event, to_jsonable(value))
+        except InvalidEdit as e:
+            raise GanymedeUsageError(str(e)) from None
+        return self.resume(run_id) if waiting else self.get(run_id)
+
+    def cancel(self, run_id: str) -> RunResult:
+        """Cancel a run for good: it stops at its next step (tool workers it runs in this process are stopped at
+        once) and can never be resumed. GanymedeUsageError if it had already ended."""
+        if self.journal.get_run(run_id) is None:
+            raise GanymedeUsageError(f"no run `{run_id}` in {self.journal.path}")
+        if not cancel_run(self.journal, run_id):
+            raise GanymedeUsageError(f"run `{run_id}` has already ended ({self.journal.get_run(run_id)['status']})")
+        return self.get(run_id)
+
+    def test(self, name: Optional[str] = None, *, file: Optional[str] = None) -> list:
+        """Run the project's `test` declarations (only those whose name contains `name`, and only `file`'s, if
+        given) and return a `TestResult` for each: `name`, `file`, `line`, `passed`, `status`, `message`, `ms`.
+        Tests use only their mocks, so no model access is needed and nothing is journaled. A file that declares
+        tests but does not check raises GanymedeCheckError."""
+        from .testing import run_unit, tests_of
+        paths = self._paths()
+        if file is not None:
+            target = (self.root / file).resolve()
+            paths = [p for p in paths if p.resolve() == target]
+            if not paths:
+                raise GanymedeUsageError(f"no .gmd file {file} in {self.root}")
+        out = []
+        for p in paths:
+            unit = self._file(p)
+            if not unit.ok:
+                if unit.program is None or tests_of(unit):
+                    raise GanymedeCheckError.of(unit)
+                continue
+            out += run_unit(unit, name=name, file=self._shown(p), **self._test_options(unit))
+        return out
+
+    def tester(self, mocks: Optional[dict] = None) -> FlowTester:
+        """A FlowTester: runs this project's flows with mocks written in Python (`{"classify": lambda message:
+        ..., "human.approve": True}`), for pytest. Nothing is journaled and no model is called."""
+        return FlowTester(self, mocks)
+
+    def eval(self, flow: str, cases, *, score: Union[str, list], file: Optional[str] = None,
+             budget: Union[None, float, str] = None, baseline: Union[None, str, os.PathLike] = None,
+             repeat: int = 1) -> "EvalResult":
+        """Run `flow` on every case and score each result with the flow `score`, or with each flow of a list of
+        them (each returns Float in 0.0..1.0 and gets its parameters by name from the case, plus `result`).
+        `cases` is the path of a JSONL file (one JSON object per line) or a list of dicts; each case's keys name
+        the flow's parameters. `repeat` runs each case that many times, to see how much its score varies. Every
+        run is journaled and uses this project's model access (mock= for a scripted one). `budget` (USD) refuses
+        to start if the worst case of all the runs could cost more; `baseline` is an earlier result saved with
+        `EvalResult.save`, to compare against (`changes()`). GanymedeUsageError if the eval cannot start."""
+        from .evals import EvalError
+        try:
+            return self._eval(flow, cases, score, file, budget, baseline, repeat)
+        except EvalError as e:
+            raise GanymedeUsageError(str(e)) from None
+
+    def _eval(self, flow, cases, score, file, budget, baseline, repeat):
+        from .evals import (EvalError, check_budget, check_repeat, check_scorers, load_baseline, load_cases,
+                            parse_usd, run_eval)
+        entry, decl = self._find(flow, file)
+        names = [score] if isinstance(score, str) else list(score) if isinstance(score, (list, tuple)) else None
+        if names is None or not all(isinstance(n, str) for n in names):
+            raise EvalError("score is the name of a scorer flow, or a list of them")
+        scorers = []
+        for name in names:
+            scorer = entry.chk.callables.get(name)
+            if not isinstance(scorer, N.FlowDecl):
+                raise EvalError(f"no flow named `{name}` in {entry.path.name} to score with")
+            scorers.append(scorer)
+        check_scorers(scorers)
+        check_repeat(repeat)
+        if isinstance(cases, (str, os.PathLike)):
+            rows = load_cases(cases)
+        else:
+            rows = list(enumerate(cases, 1))
+            if not rows or not all(isinstance(c, dict) for _, c in rows):
+                raise EvalError("cases is a JSONL path or a non-empty list of dicts")
+        m = self.manifest
+        cfg = EstimateConfig(**({**m.run_limits, **m.estimate} if m else {}))
+        check_budget(Estimator(entry.chk, cfg, prices=m.prices if m else None, models=m.models if m else None,
+                               model_override=self._model), decl, scorers, len(rows),
+                     None if budget is None else parse_usd(budget), repeat)
+        base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
+        return run_eval(self.journal, entry.chk, decl, scorers, rows, source=entry.stored, file_path=entry.path,
+                        base_dirs=base, provider=self._provider_now, opts=self._opts(), repeat=repeat,
+                        baseline=None if baseline is None else load_baseline(baseline))
+
+    def _shown(self, path: Path) -> str:
+        try:
+            return path.resolve().relative_to(self.root).as_posix()
+        except ValueError:
+            return str(path)
+
+    def _test_options(self, unit: Unit) -> dict:
+        m = self.manifest
+        return {"prices": m.prices if m else None, "host": settings_for(m, self.root),
+                "base_dirs": (m.host_dirs() if m else []) + [unit.path.parent, unit.path.parent.parent, self.root],
+                "capabilities": m.capabilities if m else None,
+                "max_parallel": (m.run_limits.get("max_parallel") if m else None)}
+
+    def runs(self, status: Optional[str] = None, limit: int = 50, thread: Optional[str] = None) -> list:
+        return [{k: r[k] for k in ("run_id", "flow", "status", "trigger", "created", "thread")}
+                for r in self.journal.list_runs(status, limit, thread)]
+
+    # ---------------------------------------------------------------- threads (`memory N per thread`, `state`)
+    def threads(self) -> list:
+        """Every thread in the journal: {thread, runs, exchanges, agents, state, last}, most recently used first
+        (`state`: the names of the states it holds)."""
+        return self.journal.list_threads()
+
+    def thread_state(self, thread: str) -> dict:
+        """The state a thread holds, by name, as plain Python data. A state never written is not listed: it reads
+        as its declared default."""
+        return {s["name"]: s["value"] for s in self.journal.thread_state(thread)}
+
+    def set_thread_state(self, thread: str, name: str, value: Any) -> None:
+        """Set a thread's value of `state name` (before its first run, say), checked against the type the
+        project declares for it: GanymedeUsageError if no file declares it, the value does not fit, or the thread
+        id is invalid. The value replaces the whole state, as a write in a flow does."""
+        try:
+            check_thread_id(thread)
+            stored = check_state_value((f.chk for f in (self._file(p) for p in self._paths()) if f.ok), name, value)
+        except (StateError, ThreadError) as e:
+            raise GanymedeUsageError(str(e)) from None
+        self.journal.set_state(thread, name, stored, source="python")
+
+    def thread_memory(self, thread: str, agent: Optional[str] = None) -> list:
+        """What a thread remembers, oldest first: {agent, run_id, question, answer, ts} (one agent's, with
+        `agent`). Each agent is shown only its own last N."""
+        return [{k: e[k] for k in ("agent", "run_id", "question", "answer", "ts")}
+                for e in self.journal.thread_exchanges(thread, agent)]
+
+    def clear_thread(self, thread: str, agent: Optional[str] = None, *, state: Optional[str] = None) -> int:
+        """Forget what a thread remembers, memory and state (only agent `agent`'s memory and state `state`, when
+        either is given); returns how many exchanges and state values were deleted. Its runs stay."""
+        return sum(self.journal.clear_thread(thread, agent, state))
+
+    def expire_threads(self, idle: Union[None, str, float] = None, *, dry_run: bool = False) -> list:
+        """Forget what every thread idle for longer than `idle` remembers, memory and state (a time like "30d", or
+        seconds; default:
+        ganymede.toml run.thread_ttl) and return their ids; with dry_run=True, only return them. A thread is idle
+        when nothing was added to it and no run of it started or changed since, and none of its runs is still
+        waiting. Its runs stay."""
+        from .budget import wait_seconds
+        if idle is None:
+            if not (self.manifest and self.manifest.thread_ttl):
+                raise GanymedeUsageError('pass idle= ("30d"), or set thread_ttl under [run] in ganymede.toml')
+            seconds = self.manifest.thread_ttl
+        elif isinstance(idle, str):
+            try:
+                seconds = wait_seconds(idle)
+            except ValueError as e:
+                raise GanymedeUsageError(f"idle: {e}") from None
+        elif isinstance(idle, (int, float)) and not isinstance(idle, bool) and idle > 0:
+            seconds = float(idle)
+        else:
+            raise GanymedeUsageError("idle is a time like \"30d\", or a positive number of seconds")
+        if dry_run:
+            return self.journal.idle_threads(seconds)
+        return sorted(self.journal.expire_threads(seconds))
 
     def estimate(self, flow: str, *, file: Optional[str] = None) -> dict:
         """The flow's static worst case (see `gmd estimate`): calls, tokens, cost in USD (None if a model has no

@@ -5,16 +5,23 @@
     language = "1"                      # the language version (docs/language.md); absent means "1"
 
     [run]
-    journal = ".ganymede/journal.db"        # relative to the manifest's directory
+    journal = ".ganymede/journal.db"        # relative to the manifest's directory, or "postgresql://..." (docs/journal.md)
     journal_key_env = "GANYMEDE_JOURNAL_KEY"  # with this variable set, run contents are encrypted (docs/journal.md)
     max_tokens = 4096                   # output tokens allowed per model call
     max_rounds = 8                      # model calls one agent may make
     max_retries = 2                     # validation retries per agent
     max_parallel = 8                    # `par` branches and `par for` items running at the same time
+    thread_ttl = "30d"                  # forget what a thread remembers once it has been idle this long (s, min, h, d)
 
     [models]                            # aliases for `model fast` / `model large` in .gmd files
     default = "claude-sonnet-5-5"
     fast = "claude-haiku-5-5"
+    cheap = "openai:some-model"         # PROVIDER:model sends it to [providers.PROVIDER]; a bare id goes to Anthropic
+
+    [providers.openai]                  # optional: models from other APIs
+    kind = "openai"                     # "anthropic", or "openai" for any OpenAI-compatible chat completions API
+    key_env = "OPENAI_API_KEY"          # the variable holding its key (the key never goes in this file)
+    base_url = "https://api.openai.com/v1"
 
     [host]
     paths = ["tools"]                   # directories searched for `= python "module:function"` tools
@@ -24,6 +31,15 @@
     timeout_seconds = 60                # a tool call running longer than this is killed
     env = ["MY_TOOL_TOKEN"]             # environment variables workers may see (they get no others)
 
+    [mcp.github]                        # an MCP server for `= mcp "github:tool"` tools, started with the run
+    command = ["npx", "-y", "@modelcontextprotocol/server-github"]
+    env = ["GITHUB_PERSONAL_ACCESS_TOKEN"]  # passed through from the environment (it gets no others)
+
+    [mcp.search]                        # a remote one, over streamable HTTP
+    url = "https://search.example.com/mcp"
+    headers = { Authorization = "Bearer ${SEARCH_TOKEN}" }   # ${VAR} comes from the environment
+    timeout_seconds = 30                # per call (default: [host] timeout_seconds)
+
     [capabilities]                      # what a made-up capability kind may touch, enforced while tools run
     "db.write" = ['net("db.internal")'] # (kinds with no entry are checked before the run only: W006)
     "pricing.override" = []             # nothing: pure computation
@@ -31,6 +47,8 @@
     [prices."claude-sonnet-5-5"]        # USD per million tokens, from your provider's pricing page.
     input = 3.00                        # Needed only if a flow declares a `cost` budget; never guessed.
     output = 15.00
+    cache_read = 0.30                   # optional, both or neither: with them, prompts of this model are cached
+    cache_write = 3.75
 
     [estimate]                          # assumptions for `gmd estimate` (the worst case is an upper bound
     input_tokens = 4000                 # under these, not a prediction)
@@ -51,6 +69,14 @@
     secret_env = "TICKET_HOOK_SECRET"   # the secret itself lives in the environment, never in this file
     signature = "timestamped"           # (default) or "body" for senders like GitHub that sign the body alone
 
+    [[serve.hooks]]                     # POST /hooks/paid sends event `paid` to a waiting run instead
+    name = "paid"
+    event = "paid"
+    run_field = "metadata.run_id"       # where in the JSON body the run id is
+    value_field = "data"                # the event's value (default: the whole body)
+    flow = "checkout"                   # optional: only runs of this flow take it
+    secret_env = "PAYMENT_HOOK_SECRET"
+
     [[serve.schedules]]                 # `every` = interval ("30s", "5min", "1h") or `at` = daily "09:00"
     name = "morning"
     flow = "digest"
@@ -59,24 +85,27 @@
 """
 from __future__ import annotations
 
+import os
 import re
 import tomllib
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
 
-from .budget import Price, _parse_one
+from .budget import Price, _parse_one, wait_seconds
 from .errors import GanymedeError
+from .journal_pg import is_database_url
 
 MANIFEST_NAME = "ganymede.toml"
+JOURNAL_ENV = "GANYMEDE_JOURNAL"         # names the journal (a path or a postgresql:// URL), ahead of ganymede.toml
 LANGUAGE_VERSIONS = ("1",)               # language versions this engine can check and run (docs/language.md)
 LANGUAGE_DEFAULT = "1"                  # what a project without `language`, or a lone .gmd file, is written in
 RUN_LIMITS = ("max_tokens", "max_rounds", "max_retries", "max_parallel")
 ESTIMATE_KEYS = ("input_tokens", "tool_result_tokens", "tools_per_round", "model_seconds", "tool_seconds")
 SERVE_KEYS = {"host", "port", "max_concurrent_runs", "resume_interrupted", "token_env", "approver_token_env",
               "max_body_bytes", "hooks", "schedules"}
-KNOWN_KEYS = {"project": {"name", "language"}, "run": {"journal", "journal_key_env", *RUN_LIMITS}, "serve": SERVE_KEYS, "host": {"paths", "mode", "python", "node", "timeout_seconds", "env"},
+KNOWN_KEYS = {"project": {"name", "language"}, "run": {"journal", "journal_key_env", "thread_ttl", *RUN_LIMITS}, "serve": SERVE_KEYS, "host": {"paths", "mode", "python", "node", "timeout_seconds", "env"},
               "estimate": set(ESTIMATE_KEYS)}
 
 
@@ -85,15 +114,20 @@ class ManifestError(GanymedeError):
 
 
 HOOK_SIGNATURES = ("timestamped", "body")
+HOOK_KEYS = {"name", "flow", "event", "secret_env", "file", "signature", "run_field", "value_field"}
+_FIELD = re.compile(r"[^.\s]+(\.[^.\s]+)*")
 
 
 @dataclass
 class HookConfig:
     name: str
-    flow: str
+    flow: Optional[str]                     # the flow it starts; with `event`, optionally the flow whose runs take it
     secret_env: str
     file: Optional[str] = None
     signature: str = "timestamped"          # "body": GitHub-style, the body alone is signed (replayable)
+    event: Optional[str] = None             # send this event to a run instead of starting one
+    run_field: Optional[str] = None         # with `event`: dotted path in the JSON body to the run id
+    value_field: Optional[str] = None       # with `event`: dotted path to the event's value (None: the whole body)
 
 
 @dataclass
@@ -136,20 +170,39 @@ class Manifest:
     serve: ServeConfig = field(default_factory=ServeConfig)
     prices: dict = field(default_factory=dict)        # model id -> Price
     run_limits: dict = field(default_factory=dict)    # max_tokens / max_rounds / max_retries / max_parallel
+    thread_ttl: Optional[float] = None                # seconds a thread may stay idle before it is forgotten
     estimate: dict = field(default_factory=dict)      # assumptions for `gmd estimate`
     capabilities: dict = field(default_factory=dict)  # made-up kind -> [Cap] of fs/net/shell grants (W006)
+    providers: dict = field(default_factory=dict)     # name -> ProviderConfig, from [providers.NAME]
+    mcp: dict = field(default_factory=dict)           # name -> McpServerConfig, from [mcp.NAME]
     warnings: list = field(default_factory=list)
 
     @property
     def root(self) -> Path:
         return self.path.parent
 
-    def journal_path(self) -> Optional[Path]:
-        return (self.root / self.journal) if self.journal else None
+    def journal_path(self) -> Union[None, str, Path]:
+        """run.journal: a path relative to this file, or a postgresql:// URL as it is."""
+        if not self.journal:
+            return None
+        return self.journal if is_database_url(self.journal) else self.root / self.journal
 
     def host_dirs(self) -> list:
         return [self.root / p for p in self.host_paths]
 
+
+def journal_location(explicit=None, manifest: Optional["Manifest"] = None, default=None, env=None):
+    """Where a command's journal is: `explicit` (--journal, journal=), else the GANYMEDE_JOURNAL variable, else
+    run.journal in ganymede.toml, else `default`. A postgresql:// URL is returned as the string it is; anything else
+    is a Path (`explicit` and the variable are relative to the current folder, run.journal to the manifest)."""
+    env = os.environ if env is None else env
+    for given in (explicit, env.get(JOURNAL_ENV) or None):
+        if given is not None:
+            given = str(given)
+            return given if given == ":memory:" or is_database_url(given) else Path(given)
+    if manifest is not None and manifest.journal_path() is not None:
+        return manifest.journal_path()
+    return default
 
 def find_manifest(start: Path) -> Optional[Path]:
     start = start.resolve()
@@ -162,7 +215,10 @@ def find_manifest(start: Path) -> Optional[Path]:
 
 def load_manifest(path: Path) -> Manifest:
     try:
-        data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+        # utf-8-sig: a byte-order mark (Notepad, PowerShell 5.1's Set-Content -Encoding utf8) is skipped, as in .gmd files
+        data = tomllib.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except UnicodeDecodeError as e:
+        raise ManifestError(f"{path}: not UTF-8 text ({e.reason} at byte {e.start}); save it as UTF-8") from None
     except tomllib.TOMLDecodeError as e:
         raise ManifestError(f"{path}: invalid TOML: {e}") from None
     m = Manifest(Path(path))
@@ -179,7 +235,7 @@ def load_manifest(path: Path) -> Manifest:
             if k not in keys:
                 m.warnings.append(f"unknown key `{k}` in [{sec}]")
     for k in data:
-        if k not in KNOWN_KEYS and k not in ("models", "prices", "capabilities"):
+        if k not in KNOWN_KEYS and k not in ("models", "prices", "capabilities", "providers", "mcp"):
             m.warnings.append(f"unknown section [{k}]")
 
     for label, value in (("project.name", proj.get("name")), ("run.journal", run.get("journal")),
@@ -228,6 +284,14 @@ def load_manifest(path: Path) -> Manifest:
         v = positive_int(run, key, f"run.{key}", 0 if key == "max_retries" else 1)
         if v is not None:
             m.run_limits[key] = v
+    ttl = run.get("thread_ttl")
+    if ttl is not None:
+        try:
+            m.thread_ttl = wait_seconds(ttl) if isinstance(ttl, str) else None
+        except ValueError:
+            m.thread_ttl = None
+        if m.thread_ttl is None:
+            raise ManifestError(f'{path}: run.thread_ttl must be a time with a unit (s, min, h or d), like "30d"')
     est = section("estimate")
     for key in ESTIMATE_KEYS:
         v = positive_int(est, key, f"estimate.{key}", 0)
@@ -238,16 +302,130 @@ def load_manifest(path: Path) -> Manifest:
     m.capabilities = _load_capabilities(section("capabilities"), path)
 
     for model, entry in section("prices").items():
-        if not isinstance(entry, dict) or set(entry) != {"input", "output"}:
-            raise ManifestError(f'{path}: [prices."{model}"] needs exactly `input` and `output` '
-                                f"(USD per million tokens)")
+        keys = set(entry) if isinstance(entry, dict) else set()
+        if not isinstance(entry, dict) or not {"input", "output"} <= keys or not keys <= PRICE_KEYS:
+            raise ManifestError(f'{path}: [prices."{model}"] needs `input` and `output` (USD per million tokens), '
+                                f"and may add `cache_read` and `cache_write`; nothing else")
+        if ("cache_read" in keys) != ("cache_write" in keys):
+            raise ManifestError(f'{path}: [prices."{model}"] needs both `cache_read` and `cache_write`, or neither')
         nums = {}
         for k, v in entry.items():
             if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
                 raise ManifestError(f'{path}: prices."{model}".{k} must be a non-negative number')
             nums[k] = Decimal(str(v))
-        m.prices[model] = Price(nums["input"], nums["output"])
+        m.prices[model] = Price(nums["input"], nums["output"], nums.get("cache_read"), nums.get("cache_write"))
+    m.providers = _load_providers(section("providers"), path)
+    m.mcp = _load_mcp(section("mcp"), path)
     return m
+
+
+MCP_KEYS = {"command", "env", "cwd", "url", "headers", "timeout_seconds"}
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+@dataclass
+class McpServerConfig:
+    """`[mcp.NAME]`: an MCP server whose tools `= mcp "NAME:tool"` declarations call. Either `command` (a local
+    server, spoken to over stdio) or `url` (a remote one, over streamable HTTP)."""
+    name: str
+    command: Optional[list] = None          # argv; the program is looked up on PATH
+    env: tuple = ()                         # environment variables passed through (it gets no others but PATH & co.)
+    cwd: Optional[Path] = None              # where a local server starts (default: the project folder)
+    url: Optional[str] = None
+    headers: dict = field(default_factory=dict)   # sent with every request; `${VAR}` is replaced from the environment
+    timeout: Optional[float] = None         # seconds a call may take (default: [host] timeout_seconds)
+
+
+def _load_mcp(table: dict, path) -> dict:
+    """[mcp.NAME] tables. Secrets stay in the environment: `env` names variables, and headers refer to them as
+    `${VAR}`."""
+    out = {}
+    for name, entry in table.items():
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            raise ManifestError(f"{path}: mcp.{name}: a server name is letters, digits, - or _")
+        if not isinstance(entry, dict):
+            raise ManifestError(f"{path}: mcp.{name} must be a table ([mcp.{name}])")
+        unknown = set(entry) - MCP_KEYS
+        if unknown:
+            raise ManifestError(f"{path}: mcp.{name}: unknown key `{sorted(unknown)[0]}` "
+                                f"(keys: {', '.join(sorted(MCP_KEYS))})")
+        command, url = entry.get("command"), entry.get("url")
+        if (command is None) == (url is None):
+            raise ManifestError(f'{path}: mcp.{name} needs exactly one of `command` (a local server: '
+                                f'command = ["npx", "-y", "some-server"]) or `url` (a remote one)')
+        if command is not None and (not isinstance(command, list) or not command
+                                    or not all(isinstance(x, str) and x for x in command)):
+            raise ManifestError(f'{path}: mcp.{name}.command must be a list of strings, like ["npx", "-y", "pkg"]')
+        if url is not None and not (isinstance(url, str) and re.match(r"^https?://", url)):
+            raise ManifestError(f"{path}: mcp.{name}.url must be an http:// or https:// URL")
+        env = entry.get("env", [])
+        if not isinstance(env, list) or not all(isinstance(x, str) and _ENV_NAME.match(x) for x in env):
+            raise ManifestError(f"{path}: mcp.{name}.env must be a list of environment variable names")
+        if env and url is not None:
+            raise ManifestError(f"{path}: mcp.{name}: `env` is for a local server (`command`); a remote one gets "
+                                f"what it needs through `headers`")
+        headers = entry.get("headers", {})
+        if not isinstance(headers, dict) or not all(isinstance(k, str) and isinstance(v, str)
+                                                    for k, v in headers.items()):
+            raise ManifestError(f'{path}: mcp.{name}.headers must be a table of strings, like '
+                                f'{{ Authorization = "Bearer ${{MY_TOKEN}}" }}')
+        if headers and command is not None:
+            raise ManifestError(f"{path}: mcp.{name}: `headers` are for a remote server (`url`)")
+        cwd = entry.get("cwd")
+        if cwd is not None and (not isinstance(cwd, str) or command is None):
+            raise ManifestError(f"{path}: mcp.{name}.cwd must be a folder (relative to ganymede.toml), "
+                                f"for a local server")
+        t = entry.get("timeout_seconds")
+        if t is not None and (isinstance(t, bool) or not isinstance(t, (int, float)) or t <= 0):
+            raise ManifestError(f"{path}: mcp.{name}.timeout_seconds must be a positive number")
+        root = Path(path).parent
+        out[name] = McpServerConfig(name, list(command) if command else None, tuple(env),
+                                    (root / cwd) if cwd else (root if command else None), url, dict(headers),
+                                    float(t) if t is not None else None)
+    return out
+
+
+PRICE_KEYS = {"input", "output", "cache_read", "cache_write"}
+PROVIDER_KINDS = ("anthropic", "openai")
+PROVIDER_KEYS = {"kind", "key_env", "base_url"}
+DEFAULT_KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
+_PROVIDER_NAME = re.compile(r"^[a-z][a-z0-9_-]*$")
+
+
+@dataclass
+class ProviderConfig:
+    """`[providers.NAME]`: where models named `NAME:model` are sent. The key itself lives in the environment."""
+    name: str
+    kind: str                               # anthropic | openai (the OpenAI-compatible chat completions API)
+    key_env: str
+    base_url: Optional[str] = None          # None: the provider's own API
+
+
+def _load_providers(table: dict, path) -> dict:
+    out = {}
+    for name, entry in table.items():
+        if not _PROVIDER_NAME.match(name):
+            raise ManifestError(f"{path}: providers.{name}: a provider name is lowercase letters, digits, - or _")
+        if not isinstance(entry, dict):
+            raise ManifestError(f"{path}: providers.{name} must be a table ([providers.{name}])")
+        unknown = set(entry) - PROVIDER_KEYS
+        if unknown:
+            raise ManifestError(f"{path}: providers.{name}: unknown key `{sorted(unknown)[0]}` "
+                                f"(keys: kind, key_env, base_url)")
+        kind = entry.get("kind", name if name in PROVIDER_KINDS else None)
+        if kind not in PROVIDER_KINDS:
+            raise ManifestError(f'{path}: providers.{name}.kind must be "anthropic" or "openai" '
+                                f"(any API compatible with OpenAI's chat completions)")
+        key_env = entry.get("key_env", DEFAULT_KEY_ENV[kind] if name == kind else None)
+        if not isinstance(key_env, str) or not key_env:
+            raise ManifestError(f"{path}: providers.{name}.key_env must name the environment variable that holds "
+                                f"its API key (the key itself never goes in this file)")
+        base_url = entry.get("base_url")
+        if base_url is not None and not (isinstance(base_url, str) and re.match(r"^https?://", base_url)):
+            raise ManifestError(f"{path}: providers.{name}.base_url must be an http:// or https:// URL")
+        out[name] = ProviderConfig(name, kind, key_env, base_url.rstrip("/") if base_url else None)
+    return out
 
 
 def _language_version(value, path) -> str:
@@ -340,12 +518,34 @@ def _load_serve(m: Manifest, serve: dict, path) -> None:
     for i, h in enumerate(serve.get("hooks", []) or []):
         if not isinstance(h, dict):
             raise ManifestError(f"{path}: serve.hooks must be an array of tables ([[serve.hooks]])")
-        name, flow, secret = h.get("name"), h.get("flow"), h.get("secret_env")
+        name, flow, secret, event = h.get("name"), h.get("flow"), h.get("secret_env"), h.get("event")
         if not (isinstance(name, str) and _NAME.match(name)):
             raise ManifestError(f"{path}: serve.hooks[{i}].name must be letters, digits, - or _")
-        if not isinstance(flow, str) or not isinstance(secret, str) or not secret:
-            raise ManifestError(f"{path}: hook `{name}` needs `flow` and `secret_env` (the environment variable "
-                                f"holding its signing secret; hooks are never unsigned)")
+        unknown = sorted(set(h) - HOOK_KEYS)
+        if unknown:
+            raise ManifestError(f"{path}: hook `{name}`: unknown key(s) {', '.join(unknown)} "
+                                f"(known: {', '.join(sorted(HOOK_KEYS))})")
+        if not isinstance(secret, str) or not secret:
+            raise ManifestError(f"{path}: hook `{name}` needs `secret_env` (the environment variable holding its "
+                                f"signing secret; hooks are never unsigned)")
+        if flow is not None and not isinstance(flow, str):
+            raise ManifestError(f"{path}: hook `{name}`: flow must be a flow name")
+        if event is None:
+            if flow is None:
+                raise ManifestError(f"{path}: hook `{name}` needs `flow` (the flow a delivery starts) or `event` "
+                                    f"(the event a delivery sends to a run)")
+            for k in ("run_field", "value_field"):
+                if k in h:
+                    raise ManifestError(f"{path}: hook `{name}`: `{k}` only goes with `event`")
+        else:
+            if not (isinstance(event, str) and _NAME.match(event)):
+                raise ManifestError(f"{path}: hook `{name}`: event must be an event name")
+            if "run_field" not in h:
+                raise ManifestError(f"{path}: hook `{name}` sends event `{event}`, so it needs `run_field`: where "
+                                    f"in the JSON body the run id is, like \"metadata.run_id\"")
+            for k in ("run_field", "value_field"):
+                if k in h and not (isinstance(h[k], str) and _FIELD.fullmatch(h[k])):
+                    raise ManifestError(f"{path}: hook `{name}`: {k} must be a dotted path like \"data.object\"")
         if name in seen:
             raise ManifestError(f"{path}: duplicate hook name `{name}`")
         seen.add(name)
@@ -353,7 +553,8 @@ def _load_serve(m: Manifest, serve: dict, path) -> None:
         if signature not in HOOK_SIGNATURES:
             raise ManifestError(f'{path}: hook `{name}`: signature must be "timestamped" (the default) or "body" '
                                 f'(GitHub-style, for senders that cannot add a timestamp)')
-        c.hooks.append(HookConfig(name, flow, secret, h.get("file"), signature))
+        c.hooks.append(HookConfig(name, flow, secret, h.get("file"), signature, event, h.get("run_field"),
+                                  h.get("value_field")))
 
     seen = set()
     for i, sc in enumerate(serve.get("schedules", []) or []):

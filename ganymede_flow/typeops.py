@@ -1,10 +1,14 @@
 """Turn declared Ganymede types into JSON Schemas and validate model output against them.
 
 Encoding of union types in JSON:
-  * enum-like unions (every alternative is a bare name, e.g. `low | medium | high`)
-        -> a plain string: "low"
-  * everything else (e.g. `approved | rejected(Text)`, `Diff | Abort`)
-        -> {"variant": "<name>", "value": <payload>}   ("value" omitted for bare alternatives)
+  * `none` (so the missing value of an optional type, `Text?`) -> null
+  * a variant without a payload (`low`, `pending`) -> its name as a string: "low"
+  * a Text, Int, Float, Bool, list or map -> the value itself: `Text?` is "abc" or null
+  * a record -> the object itself when it is the union's only member that is a record or a variant besides
+    `none` (`Profile?`, `Profile | Text`); otherwise, as for a variant with a payload,
+        -> {"variant": "<name>", "value": <payload>}
+  Reading JSON, the tagged form {"variant": "<name>", "value": ...} is accepted for every member.
+A record field whose type may be `none` may also be left out: that means `none`.
 """
 from __future__ import annotations
 
@@ -13,6 +17,7 @@ import json
 import re
 from typing import Any, Optional
 
+from . import media
 from . import nodes as N
 from .values import Variant, short
 
@@ -91,15 +96,76 @@ class TypeEnv:
         self.types = types
 
     # ---------- classification ----------
-    @staticmethod
-    def _is_list(name: str) -> bool:
-        return name.startswith("[") and name.endswith("]")
+    _is_list = staticmethod(N.is_list)
+    _is_map = staticmethod(N.is_map)
 
     def _is_typename(self, name: str) -> bool:
-        return name in PRIMS or name in self.types or self._is_list(name)
+        return name in PRIMS or name in self.types or self._is_list(name) or self._is_map(name)
 
     def is_enum(self, tx: list) -> bool:
         return bool(tx) and all(v.payload is None and not self._is_typename(v.name) for v in tx)
+
+    def kind(self, v: N.Variant) -> str:
+        """How a member of a flattened union is written in JSON: "none" (null), "plain" (a Text, number, Bool,
+        Unit, list or map, as itself), "record", "bare" (a variant without a payload, as its name) or "tagged"."""
+        if v.payload is not None:
+            return "tagged"
+        if v.name == "none":
+            return "none"
+        if not self._is_typename(v.name):
+            return "bare"
+        b = self.base(v.name)
+        if b in PRIMS or self._is_list(b) or self._is_map(b):
+            return "plain"
+        d = self.types.get(b)
+        return "record" if d is not None and d.fields is not None else "tagged"
+
+    def plain_record(self, tx: list) -> Optional[N.Variant]:
+        """The record member written as the object itself: the only record, with no variants but `none`
+        (the same rule as Checker.plain_record)."""
+        kinds = [self.kind(v) for v in tx]
+        recs = [v for v, k in zip(tx, kinds) if k == "record"]
+        return recs[0] if len(recs) == 1 and not any(k in ("bare", "tagged") for k in kinds) else None
+
+    def optional(self, tx: list, depth: int = 0) -> bool:
+        """May a value of this type be `none` (so a record field of it may be left out of JSON)?"""
+        for v in tx:
+            if v.payload is None:
+                d = self.types.get(v.name)
+                if v.name == "none" or (d is not None and d.variants is not None and depth < MAX_DEPTH
+                                        and self.optional(d.variants, depth + 1)):
+                    return True
+        return False
+
+    @staticmethod
+    def _json_bases(raw: Any) -> tuple:
+        """The base types a plain JSON value may be, in the order to try them."""
+        if isinstance(raw, bool):
+            return ("Bool",)
+        if isinstance(raw, int):
+            return ("Int", "Float")
+        if isinstance(raw, float):
+            return ("Float", "Int")
+        if isinstance(raw, str):
+            return ("Text",)
+        if raw is None:
+            return ("Unit",)
+        if isinstance(raw, list):
+            return ("list",)
+        if isinstance(raw, dict):
+            return ("map",)
+        return ()
+
+    def _plain_candidates(self, tx: list, raw: Any) -> list:
+        """The plain members of `tx` a JSON (or run-time) value may be, most likely first."""
+        out = []
+        for want in self._json_bases(raw):
+            for v in tx:
+                if v.payload is None and self.kind(v) == "plain":
+                    b = self.base(v.name)
+                    if b == want or (want == "list" and self._is_list(b)) or (want == "map" and self._is_map(b)):
+                        out.append(v)
+        return out
 
     def base_name(self, tx: list):
         """Follow single-name aliases (`type Path = Text`); None if tx is a real union/record."""
@@ -122,6 +188,11 @@ class TypeEnv:
     def _items(name: str) -> list:
         """A list type's item type, as a union: "[low | high]" -> [Variant(low), Variant(high)]."""
         return [N.Variant(p) for p in N.list_parts(name)]
+
+    @staticmethod
+    def _values(name: str) -> list:
+        """A map type's value type, as a union: "[Text: Int | none]" -> [Variant(Int), Variant(none)]."""
+        return [N.Variant(p) for p in N.map_parts(name)]
 
     def _inner(self, v: N.Variant):
         return v.payload or (v.name if self._is_typename(v.name) else None)
@@ -208,8 +279,9 @@ class TypeEnv:
         if name in seen or len(seen) > MAX_DEPTH:
             return False
         seen = seen | {name}
-        if self._is_list(name):
-            return any(self._name_has_limits(p, seen) for p in N.list_parts(name))
+        if self._is_list(name) or self._is_map(name):
+            parts = N.list_parts(name) if self._is_list(name) else N.map_parts(name)
+            return any(self._name_has_limits(p, seen) for p in parts)
         d = self.types.get(name)
         if d is None:
             return False
@@ -239,12 +311,21 @@ class TypeEnv:
                 if d is not None and d.variants is not None:
                     self.check_limits(d.variants, value, path, depth + 1)
             return
-        prim = "Text" if isinstance(value, str) else "Bool" if isinstance(value, bool) else \
-            "Int" if isinstance(value, int) else "Float" if isinstance(value, float) else None
-        for v in tx:                                       # a plain value in a union: `Text max 5 | none`
-            if prim and self.base(v.name) == prim:
+        # a plain value in a union (`Text max 5 | none`, `Profile?`): within the limits of a member it may be
+        cands = self._plain_candidates(tx, value)
+        if isinstance(value, dict):
+            rec = self.plain_record(tx)
+            cands = ([rec] if rec is not None else []) + cands
+        first = None
+        for v in cands:
+            try:
                 self.check_value(v.limits, value, path)
                 self._check_name(v.name, value, path, depth + 1)
+                return
+            except ValidationError as e:
+                first = first or e
+        if first is not None:
+            raise first
 
     def _check_name(self, name: str, value: Any, path: str, depth: int) -> None:
         if self._is_list(name):
@@ -252,6 +333,12 @@ class TypeEnv:
                 items = self._items(name)
                 for i, x in enumerate(value):
                     self.check_limits(items, x, f"{path}[{i}]", depth + 1)
+            return
+        if self._is_map(name):
+            if isinstance(value, dict):
+                vals = self._values(name)
+                for k, x in value.items():
+                    self.check_limits(vals, x, f"{path}[{json.dumps(k)}]", depth + 1)
             return
         d = self.types.get(name)
         if d is None:
@@ -271,19 +358,28 @@ class TypeEnv:
         if depth > MAX_DEPTH:
             raise ValidationError("type nesting too deep (recursive types are not supported)")
         tx = self.flatten(tx)
-        if self.is_enum(tx):
-            return {"type": "string", "enum": [v.name for v in tx]}
-        if len(tx) == 1 and tx[0].payload is None:
+        if len(tx) == 1 and tx[0].payload is None and tx[0].name != "none" and self._is_typename(tx[0].name):
             return self._limited(tx[0].name, tx[0].limits, depth)
-        options = []
+        rec = self.plain_record(tx)
+        options, names = [], []
         for v in tx:
-            props, req = {"variant": {"const": v.name}}, ["variant"]
-            inner = self._inner(v)
-            if inner:
-                props["value"] = self._limited(inner, v.limits if v.payload is None else None, depth + 1)
-                req.append("value")
-            options.append({"type": "object", "properties": props, "required": req})
-        return {"anyOf": options}
+            k = self.kind(v)
+            if k == "none":
+                options.append({"type": "null"})
+            elif k == "bare":
+                if not names:
+                    options.append({"type": "string", "enum": names})     # filled in as they come
+                names.append(v.name)
+            elif k == "plain" or (k == "record" and v is rec):
+                options.append(self._limited(v.name, v.limits, depth + 1))
+            else:
+                props, req = {"variant": {"const": v.name}}, ["variant"]
+                inner = self._inner(v)
+                if inner:
+                    props["value"] = self._limited(inner, v.limits if v.payload is None else None, depth + 1)
+                    req.append("value")
+                options.append({"type": "object", "properties": props, "required": req})
+        return options[0] if len(options) == 1 else {"anyOf": options}
 
     def schema_name(self, name: str, depth: int = 0) -> dict:
         if depth > MAX_DEPTH:
@@ -294,6 +390,9 @@ class TypeEnv:
             return dict(simple[name])
         if self._is_list(name):
             return {"type": "array", "items": self.schema(self._items(name), depth + 1)}
+        if self._is_map(name):
+            vals = self._values(name)
+            return {"type": "object", "additionalProperties": self.schema(vals, depth + 1) if vals else False}
         d = self.types.get(name)
         if d is None:
             raise ValidationError(f"unknown type `{name}`")
@@ -303,7 +402,8 @@ class TypeEnv:
                 props[f] = self.schema(tx, depth + 1)
                 if d.field_docs.get(f):
                     props[f] = {**props[f], "description": d.field_docs[f]}
-            out = {"type": "object", "properties": props, "required": list(d.fields)}
+            out = {"type": "object", "properties": props,
+                   "required": [f for f, tx in d.fields.items() if not self.optional(tx)]}
         else:
             out = self.schema(d.variants, depth + 1)
         return {**out, "description": d.doc} if d.doc else out
@@ -314,26 +414,62 @@ class TypeEnv:
             raise ValidationError(f"{path}: type nesting too deep")
         tx = self.flatten(tx)
         names = [v.name for v in tx]
-        if self.is_enum(tx):
-            if isinstance(raw, str) and raw in names:
-                return Variant(raw)
-            raise ValidationError(f"{path}: expected one of {names}, got {short(raw)}")
-        if len(tx) == 1 and tx[0].payload is None:
+        if len(tx) == 1 and tx[0].payload is None and tx[0].name != "none" and self._is_typename(tx[0].name):
             value = self.validate_name(tx[0].name, raw, path, depth)
             self.check_value(tx[0].limits, value, path)
             return value
-        if not (isinstance(raw, dict) and "variant" in raw):
-            raise ValidationError(f'{path}: expected an object like {{"variant": <one of {names}>, ...}}, '
-                                  f"got {short(raw)}")
+        kinds = {id(v): self.kind(v) for v in tx}
+        if raw is None and "none" in kinds.values():
+            return Variant("none")
+        if isinstance(raw, str):
+            bare = next((v for v in tx if kinds[id(v)] == "bare" and v.name == raw), None)
+            if bare is not None:
+                return Variant(raw)
+        rec = self.plain_record(tx)
+        tagged = isinstance(raw, dict) and isinstance(raw.get("variant"), str) and raw["variant"] in names
+        if rec is not None and isinstance(raw, dict) and not tagged:
+            return self._validate_member(rec, raw, path, depth)
+        if tagged:
+            return self._validate_tagged(tx, raw, path, depth, rec)
+        first = None
+        for v in self._plain_candidates(tx, raw):
+            try:
+                return self._validate_member(v, raw, path, depth)
+            except ValidationError as e:
+                first = first or e
+        if first is not None:
+            raise first
+        def form(v: N.Variant) -> str:
+            k = kinds[id(v)]
+            if k == "none":
+                return "null"
+            if k == "bare":
+                return json.dumps(v.name)
+            if k == "plain" or v is rec:
+                return f"a {v.name}" if v.name in PRIMS else v.name
+            return f'{{"variant": "{v.name}", "value": ...}}'
+        raise ValidationError(f"{path}: expected {' or '.join(form(v) for v in tx)}, got {short(raw)}")
+
+    def _validate_member(self, v: N.Variant, raw: Any, path: str, depth: int) -> Any:
+        value = self.validate_name(v.name, raw, path, depth + 1)
+        self.check_value(v.limits, value, path)
+        return value
+
+    def _validate_tagged(self, tx: list, raw: dict, path: str, depth: int, rec) -> Any:
+        """{"variant": name, "value": ...}: how variants with a payload, and records in some unions, are written;
+        accepted for every member."""
         tag = raw["variant"]
-        v = next((x for x in tx if x.name == tag), None)
-        if v is None:
-            raise ValidationError(f"{path}.variant: {short(tag)} is not one of {names}")
+        v = next(x for x in tx if x.name == tag)
+        k = self.kind(v)
+        if k == "none":
+            return Variant("none")
         inner = self._inner(v)
         if inner is None:
             return Variant(tag)
         if "value" not in raw:
             raise ValidationError(f'{path}: variant `{tag}` needs a "value"')
+        if k == "plain" or v is rec:
+            return self._validate_member(v, raw["value"], f"{path}.value", depth)
         value = self.validate_name(inner, raw["value"], f"{path}.value", depth + 1)
         if v.payload is None:
             self.check_value(v.limits, value, f"{path}.value")
@@ -367,6 +503,13 @@ class TypeEnv:
                 raise ValidationError(f"{path}: expected a list, got {short(raw)}")
             items = self._items(name)
             return [self.validate(items, x, f"{path}[{i}]", depth + 1) for i, x in enumerate(raw)]
+        if self._is_map(name):
+            if not isinstance(raw, dict):
+                raise ValidationError(f"{path}: expected a map (a JSON object), got {short(raw)}")
+            vals = self._values(name)
+            if raw and not vals:
+                raise ValidationError(f"{path}: expected an empty map, got {short(raw)}")
+            return {k: self.validate(vals, x, f"{path}[{json.dumps(k)}]", depth + 1) for k, x in raw.items()}
         d = self.types.get(name)
         if d is None:
             raise ValidationError(f"{path}: unknown type `{name}`")
@@ -376,8 +519,15 @@ class TypeEnv:
             out = {}
             for f, tx in d.fields.items():
                 if f not in raw:
+                    if self.optional(tx):                  # an optional field left out is `none`
+                        out[f] = Variant("none")
+                        continue
                     raise ValidationError(f"{path}: missing field `{f}` of {name}")
                 out[f] = self.validate(tx, raw[f], f"{path}.{f}", depth + 1)
+            if name in media.MEDIA and self.types.get(name) is media.TYPES[name]:
+                why = media.problem(name, out)
+                if why is not None:
+                    raise ValidationError(f"{path}: {why}")
             return out
         return self.validate(d.variants, raw, path, depth + 1)
 

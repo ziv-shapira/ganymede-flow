@@ -29,17 +29,25 @@ import time
 from contextlib import ExitStack, contextmanager
 from typing import Any, Optional
 
-from .effects import NO_EDIT, Effects, LiveEffects, NoOneThere, declined_message, review_verdict
-from .errors import (AmbiguousEffect, BudgetExceeded, FlowFail, RecordedFailure, ReplayMismatch, RuntimeFlowError,
-                     Suspended, failure_of)
+from .effects import NO_EDIT, NO_EVENT, Effects, LiveEffects, NoOneThere, declined_message, review_verdict
+from .errors import (AmbiguousEffect, BudgetExceeded, Cancelled, FlowFail, RecordedFailure, ReplayMismatch,
+                     RuntimeFlowError, StateMismatch, Suspended, failure_of)
 from .journal import Journal, digest, loads
 from .trace import Tracer
+from .typeops import ValidationError
+from .values import short, to_jsonable
+
+
+def _now() -> float:
+    """The clock timed waits are measured against (tests replace it)."""
+    return time.time()
 
 
 class JournaledEffects(Effects):
     def __init__(self, inner: LiveEffects, journal: Journal, run_id: str, tracer: Tracer, *,
                  rerun: bool = False, decision: Optional[bool] = None, decision_source: str = "resume flag",
-                 reason: Optional[str] = None, edit: Any = NO_EDIT, edit_step: Optional[str] = None):
+                 reason: Optional[str] = None, edit: Any = NO_EDIT, edit_step: Optional[str] = None,
+                 answer: Any = NO_EDIT, answer_step: Optional[str] = None):
         self.inner, self.j, self.run_id, self.tracer = inner, journal, run_id, tracer
         self.rerun = rerun                  # allow re-executing tool calls that may have run already
         self.decision = decision            # True/False from `resume --approve/--reject`, else None
@@ -47,12 +55,16 @@ class JournaledEffects(Effects):
         self.reason = reason                # why, for a rejection (recorded; `human.review` returns it)
         self.edit = edit                    # a reviewer's changed value (JSON) from resume, already checked...
         self.edit_step = edit_step          # ...for this pending review step (other pending steps just get `decision`)
+        self.answer = answer                # an answer (JSON) for the `human.ask` at `answer_step`, already checked
+        self.answer_step = answer_step
         self.interp = None                  # set by the runner; used to label steps with their flow
+        self.thread: Optional[str] = None   # set by the runner for a run started in a thread
         self.replayed = 0
         self._tl = threading.local()        # per-thread step counter and current step (par branches)
         self._lock = threading.RLock()
         self._prompt_lock = threading.Lock()
         inner.recorder = self
+        inner.outer = self                  # an agent or flow an agent calls as a tool is journaled too
 
     # ------------------------------------------------------------------ step ids
     def _ctx(self) -> list:
@@ -83,6 +95,18 @@ class JournaledEffects(Effects):
         finally:
             self._tl.ctx = old
 
+    @contextmanager
+    def nested(self, sub: int):
+        """An agent or flow that the agent at the current step calls as a tool (its `sub`-th tool call): its steps
+        get ids under that call ("3.2.0", "3.2.1", ...), so they replay by structure as `par` branches do. The
+        agent's own step is current again afterwards, for the rest of its tool calls and checkpoints."""
+        old_ctx, old_cur = getattr(self._tl, "ctx", None), getattr(self._tl, "cur", None)
+        self._tl.ctx = [tuple(int(x) for x in str(old_cur).split(".")) + (sub,), 0]
+        try:
+            yield
+        finally:
+            self._tl.ctx, self._tl.cur = old_ctx, old_cur
+
     def budget_scope(self, label: str, budget):
         return self.inner.budget_scope(label, budget)
 
@@ -91,7 +115,13 @@ class JournaledEffects(Effects):
         stack = getattr(self.interp, "flow_stack", None)
         return stack[-1].name if stack else ""
 
+    def check_cancelled(self) -> None:
+        """Stop at the next step once the run is cancelled, from this process or another (`gmd cancel`)."""
+        if self.j.is_cancelled(self.run_id):
+            raise Cancelled(f"run `{self.run_id}` was cancelled")
+
     def _prepare(self, kind: str, name: str, input_value: Any) -> dict:
+        self.check_cancelled()
         step = self._next_id()
         h = digest({"kind": kind, "name": name, "input": input_value})
         row = self.j.get_step(self.run_id, step)
@@ -108,11 +138,19 @@ class JournaledEffects(Effects):
                 "input": input_value, "kind": kind, "name": name}
 
     def _account(self, row: dict) -> None:
-        """Spend recorded by an earlier session counts toward budgets again when its step is replayed."""
+        """Spend recorded by an earlier session counts toward budgets again when its step is replayed. An agent's
+        step replayed whole also brings back what the agents and flows it called as tools spent: their steps,
+        under it, are not visited again."""
         meter = self.inner.meter
-        if meter is not None:
-            meter.replay(row["rounds"] or 0, (row["tokens_in"] or 0) + (row["tokens_out"] or 0),
-                         row["cost"] or 0, row["duration_ms"] or 0)
+        if meter is None:
+            return
+        rows = [row]
+        if row["kind"] == "agent":
+            prefix = f"{row['step']}."
+            rows += [r for r in self.j.steps(self.run_id) if r["sub"] == 0 and r["step"].startswith(prefix)]
+        for r in rows:
+            meter.replay(r["rounds"] or 0, (r["tokens_in"] or 0) + (r["tokens_out"] or 0),
+                         r["cost"] or 0, r["duration_ms"] or 0)
 
     def _raise_breach(self, p: dict):
         self._account(p["row"])
@@ -173,6 +211,10 @@ class JournaledEffects(Effects):
             self.j.mark_breach(self.run_id, step, e.to_record(), *spent())
             raise
         except BaseException as e:          # includes KeyboardInterrupt: the step is then "error" and resumable
+            if not isinstance(e, Cancelled) and self.j.is_cancelled(self.run_id):
+                # stopped by a cancel (its tool worker killed, say): what it did is unknown, and no `try` hides it
+                self.j.mark_error(self.run_id, step, "cancelled while it ran: it may or may not have finished")
+                raise Cancelled(f"run `{self.run_id}` was cancelled") from None
             caught = failure_of(e) if self._catching() and isinstance(e, Exception) else None
             if caught is not None:          # a `try` will turn this into a value: that is the step's outcome
                 self.j.mark_caught(self.run_id, step, {"kind": caught[0], "message": caught[1]}, *spent())
@@ -192,8 +234,13 @@ class JournaledEffects(Effects):
         if p["done"]:
             value = self._replay(p)
             self.inner.remember(agent, args, value)      # `memory N`: rebuilt exactly as the live call kept it
-            return value
-        return self._run(p, lambda: self.inner.call_agent(agent, args))
+        else:
+            value = self._run(p, lambda: self.inner.call_agent(agent, args))
+        if self.thread is not None and agent.per_thread and agent.memory:
+            # kept for the thread's later runs; a replayed step adds it only if an earlier session did not
+            question, answer = self.inner.exchange(agent, args, value)
+            self.j.add_exchange(self.thread, agent.name, self.run_id, p["step"], question, answer)
+        return value
 
     def call_tool(self, tool, args: dict, held=None, holder: str = "flow") -> Any:
         p = self._prepare("tool", tool.name, args)
@@ -213,7 +260,137 @@ class JournaledEffects(Effects):
     def human_review(self, value: Any, edit=None) -> tuple:
         return review_verdict(*self._decide("human.review", value, edit))
 
-    def _decide(self, name: str, value: Any, edit=None) -> tuple:
+    # ------------------------------------------------------------------ waiting for an answer, an event, a time
+    def _finish_wait(self, p: dict, out: dict) -> None:
+        self.j.record(self.run_id, p["step"], p["kind"], p["name"], self._flow(), p["hash"], p["input"], out)
+
+    def human_ask(self, question: str, answer) -> Any:
+        """A person's answer, checked against its type: replayed, given to resume (`answer`), asked at the console,
+        or waited for. The step's input keeps the type, so an answer can be checked before the run continues."""
+        p = self._prepare("human", "human.ask", {"question": question, "type": answer.spec})
+        if p["done"]:
+            out = loads(p["row"]["output"])
+            self._replay(p, shown=out["value"])
+            return answer.check(out["value"])
+        row, inner = p["row"], self.inner
+        if row is not None and row["status"] == "pending" and self.answer is not NO_EDIT \
+                and p["step"] == self.answer_step:
+            raw, source = self.answer, self.decision_source
+        else:
+            raw = None
+            if inner.interactive:
+                with self._prompt_lock:
+                    try:
+                        raw = to_jsonable(inner.ask_value(question, answer))
+                    except NoOneThere:
+                        inner.interactive = False
+            if raw is None:
+                self.j.pend(self.run_id, p["step"], "human", "human.ask", self._flow(), p["hash"], p["input"])
+                raise Suspended(self.run_id, p["step"], question, kind="input")
+            source = "prompt"
+        value = answer.check(raw)
+        self._finish_wait(p, {"value": raw, "source": source})
+        self.tracer.note(f"human.ask → {short(raw, 60)} · {source}")
+        return value
+
+    def _until(self, p: dict, seconds: float) -> float:
+        """When a timed wait ends: kept with the waiting step the first time, so it never moves."""
+        row = p["row"]
+        if row is not None and row["status"] == "pending" and row.get("output"):
+            until = (loads(row["output"]) or {}).get("until")
+            if until is not None:
+                return until
+        return _now() + seconds
+
+    def event_wait(self, name: str, seconds: float, payload) -> Any:
+        """An event's value, or NO_EVENT when the time is up. An event sent before the run got here waits for it."""
+        p = self._prepare("event", "event.wait", {"event": name, "seconds": seconds})
+        if p["done"]:
+            out = loads(p["row"]["output"])
+            self._replay(p, shown="received" if out.get("received") else "timed out")
+            return payload.check(out["value"]) if out.get("received") else NO_EVENT
+        until = self._until(p, seconds)
+        found, raw = self.j.take_event(self.run_id, name, p["step"])
+        if found:
+            value = payload.check(raw)
+            self._finish_wait(p, {"received": True, "value": raw})
+            self.tracer.note(f"event `{name}` received")
+            return value
+        if _now() >= until:
+            self._finish_wait(p, {"timed_out": True, "until": until})
+            self.tracer.note(f"event `{name}`: timed out")
+            return NO_EVENT
+        self.j.pend(self.run_id, p["step"], "event", "event.wait", self._flow(), p["hash"], p["input"],
+                    {"until": until})
+        raise Suspended(self.run_id, p["step"], {"event": name}, kind="event", until=until)
+
+    def time_sleep(self, seconds: float) -> None:
+        p = self._prepare("time", "time.sleep", {"seconds": seconds})
+        if p["done"]:
+            self._replay(p, shown="slept")
+            return
+        until = self._until(p, seconds)
+        if _now() >= until:
+            self._finish_wait(p, {"until": until})
+            self.tracer.note("time.sleep → done")
+            return
+        self.j.pend(self.run_id, p["step"], "time", "time.sleep", self._flow(), p["hash"], p["input"],
+                    {"until": until})
+        raise Suspended(self.run_id, p["step"], None, kind="time", until=until)
+
+    # ------------------------------------------------------------------ thread state
+    def _state_thread(self, name: str) -> str:
+        if self.thread is None:             # require_thread refuses this before the run is created
+            raise FlowFail(f"`thread.{name}` needs a thread: start the run with one", catchable=False)
+        return self.thread
+
+    def state_read(self, name: str, check) -> tuple:
+        """Live: what the thread holds now, journaled so a replay sees the same value. A stored value that no longer
+        fits the declared type fails the run (nothing is recorded, so it can be resumed once the value is fixed)."""
+        p = self._prepare("state", f"thread.{name}", {"read": name})
+        if p["done"]:
+            out = loads(p["row"]["output"])
+            self._replay(p, shown=out["value"] if out["found"] else "(default)")
+            return (True, self._fits(name, check, out["value"])) if out["found"] else (False, None)
+        thread = self._state_thread(name)
+        found, raw = self.j.get_state(thread, name)
+        value = self._fits(name, check, raw) if found else None
+        self._finish_wait(p, {"found": found, "value": raw})
+        self.tracer.note(f"thread.{name} → {short(raw, 60) if found else '(default)'}")
+        return found, value
+
+    def _fits(self, name: str, check, raw) -> Any:
+        try:
+            return check.check(raw)
+        except ValidationError as e:
+            t = self.thread
+            raise StateMismatch(
+                f"thread `{t}` holds a value of state `{name}` that no longer fits its type ({e}). Clear it with "
+                f"`gmd threads clear {t} --state {name}` or set a new one (`PUT /threads/{t}/state/{name}`, "
+                f"`set_thread_state`), then resume the run") from None
+
+    def state_write(self, name: str, value: Any) -> None:
+        p = self._prepare("state", f"thread.{name}", {"write": value})
+        if p["done"]:
+            self._replay(p, shown="written")
+            return
+        thread = self._state_thread(name)
+        self.j.set_state(thread, name, value, run_id=self.run_id, step=p["step"])
+        self._finish_wait(p, {"written": True})
+        self.tracer.note(f"thread.{name} = {short(value, 60)}")
+
+    def decide_call(self, value: Any) -> tuple:
+        """An agent's call of a tool marked `approval`, decided by a person: a `human.approve` step (the current
+        step ids are under the call; see `nested`) whose rejection goes back to the model rather than failing
+        the run. A person rejecting at the console is asked why."""
+        return self._decide("human.approve", value, ask_reason=True)
+
+    def call_approved(self, sub: int) -> bool:
+        """Was the current agent step's tool call `sub` approved (so it may have started running)?"""
+        row = self.j.get_step(self.run_id, f"{self._cur()}.{sub}.0")
+        return row is not None and row["status"] == "ok" and bool((loads(row["output"]) or {}).get("approved"))
+
+    def _decide(self, name: str, value: Any, edit=None, ask_reason: bool = False) -> tuple:
         """A person's decision on `value`: (approved, reason, edited), journaled, replayed, or waited for.
         `edited` is NO_EDIT unless a `human.review` reviewer sent back a changed value (checked against
         `edit`). The step's input keeps the type an edit must fit, so `gmd resume --edit` and the APIs can
@@ -243,12 +420,13 @@ class JournaledEffects(Effects):
             if inner.interactive:
                 with self._prompt_lock:     # one question at a time, even from parallel branches
                     try:
-                        answer = inner.ask_person(value, ask_reason=review, edit=edit if review else None)
+                        answer = inner.ask_person(value, ask_reason=review or ask_reason,
+                                                  edit=edit if review else None)
                     except NoOneThere:      # stdin claimed a console but gave no answer (e.g. NUL on Windows)
                         inner.interactive = False
             if answer is None:              # nobody to ask: wait for a decision from resume / the API
                 self.j.pend(self.run_id, p["step"], "human", name, self._flow(), p["hash"], p["input"])
-                raise Suspended(self.run_id, p["step"], value)
+                raise Suspended(self.run_id, p["step"], value, kind="review" if review else "approval")
             (approved, reason, edited), source = answer, "prompt"
 
         out = {"approved": approved, "source": source}
@@ -270,6 +448,7 @@ class JournaledEffects(Effects):
 
     def save_checkpoint(self, messages: list, rounds: int, spent: Optional[dict] = None) -> None:
         self.j.save_checkpoint(self.run_id, self._cur(), messages, rounds, spent)
+        self.check_cancelled()              # a cancel stops an agent between its model turns
 
     def lookup_tool(self, call_id: str) -> Optional[dict]:
         """A tool call this agent step already made (found by the model's tool-call id)."""
@@ -277,7 +456,8 @@ class JournaledEffects(Effects):
         if row is None:
             return None
         import json
-        return {"status": row["status"], "block": json.loads(row["result"]) if row.get("result") else None}
+        return {"status": row["status"], "sub": row["sub"],
+                "block": json.loads(row["result"]) if row.get("result") else None}
 
     def tool_started(self, name: str, call_id: str, args: dict) -> int:
         existing = self.j.find_sub(self.run_id, self._cur(), call_id)

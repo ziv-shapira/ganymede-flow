@@ -27,13 +27,16 @@ from ganymede_flow import nodes as N
 from ganymede_flow.checker import Checker
 from ganymede_flow.diagnostics import Diagnostic
 from ganymede_flow.modules import compile_text
+from ganymede_flow.stdlib import HELPERS
 from ganymede_flow.parser import GanymedeSyntaxError, MissingDependency  # noqa: F401  (re-exported for tests)
 
-KEYWORDS = ["import", "type", "caps", "tool", "agent", "flow", "needs", "uses", "tools", "model", "within", "grants",
+KEYWORDS = ["import", "as", "type", "caps", "tool", "agent", "flow", "needs", "uses", "tools", "model", "within", "grants",
             "idempotent", "let", "mut", "if", "else", "match", "loop", "for", "in", "max", "par", "on_exceed",
-            "return", "fail", "await", "effect", "true", "false", "python", "ts",
-            "and", "or", "not", "try", "with", "break", "matching", "min", "memory"]
-BUILTINS = ["human.approve", "human.review", "list.len", "list.append", "list.contains", "text.of"]
+            "return", "fail", "await", "effect", "true", "false", "python", "ts", "mcp",
+            "and", "or", "not", "try", "with", "break", "matching", "min", "memory", "per", "thread", "event", "state", "approval",
+            "test", "mock", "real", "expect"]
+BUILTINS = ["human.approve", "human.review", "human.ask", "event.wait", "time.sleep",
+            "list.len", "list.append", "list.contains", "text.of", "calls", *sorted(HELPERS)]
 BUILTIN_DOCS = {
     "human.approve": "```flow\nhuman.approve(value)\n```\nPauses the run until a person approves or rejects. "
                      "With nobody at a console the run suspends; answer with `gmd resume RUN --approve` or "
@@ -44,13 +47,24 @@ BUILTIN_DOCS = {
                     "with `gmd resume RUN --reject \"reason\"` or `--edit VALUE`, or "
                     "`POST /runs/RUN/approve {\"approved\": false, \"reason\": \"...\"}` "
                     "(`{\"approved\": true, \"value\": ...}` to edit).",
+    "human.ask": "```flow\nlet n: T = await human.ask(question: Text)\n```\nPauses the run until a person answers; "
+                 "the answer must be a `T`, the type of where it goes. Answer with `gmd resume RUN --answer VALUE` "
+                 "or `POST /runs/RUN/answer {\"value\": ...}`.",
+    "event.wait": "```flow\nawait event.wait(\"name\", 48h) -> received(T) | timed_out\n```\nPauses the run until "
+                  "the declared event `event name: T` arrives, or the time runs out. Send it with "
+                  "`gmd signal RUN name VALUE` or `POST /runs/RUN/events/name`.",
+    "time.sleep": "```flow\nawait time.sleep(30min)\n```\nPauses the run for a while (units s, min, h, d). "
+                  "`gmd serve` wakes it; elsewhere, `gmd resume RUN` once the time is up.",
+    "calls": "```flow\ncalls(name) -> Int\n```\nIn a `test` only: how many times the test has called `name` so far "
+             "(an agent, tool, flow, `human.approve`, `human.review`, `human.ask`, `event.wait` or `time.sleep`). "
+             "`expect calls(refund) == 0`.",
 }
 BUDGET_KEYS = ["cost", "time", "calls", "tokens"]
 
 # LSP enums
 SEV = {"error": 1, "warning": 2}
-SYM_FUNCTION, SYM_STRUCT, SYM_CONSTANT, SYM_ENUM = 12, 23, 14, 10
-CK_KEYWORD, CK_FUNCTION, CK_STRUCT, CK_ENUM_MEMBER, CK_CONSTANT, CK_MODULE = 14, 3, 22, 20, 21, 9
+SYM_FUNCTION, SYM_STRUCT, SYM_CONSTANT, SYM_ENUM, SYM_VARIABLE = 12, 23, 14, 10, 13
+CK_KEYWORD, CK_FUNCTION, CK_STRUCT, CK_ENUM_MEMBER, CK_CONSTANT, CK_MODULE, CK_VARIABLE = 14, 3, 22, 20, 21, 9, 6
 
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 
@@ -173,7 +187,7 @@ def describe(decl) -> str:
         extra = [f"grants {_fmt_caps(decl.grants)}" if decl.grants else "grants nothing", _fmt_budget(decl.budget)]
     elif isinstance(decl, N.ToolDecl):
         sig = f"tool {decl.name}({_fmt_params(decl.params)}) -> {_fmt_type(decl.ret)}"
-        extra = [f"needs {_fmt_caps(decl.needs)}" + (" idempotent" if decl.idempotent else ""),
+        extra = [f"needs {_fmt_caps(decl.needs)}" + (" idempotent" if decl.idempotent else "") + (" approval" if decl.approval else ""),
                  f'= {decl.host_lang} "{decl.host_target}"']
     elif isinstance(decl, N.TypeDecl):
         if decl.fields is not None:
@@ -183,6 +197,10 @@ def describe(decl) -> str:
         sig, extra = f"type {decl.name} = {body}", []
     elif isinstance(decl, N.CapsDecl):
         sig, extra = f"caps {decl.name} = {_fmt_caps(decl.spec)}", []
+    elif isinstance(decl, N.EventDecl):
+        sig, extra = f"event {decl.name}: {_fmt_type(decl.type)}", []
+    elif isinstance(decl, N.StateDecl):
+        sig, extra = f"state {decl.name}: {_fmt_type(decl.type)} per thread", [f"read and written as thread.{decl.name}"]
     else:
         return ""
     lines = [sig] + [e for e in extra if e]
@@ -256,6 +274,11 @@ class Server:
 
     def _lookup(self, doc: Document, name: str):
         """(declaration, note) for a name: a declaration directly, or the type a variant belongs to."""
+        if name.startswith("thread."):                     # `thread.profile.plan` -> state `profile`
+            state = name.split(".")[1]
+            for d in self._decls(doc):
+                if isinstance(d, N.StateDecl) and d.name == state:
+                    return d, None
         for d in self._decls(doc):
             if getattr(d, "name", None) == name:
                 return d, None
@@ -300,14 +323,17 @@ class Server:
     def symbols(self, doc: Document) -> list:
         kinds = {N.AgentDecl: (SYM_FUNCTION, "agent"), N.FlowDecl: (SYM_FUNCTION, "flow"),
                  N.ToolDecl: (SYM_FUNCTION, "tool"), N.TypeDecl: (SYM_STRUCT, "type"),
-                 N.CapsDecl: (SYM_CONSTANT, "caps")}
+                 N.CapsDecl: (SYM_CONSTANT, "caps"), N.EventDecl: (SYM_CONSTANT, "event"),
+                 N.StateDecl: (SYM_VARIABLE, "state")}
         out = []
         unit = getattr(doc, "unit", None)
         for d in self._decls(doc):
             kind, label = kinds.get(type(d), (None, None))
+            if isinstance(d, N.TestDecl):
+                kind, label = SYM_FUNCTION, "test"
             if kind is None or not d.pos.line or (unit is not None and not unit.owns(d)):
                 continue
-            r = doc.range(d.pos.line, d.pos.col, len(d.name))
+            r = doc.range(d.pos.line, d.pos.col, len("test") if label == "test" else len(d.name))
             out.append({"name": d.name, "detail": label, "kind": kind, "range": r, "selectionRange": r})
         return out
 
@@ -315,9 +341,12 @@ class Server:
         items = [{"label": k, "kind": CK_KEYWORD} for k in KEYWORDS + BUDGET_KEYS]
         items += [{"label": b, "kind": CK_FUNCTION, "detail": "built-in"} for b in BUILTINS]
         kinds = {N.AgentDecl: CK_FUNCTION, N.FlowDecl: CK_FUNCTION, N.ToolDecl: CK_FUNCTION,
-                 N.TypeDecl: CK_STRUCT, N.CapsDecl: CK_CONSTANT}
+                 N.TypeDecl: CK_STRUCT, N.CapsDecl: CK_CONSTANT, N.EventDecl: CK_CONSTANT}
         seen = set()
         for d in self._decls(doc):
+            if isinstance(d, N.StateDecl) and f"thread.{d.name}" not in seen:
+                seen.add(f"thread.{d.name}")
+                items.append({"label": f"thread.{d.name}", "kind": CK_VARIABLE, "detail": describe(d).split("\n")[1]})
             if type(d) in kinds and d.name not in seen:
                 seen.add(d.name)
                 items.append({"label": d.name, "kind": kinds[type(d)], "detail": describe(d).split("\n")[1]})

@@ -8,7 +8,9 @@ Stops with a message unless:
   - every version in the repo (both Python packages, both `__version__`s, the extension, the CLI's pin on the
     engine) is exactly X.Y.Z,
   - CHANGELOG.md has a `## X.Y.Z - YYYY-MM-DD` section (not "unreleased") with something in it.
-That section becomes the GitHub release notes. Writes `version` to $GITHUB_OUTPUT when it is set.
+That section becomes the GitHub release notes, with its relative links (`docs/journal.md`) made absolute links to
+the files at the tag, since a release page has no folder to resolve them in. Writes `version` to $GITHUB_OUTPUT
+when it is set.
 """
 from __future__ import annotations
 
@@ -49,6 +51,20 @@ def changelog_section(root: Path, version: str) -> str:
     return body
 
 
+def repo_url(root: Path) -> str:
+    """The repository's GitHub URL, from Homepage in pyproject.toml."""
+    m = re.search(r'^Homepage = "(https://github\.com/[^"]+?)/?"', (root / "pyproject.toml").read_text(encoding="utf-8"),
+                  re.M)
+    if not m:
+        raise SystemExit("pyproject.toml has no Homepage = \"https://github.com/...\" to link the release notes to")
+    return m.group(1)
+
+
+def absolute_links(notes: str, base: str) -> str:
+    """Point every relative markdown link at ase (the repository at the tag); full URLs and anchors stay."""
+    return re.sub(r"\]\((?![a-z][a-z0-9+.-]*:|#)([^)\s]+)\)", lambda m: f"]({base}/{m.group(1)})", notes)
+
+
 def check(tag: str, root: Path = ROOT) -> tuple:
     m = re.fullmatch(r"v(\d+\.\d+\.\d+)", tag)
     if not m:
@@ -58,7 +74,7 @@ def check(tag: str, root: Path = ROOT) -> tuple:
     if wrong:
         raise SystemExit(f"tag {tag} does not match the code; set these to {version} and tag again: "
                          + ", ".join(f"{k}={v}" for k, v in wrong.items()))
-    return version, changelog_section(root, version)
+    return version, absolute_links(changelog_section(root, version), f"{repo_url(root)}/blob/{tag}")
 
 
 def main(argv=None) -> int:

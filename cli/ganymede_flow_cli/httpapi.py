@@ -2,13 +2,24 @@
 
     GET  /health                    no auth   {"status": "ok", "api": "1", "version": "<gmd version>"}
     GET  /flows                     admin
-    GET  /runs?status=&limit=       admin
-    POST /runs                      admin     {"flow": "triage", "args": [...] | {...}, "file": "src/x.gmd"?}
+    GET  /runs?status=&limit=&thread=   admin
+    POST /runs                      admin     {"flow": "triage", "args": [...] | {...}, "file": "src/x.gmd"?,
+                                               "thread": "user-42"?, "stream": true?}
                                               header Idempotency-Key: dedupes client retries
+                                              with "stream": true, the answer is the run's events (as below)
+    GET  /runs/{id}/stream          admin     the run's events from now on, as server-sent events, ending with
+                                              `finished` (at once, for a run that is not being worked on)
+    GET  /threads                   admin     threads and what they hold
+    GET  /threads/{id}?agent=       admin     what a thread remembers: memory and state
+    DELETE /threads/{id}?agent=&state=   admin   forget it, or one agent's memory or one state (its runs stay)
+    PUT  /threads/{id}/state/{name} admin     {"value": <the state's new value>}
     GET  /runs/{id}                 admin or approver   (admin: with the journal's steps; approver: see approver_view)
     POST /runs/{id}/approve         admin or approver   {"approved": true | false, "reason": "..." (optional),
                                                          "value": <a changed value for a human.review> (optional)}
     POST /runs/{id}/resume          admin               {"rerun": false}
+    POST /runs/{id}/answer          admin or approver   {"value": <the answer to a human.ask>}
+    POST /runs/{id}/events/{name}   admin               {"value": <the event's value>}
+    POST /runs/{id}/cancel          admin
     POST /hooks/{name}              HMAC signature, no token: X-Ganymede-Timestamp: <unix seconds> and
                                               X-Ganymede-Signature: sha256=<hex of HMAC("<timestamp>." + body)>
                                               (or the body alone, for hooks with signature = "body")
@@ -24,12 +35,13 @@ from __future__ import annotations
 
 import hmac
 import json
+import queue
 import re
 import traceback
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from ganymede_flow.effects import NO_EDIT
 from ganymede_flow.journal_crypto import JournalKeyError
@@ -70,6 +82,16 @@ class Auth:
         return None
 
 
+KEEPALIVE = 15             # seconds between keep-alive comments on a quiet event stream
+
+
+@dataclass
+class _Stream:
+    """What a handler returns to answer with a run's events instead of one JSON body."""
+    run_id: str
+    events: queue.Queue
+
+
 _RUN_ID = r"(run_[0-9a-f]{8})"
 ROUTES = [
     ("GET", re.compile(r"^/health$"), None),
@@ -77,8 +99,16 @@ ROUTES = [
     ("GET", re.compile(r"^/runs$"), {ADMIN}),
     ("POST", re.compile(r"^/runs$"), {ADMIN}),
     ("GET", re.compile(rf"^/runs/{_RUN_ID}$"), {ADMIN, APPROVER}),
+    ("GET", re.compile(rf"^/runs/{_RUN_ID}/stream$"), {ADMIN}),
     ("POST", re.compile(rf"^/runs/{_RUN_ID}/approve$"), {ADMIN, APPROVER}),
     ("POST", re.compile(rf"^/runs/{_RUN_ID}/resume$"), {ADMIN}),
+    ("POST", re.compile(rf"^/runs/{_RUN_ID}/answer$"), {ADMIN, APPROVER}),
+    ("POST", re.compile(rf"^/runs/{_RUN_ID}/events/([A-Za-z_][A-Za-z0-9_]*)$"), {ADMIN}),
+    ("POST", re.compile(rf"^/runs/{_RUN_ID}/cancel$"), {ADMIN}),
+    ("GET", re.compile(r"^/threads$"), {ADMIN}),
+    ("GET", re.compile(r"^/threads/([^/]+)$"), {ADMIN}),
+    ("DELETE", re.compile(r"^/threads/([^/]+)$"), {ADMIN}),
+    ("PUT", re.compile(r"^/threads/([^/]+)/state/([A-Za-z_][A-Za-z0-9_]*)$"), {ADMIN}),
     ("POST", re.compile(r"^/hooks/([A-Za-z0-9_-]+)$"), "hook"),
 ]
 
@@ -147,6 +177,37 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
         def _error(self, status: int, code: str, message: str) -> None:
             self._send(status, {"error": {"code": code, "message": message}})
 
+        def _send_stream(self, stream: "_Stream") -> None:
+            """Server-sent events: `event: <type>` and `data: <the event as JSON>` per event, until the run's
+            `finished` event; a comment every KEEPALIVE seconds keeps proxies from closing a quiet stream. The
+            connection closes after it (no Content-Length)."""
+            self._drain()
+            self.close_connection = True
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Accel-Buffering", "no")         # nginx: pass each event on at once
+            self.send_header("Connection", "close")
+            self.end_headers()
+            try:
+                while True:
+                    try:
+                        event = stream.events.get(timeout=KEEPALIVE)
+                    except queue.Empty:
+                        self.wfile.write(b": keep-alive\n\n")
+                        self.wfile.flush()
+                        continue
+                    data = json.dumps(event, ensure_ascii=False)
+                    self.wfile.write(f"event: {event.get('type')}\ndata: {data}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+                    if event.get("type") == "finished":
+                        return
+            except OSError:                                      # the client went away; the run goes on
+                return
+            finally:
+                service.unwatch(stream.run_id, stream.events)
+
         def _read_body(self) -> bytes:
             if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
                 raise ServiceError(411, "length_required", "chunked bodies are not supported; send Content-Length")
@@ -193,7 +254,10 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
                         if role not in roles:
                             raise ServiceError(403, "forbidden", f"the `{role}` token cannot do this")
                     status, payload = self._handle(method, url, match, role)
-                    self._send(status, payload)
+                    if isinstance(payload, _Stream):
+                        self._send_stream(payload)
+                    else:
+                        self._send(status, payload)
                 except ServiceError as e:
                     self._error(e.status, e.code, e.message)
                 except JournalKeyError as e:            # names the variable to set, never the key
@@ -218,9 +282,9 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
                 raise ServiceError(403, "bad_host", "without tokens (--no-auth), requests must address the server "
                                                     "as localhost or 127.0.0.1")
             ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-            if method == "POST" and ctype != "application/json":
-                raise ServiceError(415, "unsupported_media_type", "without tokens (--no-auth), POST requests must "
-                                                                  "send Content-Type: application/json")
+            if method in ("POST", "PUT") and ctype != "application/json":
+                raise ServiceError(415, "unsupported_media_type", f"without tokens (--no-auth), {method} requests "
+                                                                  f"must send Content-Type: application/json")
 
         def _handle(self, method, url, match, role):
             path = url.path
@@ -234,18 +298,43 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
                     limit = int(q.get("limit", ["50"])[0])
                 except ValueError:
                     raise ServiceError(400, "bad_query", "`limit` must be a whole number") from None
-                return 200, {"runs": service.list_runs(q.get("status", [None])[0], limit)}
+                return 200, {"runs": service.list_runs(q.get("status", [None])[0], limit,
+                                                       q.get("thread", [None])[0])}
             if path == "/runs":
                 body = self._json_body()
                 name = body.get("flow")
                 if not isinstance(name, str):
                     raise ServiceError(400, "bad_request", "`flow` (the flow's name) is required")
-                file = body.get("file")
+                file, thread = body.get("file"), body.get("thread")
                 if file is not None and not isinstance(file, str):
                     raise ServiceError(400, "bad_request", "`file` must be a string")
+                if thread is not None and not isinstance(thread, str):
+                    raise ServiceError(400, "bad_thread", "`thread` must be a string")
+                stream = body.get("stream", False)
+                if not isinstance(stream, bool):
+                    raise ServiceError(400, "bad_request", "`stream` must be true or false")
+                events = queue.Queue() if stream else None
                 run = service.start(name, body.get("args", []), file=file, trigger="api",
-                                    idempotency_key=self.headers.get("Idempotency-Key"))
+                                    idempotency_key=self.headers.get("Idempotency-Key"), thread=thread,
+                                    events=events)
+                if stream:                                 # answer with the run's events, from its first one
+                    return 200, _Stream(run["run_id"], events)
                 return (200 if run.get("duplicate") else 202), run
+            if path == "/threads":
+                return 200, {"threads": service.threads()}
+            if path.startswith("/threads/"):
+                thread = unquote(match.group(1))
+                if method == "PUT":
+                    body = self._json_body()
+                    if "value" not in body:
+                        raise ServiceError(400, "bad_request", '`value` (the new value) is required, e.g. '
+                                                               '{"value": {"plan": "pro"}}')
+                    return 200, service.set_thread_state(thread, match.group(2), body["value"])
+                q = parse_qs(url.query)
+                agent = q.get("agent", [None])[0]
+                if method == "DELETE":
+                    return 200, service.clear_thread(thread, agent, q.get("state", [None])[0])
+                return 200, service.thread(thread, agent)
             if path.startswith("/hooks/"):
                 return 202, service.trigger_hook(match.group(1), self._read_body(),
                                                  {k.lower(): v for k, v in self.headers.items()})
@@ -269,6 +358,22 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
             if path.endswith("/resume"):
                 body = self._json_body()
                 return 202, service.resume(run_id, role, bool(body.get("rerun", False)))
+            if path.endswith("/answer"):
+                body = self._json_body()
+                if "value" not in body:
+                    raise ServiceError(400, "bad_request", '`value` (the answer) is required, e.g. {"value": 3}')
+                if role != ADMIN:
+                    service.approver_view(run_id)          # a run not waiting for a person is a 404
+                run = service.answer(run_id, body["value"], role)
+                return 202, run if role == ADMIN else service.approver_view(run_id, waiting=False)
+            if "/events/" in path:
+                body = self._json_body()
+                return 202, service.send_event(run_id, match.group(2), body.get("value"))
+            if path.endswith("/cancel"):
+                self._json_body()
+                return 200, service.cancel(run_id)
+            if path.endswith("/stream"):
+                return 200, _Stream(run_id, service.watch(run_id))
             if role != ADMIN:                              # the approver sees only what it is asked to approve
                 return 200, service.approver_view(run_id)
             return 200, service.get_run(run_id)

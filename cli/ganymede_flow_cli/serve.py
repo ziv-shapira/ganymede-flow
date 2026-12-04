@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import json
 import os
+import queue
 import sys
 import threading
 import time
@@ -32,16 +33,18 @@ from ganymede_flow.doctor import flow_files
 from ganymede_flow.effects import NO_EDIT
 from ganymede_flow.errors import InvalidEdit
 from ganymede_flow.estimate import missing_prices
-from ganymede_flow.journal import Journal, loads, new_run_id
+from ganymede_flow.journal import Journal, ThreadError, check_thread_id, loads, new_run_id
 from ganymede_flow.modules import Unit, compile_file, compile_stored
 from ganymede_flow.project import Manifest, ServeConfig
-from ganymede_flow.runner import RunOptions, check_edit, execute_run, resume_run
+from ganymede_flow.runner import (RunOptions, StateError, awaiting, cancel_run, check_answer, check_edit,
+                                  check_state_value, deliver_event, execute_run, require_thread, resume_run)
 from ganymede_flow.trace import Tracer
-from ganymede_flow.typeops import TypeEnv, ValidationError
+from ganymede_flow.typeops import TypeEnv, ValidationError, variants_from_json
 from ganymede_flow.values import to_jsonable
 
 ACTIVE_STATUSES = ("queued", "running", "suspended")
-SIGNATURE_TOLERANCE = 300      # seconds a timestamped webhook may be off from the server's clock, either way
+THREAD_SWEEP_SECONDS = 600     # how often `gmd serve` forgets threads idle past [run] thread_ttl
+SIGNATURE_TOLERANCE = 300     # seconds a timestamped webhook may be off from the server's clock, either way
 
 
 class ServiceError(Exception):
@@ -71,6 +74,21 @@ class _Entry:
                 for d in self.unit.errors]
 
 
+_MISSING = object()
+
+
+def _field(value, path: str):
+    """`a.b.0.c` in a JSON value (a number indexes a list), or _MISSING."""
+    for part in path.split("."):
+        if isinstance(value, dict) and part in value:
+            value = value[part]
+        elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
+            value = value[int(part)]
+        else:
+            return _MISSING
+    return value
+
+
 def _iso(ts: Optional[float]) -> Optional[str]:
     return None if ts is None else datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
 
@@ -91,6 +109,46 @@ class Service:
         self._idle = threading.Condition(self._lock)
         self._pool = ThreadPoolExecutor(max_workers=self.cfg.max_concurrent_runs, thread_name_prefix="flow-run")
         self._hooks = {h.name: h for h in self.cfg.hooks}
+        self._watchers: dict = {}           # run id -> queues of clients streaming its events (GET /runs/{id}/stream)
+
+    # ---------------------------------------------------------------- streaming a run's events
+    def watch(self, run_id: str, events: Optional[queue.Queue] = None) -> queue.Queue:
+        """A queue that gets the run's events from now on (see ganymede_flow/trace.py), ending with its
+        `finished` event. A run that is not being worked on gets one `finished` event at once, from the journal."""
+        events = events if events is not None else queue.Queue()
+        with self._lock:
+            run = self.journal.get_run(run_id)
+            if run is None:
+                raise ServiceError(404, "unknown_run", f"no run `{run_id}`")
+            if run_id in self._active or run["status"] in ("queued", "running"):
+                self._watchers.setdefault(run_id, []).append(events)
+                return events
+        events.put(self._finished_event(run_id))
+        return events
+
+    def unwatch(self, run_id: str, events: queue.Queue) -> None:
+        with self._lock:
+            qs = self._watchers.get(run_id, [])
+            if events in qs:
+                qs.remove(events)
+            if not qs:
+                self._watchers.pop(run_id, None)
+
+    def _finished_event(self, run_id: str) -> dict:
+        s = self.summary(run_id)
+        return {"type": "finished", "run_id": run_id, "status": s["status"], "result": s["result"],
+                "message": s["error"] or ""}
+
+    def _publish(self, run_id: str, event: dict) -> None:
+        with self._lock:
+            qs = list(self._watchers.get(run_id, ()))
+            if event.get("type") == "finished":
+                self._watchers.pop(run_id, None)       # the stream ends here; a resumed run is a new stream
+        for q in qs:
+            q.put(event)
+
+    def _tracer(self, run_id: str) -> Tracer:
+        return Tracer(enabled=False, listeners=[lambda event: self._publish(run_id, event)])
 
     # ---------------------------------------------------------------- the flows we serve
     def _scan(self) -> dict:
@@ -181,9 +239,16 @@ class Service:
 
     # ---------------------------------------------------------------- starting runs
     def start(self, flow_name: str, args, *, file: Optional[str] = None, trigger: str = "api",
-              idempotency_key: Optional[str] = None) -> dict:
+              idempotency_key: Optional[str] = None, thread: Optional[str] = None,
+              events: Optional[queue.Queue] = None) -> dict:
+        """Queue a run of a flow. With `events`, that queue gets the run's events from its very first one (it is
+        watching before the run can start)."""
         entry, flow = self._find(flow_name, file)
         values = self.coerce_args(flow, entry.chk, args)
+        try:
+            require_thread(entry.chk, flow, thread)
+        except ThreadError as e:
+            raise ServiceError(400, "bad_thread", str(e)) from None
         m = self.manifest
         absent = missing_prices(entry.chk, m.prices if m else {}, m.models if m else None)
         if absent:
@@ -193,14 +258,20 @@ class Service:
             if idempotency_key:
                 existing = self.journal.get_key(idempotency_key)
                 if existing:
+                    if events is not None:
+                        self.watch(existing, events)
                     return {**self.summary(existing), "duplicate": True}
             run_id = new_run_id()
             base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
+            if thread is not None and m is not None and m.thread_ttl:    # forgotten before a new run sees it
+                self.journal.expire_threads(m.thread_ttl, thread=thread)
             self.journal.create_run(run_id, flow.name, values, entry.unit.stored, str(entry.path), base, trigger=trigger,
-                                    language=m.language if m else "1")
+                                    language=m.language if m else "1", thread=thread)
             self.journal.set_status(run_id, "queued")
             if idempotency_key:
                 self.journal.claim_key(idempotency_key, run_id)
+            if events is not None:
+                self._watchers.setdefault(run_id, []).append(events)
             self._submit(run_id, lambda: self._run_new(run_id, entry, flow, values, base))
         return self.summary(run_id)
 
@@ -211,7 +282,7 @@ class Service:
                           **(m.run_limits if m else {}), **extra)
 
     def _run_new(self, run_id, entry, flow, values, base) -> None:
-        execute_run(self.journal, run_id, entry.chk, flow, values, self.provider_factory(), Tracer(enabled=False),
+        execute_run(self.journal, run_id, entry.chk, flow, values, self.provider_factory(), self._tracer(run_id),
                     base, self._opts())
 
     def _loader(self, source: str) -> Checker:
@@ -221,10 +292,11 @@ class Service:
                                + "; ".join(d.message for d in unit.errors))
         return unit.chk
 
-    def _run_resume(self, run_id, decision, who, rerun, reason=None, edit=NO_EDIT) -> None:
+    def _run_resume(self, run_id, decision, who, rerun, reason=None, edit=NO_EDIT, answer=NO_EDIT) -> None:
         resume_run(self.journal, run_id, self._loader, self.provider_factory(),
-                   Tracer(enabled=False),
-                   self._opts(decision=decision, decision_source=who, rerun=rerun, reason=reason, edit=edit))
+                   self._tracer(run_id),
+                   self._opts(decision=decision, decision_source=who, rerun=rerun, reason=reason, edit=edit,
+                              answer=answer))
 
     def _submit(self, run_id: str, fn: Callable) -> None:
         with self._lock:
@@ -243,6 +315,13 @@ class Service:
                 with self._idle:
                     self._active.discard(run_id)
                     self._idle.notify_all()
+                    left = run_id in self._watchers          # it stopped without its `finished` event
+                if left:
+                    try:
+                        self._publish(run_id, self._finished_event(run_id))
+                    except Exception:  # noqa: BLE001
+                        self._publish(run_id, {"type": "finished", "run_id": run_id, "status": "error",
+                                               "result": None, "message": "the run stopped unexpectedly"})
         self._pool.submit(job)
 
     # ---------------------------------------------------------------- reading runs
@@ -254,25 +333,37 @@ class Service:
                "file": run["file_path"], "created": _iso(run["created"]), "updated": _iso(run["updated"]),
                "args": to_jsonable(loads(run["args"])),
                "result": to_jsonable(loads(run["result"])) if run["result"] else None,
-               "error": run["error"]}
+               "error": run["error"], "thread": run.get("thread")}
         if run["status"] == "suspended":
-            pending = self.journal.pending_step(run_id)
-            if pending:
-                out["awaiting"] = {"step": pending["step"],
-                                   "kind": "review" if pending["name"] == "human.review" else "approval",
-                                   "asking": to_jsonable((loads(pending["input"]) or {}).get("value"))}
+            a = awaiting(self.journal, run_id)
+            if a:
+                out["awaiting"] = self._awaiting_json(a, run)
+        return out
+
+    def _awaiting_json(self, a: dict, run: dict) -> dict:
+        """`awaiting` as the HTTP API gives it: a timed wait's end as ISO time, and a question's answer type as
+        the JSON Schema an answer must fit."""
+        out = {"step": a["step"], "kind": a["kind"], "asking": to_jsonable(a["asking"])}
+        if a.get("until") is not None:
+            out["until"] = _iso(a["until"])
+        if a["kind"] == "input" and a.get("type"):
+            try:                            # the run's own types: an answer may be a record it declares
+                out["schema"] = self._loader(run["source"]).tenv.schema(variants_from_json(a["type"]))
+            except (ValidationError, KeyError, RuntimeError):
+                pass
         return out
 
     def approver_view(self, run_id: str, *, waiting: bool = True) -> dict:
         """What the approver token may see of a run: its flow, status and times, and the value it is waiting on,
-        but not its arguments, result, error or steps. With `waiting`, only a run waiting for an approval is
-        shown at all, and any other run, existing or not, is the same 404."""
+        but not its arguments, result, error or steps. With `waiting`, only a run waiting for a person (an
+        approval, a review or a `human.ask` answer) is shown at all, and any other run, existing or not, is the
+        same 404."""
         run = self.journal.get_run(run_id)
         if run is None:
             raise ServiceError(404, "unknown_run", f"no run `{run_id}` is waiting for an approval")
         full = self.summary(run_id)
         out = {k: full[k] for k in ("run_id", "flow", "status", "created", "updated")}
-        if "awaiting" in full:
+        if full.get("awaiting", {}).get("kind") in ("approval", "review", "input"):    # a person's decision
             out["awaiting"] = full["awaiting"]
         elif waiting:
             raise ServiceError(404, "unknown_run", f"no run `{run_id}` is waiting for an approval")
@@ -287,10 +378,43 @@ class Service:
                         for r in self.journal.steps(run_id)]
         return out
 
-    def list_runs(self, status: Optional[str] = None, limit: int = 50) -> list:
+    def list_runs(self, status: Optional[str] = None, limit: int = 50, thread: Optional[str] = None) -> list:
         return [{"run_id": r["run_id"], "flow": r["flow"], "status": r["status"], "trigger": r["trigger"],
-                 "created": _iso(r["created"]), "updated": _iso(r["updated"])}
-                for r in self.journal.list_runs(status, max(1, min(int(limit), 500)))]
+                 "created": _iso(r["created"]), "updated": _iso(r["updated"]), "thread": r["thread"]}
+                for r in self.journal.list_runs(status, max(1, min(int(limit), 500)), thread)]
+
+    # ---------------------------------------------------------------- threads (`memory N per thread`, `state`)
+    def threads(self) -> list:
+        return [{**t, "last": _iso(t["last"]) if t["last"] else None} for t in self.journal.list_threads()]
+
+    def thread(self, thread: str, agent: Optional[str] = None) -> dict:
+        rows = self.journal.thread_exchanges(thread, agent)
+        states = self.journal.thread_state(thread)
+        if not rows and not states and not self.journal.list_runs(limit=1, thread=thread):
+            raise ServiceError(404, "unknown_thread", f"no thread `{thread}`")
+        return {"thread": thread,
+                "memory": [{"agent": e["agent"], "run_id": e["run_id"], "question": e["question"],
+                            "answer": e["answer"], "at": _iso(e["ts"])} for e in rows],
+                "state": [{"name": s["name"], "value": s["value"], "run_id": s["run_id"], "source": s["source"],
+                           "at": _iso(s["ts"])} for s in states]}
+
+    def set_thread_state(self, thread: str, name: str, value, who: str = "http:admin") -> dict:
+        """Set a thread's value of a `state`, checked against the type the served files declare for it."""
+        try:
+            check_thread_id(thread)
+        except ThreadError as e:
+            raise ServiceError(400, "bad_thread", str(e)) from None
+        try:
+            stored = check_state_value((e.chk for e in self._scan().values() if not e.errors), name, value)
+        except StateError as e:
+            if e.code == "unknown_state":
+                raise ServiceError(404, "unknown_state", e.message) from None
+            raise ServiceError(400, "bad_state", e.message) from None
+        self.journal.set_state(thread, name, stored, source=who)
+        return {"thread": thread, "name": name, "value": stored}
+
+    def clear_thread(self, thread: str, agent: Optional[str] = None, state: Optional[str] = None) -> dict:
+        return {"thread": thread, "forgotten": sum(self.journal.clear_thread(thread, agent, state))}
 
     # ---------------------------------------------------------------- approvals and resumes
     def approve(self, run_id: str, approved: bool, who: str, reason: Optional[str] = None, edit=NO_EDIT) -> dict:
@@ -300,7 +424,8 @@ class Service:
             if run_id in self._active:
                 raise ServiceError(409, "run_busy", "this run is being worked on right now; try again in a moment")
             run = self.journal.get_run(run_id)
-            if run["status"] != "suspended" or self.journal.pending_step(run_id) is None:
+            if run["status"] != "suspended" or not any(
+                    s["name"] in ("human.approve", "human.review") for s in self.journal.pending_steps(run_id)):
                 raise ServiceError(409, "not_awaiting_approval",
                                    f"run `{run_id}` is `{run['status']}`, not waiting for an approval")
             self.journal.refuse_unsealed(run_id)     # now, so a refused run keeps waiting (500 journal_key)
@@ -328,6 +453,99 @@ class Service:
             self.journal.set_status(run_id, "queued")
             self._submit(run_id, lambda: self._run_resume(run_id, None, f"http:{who}", rerun))
         return self.summary(run_id)
+
+    def answer(self, run_id: str, value, who: str) -> dict:
+        """Answer the `human.ask` a run waits at; checked first, so a bad answer is a 400 and the run keeps waiting."""
+        if self.journal.get_run(run_id) is None:
+            raise ServiceError(404, "unknown_run", f"no run `{run_id}`")
+        with self._lock:
+            if run_id in self._active:
+                raise ServiceError(409, "run_busy", "this run is being worked on right now; try again in a moment")
+            run = self.journal.get_run(run_id)
+            if run["status"] != "suspended":
+                raise ServiceError(409, "not_awaiting_answer", f"run `{run_id}` is `{run['status']}`, not waiting "
+                                                               f"for an answer")
+            self.journal.refuse_unsealed(run_id)
+            try:
+                check_answer(self.journal, run_id, self._loader(run["source"]), value)
+            except InvalidEdit as e:
+                if "not waiting" in str(e):
+                    raise ServiceError(409, "not_awaiting_answer", str(e)) from None
+                raise ServiceError(400, "invalid_answer", str(e)) from None
+            self.journal.set_status(run_id, "queued")
+            self._submit(run_id, lambda: self._run_resume(run_id, None, f"http:{who}", False, answer=value))
+        return self.summary(run_id)
+
+    def send_event(self, run_id: str, name: str, value, *, idempotency_key: Optional[str] = None,
+                   flow: Optional[str] = None, who: str = "http:event") -> dict:
+        """Send an event to a run; if it waits for it, it continues in the background. With `idempotency_key`, a
+        key already used sends nothing again (`duplicate`); with `flow`, only a run of that flow takes it."""
+        run = self.journal.get_run(run_id)
+        if run is None or (flow is not None and run["flow"] != flow):
+            raise ServiceError(404, "unknown_run", f"no run `{run_id}`" + (f" of flow `{flow}`" if flow else ""))
+        with self._lock:
+            if idempotency_key:
+                done = self.journal.get_key(idempotency_key)
+                if done:
+                    return {**self.summary(done), "delivered": False, "duplicate": True}
+            run = self.journal.get_run(run_id)
+            if run["status"] in ("done", "failed", "cancelled"):
+                raise ServiceError(409, "run_ended", f"run `{run_id}` is `{run['status']}`, so it takes no events")
+            try:
+                waiting = deliver_event(self.journal, run_id, self._loader(run["source"]), name, value)
+            except InvalidEdit as e:
+                raise ServiceError(400, "bad_event", str(e)) from None
+            if idempotency_key:
+                self.journal.claim_key(idempotency_key, run_id)
+            if waiting and run_id not in self._active:
+                self.journal.set_status(run_id, "queued")
+                self._submit(run_id, lambda: self._run_resume(run_id, None, who, False))
+        return {**self.summary(run_id), "delivered": waiting}
+
+    def cancel(self, run_id: str) -> dict:
+        if self.journal.get_run(run_id) is None:
+            raise ServiceError(404, "unknown_run", f"no run `{run_id}`")
+        if not cancel_run(self.journal, run_id):
+            raise ServiceError(409, "run_ended", f"run `{run_id}` has already ended")
+        return self.summary(run_id)
+
+    def wake_due(self, now: Optional[float] = None) -> list:
+        """Resume suspended runs whose timed wait has ended (`time.sleep`, an `event.wait` timeout)."""
+        woken = []
+        for run_id in self.journal.due_runs(time.time() if now is None else now):
+            with self._lock:
+                if run_id in self._active or self.journal.get_run(run_id)["status"] != "suspended":
+                    continue
+                self.journal.set_status(run_id, "queued")
+                self._submit(run_id, lambda rid=run_id: self._run_resume(rid, None, "timer", False))
+                woken.append(run_id)
+        return woken
+
+    def expire_threads(self) -> dict:
+        """Forget every thread idle for longer than [run] thread_ttl ({} without one): {thread: exchanges and
+        state values forgotten}."""
+        m = self.manifest
+        if m is None or not m.thread_ttl:
+            return {}
+        gone = self.journal.expire_threads(m.thread_ttl)
+        if gone:
+            self.log(f"forgot {len(gone)} idle thread(s) (run.thread_ttl)")
+        return gone
+
+    def wake_forever(self, stop: threading.Event, interval: float = 1.0,
+                     expire_every: float = THREAD_SWEEP_SECONDS) -> None:
+        last_sweep = 0.0
+        while not stop.wait(interval):
+            try:
+                self.wake_due()
+            except Exception as e:  # noqa: BLE001  (the waker must keep going)
+                self.log(f"waking runs failed: {type(e).__name__}: {e}")
+            if time.monotonic() - last_sweep >= expire_every:
+                last_sweep = time.monotonic()
+                try:
+                    self.expire_threads()
+                except Exception as e:  # noqa: BLE001
+                    self.log(f"forgetting idle threads failed: {type(e).__name__}: {e}")
 
     # ---------------------------------------------------------------- webhooks
     @staticmethod
@@ -375,12 +593,14 @@ class Service:
         if not secret:
             raise ServiceError(500, "hook_misconfigured", f"the secret for hook `{name}` is not set on the server")
         idempotency_key = self._verify_hook(hook, secret, body, headers)
-        entry, flow = self._find(hook.flow, hook.file)
-        tenv = TypeEnv(entry.chk.types)
         try:
             text = body.decode("utf-8")
         except UnicodeDecodeError:
             raise ServiceError(400, "bad_body", "the body must be UTF-8") from None
+        if hook.event is not None:
+            return self._hook_event(hook, text, idempotency_key)
+        entry, flow = self._find(hook.flow, hook.file)
+        tenv = TypeEnv(entry.chk.types)
         if len(flow.params) == 1 and tenv.is_text(flow.params[0].type):
             args: Any = [text]                           # the whole body is the single Text argument
         else:
@@ -391,6 +611,22 @@ class Service:
                                    f"the body must be a JSON object keyed by parameter name") from None
         return self.start(hook.flow, args, file=hook.file, trigger=f"hook:{name}", idempotency_key=idempotency_key)
 
+    def _hook_event(self, hook, text: str, idempotency_key: Optional[str]) -> dict:
+        """A hook with `event`: the JSON body names the run (`run_field`) and holds the value (`value_field`)."""
+        try:
+            body = json.loads(text)
+        except ValueError:
+            raise ServiceError(400, "bad_body", f"hook `{hook.name}` sends an event, so the body must be "
+                                                f"JSON") from None
+        run_id = _field(body, hook.run_field)
+        if not isinstance(run_id, str) or not run_id:
+            raise ServiceError(400, "bad_body", f"the body has no run id (a string) at `{hook.run_field}`")
+        value = body if hook.value_field is None else _field(body, hook.value_field)
+        if value is _MISSING:
+            raise ServiceError(400, "bad_body", f"the body has nothing at `{hook.value_field}`")
+        return self.send_event(run_id, hook.event, value, idempotency_key=idempotency_key, flow=hook.flow,
+                               who=f"hook:{hook.name}")
+
     # ---------------------------------------------------------------- lifecycle
     def validate(self) -> list:
         """Problems that should stop the server from starting."""
@@ -398,17 +634,42 @@ class Service:
         for h in self.cfg.hooks:
             if not os.environ.get(h.secret_env):
                 problems.append(f"hook `{h.name}`: environment variable {h.secret_env} (its signing secret) is not set")
+            if h.event is not None:
+                problems += self._check_event_hook(h)
+                continue
             try:
-                self._find(h.flow, h.file)
+                entry, flow = self._find(h.flow, h.file)
+                require_thread(entry.chk, flow, None)
             except ServiceError as e:
                 problems.append(f"hook `{h.name}`: {e.message}")
+            except ThreadError as e:
+                problems.append(f"hook `{h.name}`: hooks start runs without a thread; {e}")
         for sc in self.cfg.schedules:
             try:
                 entry, flow = self._find(sc.flow, sc.file)
                 self.coerce_args(flow, entry.chk, sc.args)
+                require_thread(entry.chk, flow, None)
             except ServiceError as e:
                 problems.append(f"schedule `{sc.name}`: {e.message}")
+            except ThreadError as e:
+                problems.append(f"schedule `{sc.name}`: schedules start runs without a thread; {e}")
         return problems
+
+    def _check_event_hook(self, h) -> list:
+        """An event hook's event must be declared where its runs could come from: its flow's file, or any served
+        file when it names no flow."""
+        if h.flow is not None:
+            try:
+                entries = [self._find(h.flow, h.file)[0]]
+            except ServiceError as e:
+                return [f"hook `{h.name}`: {e.message}"]
+        else:
+            entries = [e for e in self._scan().values() if not e.errors]
+        if not any(h.event in e.chk.events for e in entries):
+            if h.flow is None:
+                return [f"hook `{h.name}`: no served file declares event `{h.event}`"]
+            return [f"hook `{h.name}`: flow `{h.flow}`'s file does not declare event `{h.event}`"]
+        return []
 
     def recover(self) -> list:
         """Runs a crash left queued or running become `interrupted`; optionally resume them."""

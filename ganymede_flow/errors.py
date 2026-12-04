@@ -1,4 +1,5 @@
 """Runtime errors raised while executing a flow."""
+from typing import Optional
 
 
 class GanymedeError(Exception):
@@ -33,11 +34,38 @@ class ProviderError(GanymedeError):
 
 
 class Suspended(GanymedeError):
-    """The run is waiting for a human; it can be resumed later from the journal."""
+    """The run is waiting (for a person, an event or a time); it can be resumed later from the journal.
 
-    def __init__(self, run_id: str, step: int, value):
-        super().__init__(f"run {run_id} is waiting for approval at step {step}")
-        self.run_id, self.step, self.value = run_id, step, value
+    `kind`: approval | review | input (`human.ask`) | event | time. `until`: when a timed wait ends (Unix time)."""
+
+    def __init__(self, run_id: str, step, value, kind: str = "approval", until: Optional[float] = None):
+        what = {"input": "an answer", "time": "a time to pass",
+                "event": f"event `{value.get('event')}`" if isinstance(value, dict) else "an event"}.get(kind, "approval")
+        super().__init__(f"run {run_id} is waiting for {what} at step {step}")
+        self.run_id, self.step, self.value, self.kind, self.until = run_id, step, value, kind, until
+
+
+class Cancelled(GanymedeError):
+    """The run was cancelled (`gmd cancel`, `POST /runs/{id}/cancel`, `Project.cancel`). Final; `try` never
+    catches it."""
+
+
+class ExpectFailed(GanymedeError):
+    """An `expect` in a test was false. `try` never catches it."""
+
+    def __init__(self, message: str, line: int = 0):
+        super().__init__(message)
+        self.line = line
+
+
+class MockError(GanymedeError):
+    """A test's mock gave something its call cannot take (a value that breaks a limit, a person's answer of the
+    wrong kind). `try` never catches it: the test, not the flow, is wrong."""
+
+
+class StateMismatch(GanymedeError):
+    """A thread holds a value of a `state` that no longer fits the type the run declares (the source changed).
+    `try` never catches it; the run stays resumable once the value is cleared or set anew."""
 
 
 class AmbiguousEffect(GanymedeError):

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Any, Optional
 
 
 @dataclass(frozen=True)
@@ -26,6 +26,23 @@ def list_parts(name: str) -> list:
             start = i + 1
     parts.append(inner[start:].strip())
     return [p for p in parts if p]
+
+
+EMPTY_MAP = "[:]"                      # the type of `[:]`, which fits every map type
+
+
+def is_map(name: str) -> bool:
+    """A map type name: "[Text: Int]", "[Text: low | high]", or "[:]" (the empty map)."""
+    return name == EMPTY_MAP or (name.startswith("[Text:") and name.endswith("]"))
+
+
+def is_list(name: str) -> bool:
+    return name.startswith("[") and name.endswith("]") and not is_map(name)
+
+
+def map_parts(name: str) -> list:
+    """The value types of a map type name: "[Text: Int | none]" -> ["Int", "none"]."""
+    return [] if name == EMPTY_MAP else list_parts("[" + name[len("[Text:"):-1] + "]")
 
 
 @dataclass
@@ -87,6 +104,7 @@ class Param:
     name: str
     type: list                         # list[Variant]
     pos: Pos = NOPOS
+    doc: Optional[str] = None          # `path: Text "A path in the project"`: told to a model that calls it
 
 
 @dataclass
@@ -99,6 +117,8 @@ class ToolDecl:
     host_target: str = ""
     pos: Pos = NOPOS
     idempotent: bool = False           # safe to re-run if interrupted mid-call (reads, pure lookups)
+    approval: bool = False             # an agent's call waits for a person's approval before it runs
+    doc: Optional[str] = None          # the text after its return type: what a model is told it does
 
 
 @dataclass
@@ -115,6 +135,22 @@ class AgentDecl:
     host: Optional[tuple] = None
     pos: Pos = NOPOS
     memory: Optional[int] = None       # `memory N`: earlier questions and answers in this run it sees, at most N
+    settings: list = field(default_factory=list)   # [Setting] from `with { ... }`, in the order written
+    doc: Optional[str] = None          # what a model that may call this agent (`tools [...]`) is told it does
+    per_thread: bool = False           # `memory N per thread`: the N are kept across the runs of one thread
+    prompt_at: Optional[tuple] = None  # a `"""` prompt: (line, column) of its first character and the indent removed
+    prompt_file: Optional[str] = None  # `{ file "prompts/x.md" }`, as written; `prompt` is its text once read
+    prompt_key: Optional[str] = None   # that file's key (relative to the entry file's folder), once read
+    template: Any = None               # the prompt as a template (prompts.parse), set by the checker
+
+
+@dataclass
+class Setting:
+    """One `key: value` of an agent's `with { ... }`. `kind` is "number", "quantity" (`8k`) or "text"."""
+    key: str
+    text: str                          # the value as written; a text value is already unquoted
+    kind: str
+    pos: Pos = NOPOS
 
 
 @dataclass
@@ -126,11 +162,62 @@ class FlowDecl:
     grants: Optional[CapSpec] = None
     budget: Optional[dict] = None
     pos: Pos = NOPOS
+    doc: Optional[str] = None          # what a model that may call this flow (`tools [...]`) is told it does
 
 
 @dataclass
 class ImportDecl:
     path: str                          # as written: relative to the importing file, ending in .gmd
+    pos: Pos = NOPOS
+    alias: Optional[str] = None        # `import "lib/github.gmd" as gh`: its names are written `gh.search`
+    alias_pos: Pos = NOPOS
+
+
+@dataclass
+class EventDecl:
+    """`event payment_received: Payment`: what may be sent to a run waiting in `event.wait("payment_received", ...)`."""
+    name: str
+    type: list                         # list[Variant]
+    pos: Pos = NOPOS
+    doc: Optional[str] = None
+
+
+@dataclass
+class StateDecl:
+    """`state profile: Profile per thread = {...}`: a value each thread keeps across its runs, read as
+    `thread.profile` and written with `thread.profile = value` (P-12)."""
+    name: str
+    type: list                         # list[Variant]
+    default: object                    # an expression: the value before anything is written
+    pos: Pos = NOPOS
+
+
+@dataclass
+class Mock:
+    """`mock classify(m) = value` or `mock classify(m) { ... return value }` in a test: what a call of an agent, a
+    tool, a person (`human.approve`, `human.review`, `human.ask`) or `event.wait` gives instead of running."""
+    name: str
+    params: list                       # list[str]: names for the call's arguments, typed by the mocked declaration
+    body: list                         # statements; `= value` is `return value`
+    pos: Pos = NOPOS
+    flow: Optional["FlowDecl"] = None  # the body as a flow, built by the checker so it is checked and run as one
+
+
+@dataclass
+class TestDecl:
+    """`test "name" { mock ...  real ...  statements and expect ... }`: run by `gmd test`, never by `gmd run`."""
+    name: str
+    mocks: list                        # list[Mock]
+    real: list                         # list[(tool name, Pos)]: tools that run for real, in the sandbox
+    body: list
+    pos: Pos = NOPOS
+    flow: Optional["FlowDecl"] = None  # the body as a flow returning Unit, built by the checker
+
+
+@dataclass
+class Expect:
+    """`expect cond` in a test: the test fails here unless `cond` is true."""
+    cond: object
     pos: Pos = NOPOS
 
 
@@ -144,6 +231,14 @@ class Program:
 class Ident:
     name: str                          # may be dotted: "plan.risk"
     pos: Pos = NOPOS
+
+
+@dataclass
+class StateRead(Ident):
+    """`thread.profile` (or `thread.profile.plan`): the thread's value of a declared `state`. `name` is the whole
+    dotted name as written; `state` is the state's name and `path` the fields after it."""
+    state: str = ""
+    path: list = field(default_factory=list)
 
 
 @dataclass
@@ -172,6 +267,18 @@ class ListLit:
 
 
 @dataclass
+class MapLit:
+    """`["a": 1, "b": 2]`, or `[:]` with no entries."""
+    keys: list                         # Text expressions, in the order written
+    values: list
+    pos: Pos = NOPOS
+
+    @property
+    def items(self) -> list:           # every expression in it, keys first
+        return self.keys + self.values
+
+
+@dataclass
 class Index:
     target: object                     # a list
     index: object                      # an Int, counting from 0
@@ -192,6 +299,17 @@ class Call:
     awaited: bool = False
     pos: Pos = NOPOS
     review_type: Optional[list] = None  # `human.review(x)`: the type an edit must fit, as JSON (set by the checker)
+    answer_type: Optional[list] = None  # `human.ask(q)`: the type the answer must fit, as JSON (set by the checker)
+    calls_of: Optional[str] = None      # `calls(name)` in a test: how often `name` was called (set by the checker)
+    loose: bool = False                 # `edited(v)` / `rejected(r)` / `received(v)` in a mock of a person or event
+    as_float: bool = False              # `list.sum(xs)` of a list of Floats (set by the checker)
+
+
+@dataclass
+class Quantity:
+    """A duration such as `48h`: only as the argument of `time.sleep` or `event.wait` (else E090)."""
+    text: str
+    pos: Pos = NOPOS
 
 
 @dataclass
@@ -289,6 +407,14 @@ class Assign:
     pos: Pos = NOPOS
     checked_type: Optional[frozenset] = None   # the binding's type, set by the checker for run time
     checked_decl: Optional[list] = None        # the binding's declared type as written (with limits), likewise
+
+
+@dataclass
+class StateWrite(Assign):
+    """`thread.profile = value`: replaces the thread's value of a declared `state`. `path` is non-empty only for
+    `thread.profile.plan = ...`, which the checker refuses (a state is written whole)."""
+    state: str = ""
+    path: list = field(default_factory=list)
 
 
 @dataclass

@@ -16,6 +16,9 @@ How statements combine
     sub-flow          its body, capped by its own budget if it has one
     human.approve     free (and waiting for a person is not counted as running time)
     memory N          each model call of that agent also carries N earlier questions and answers as input
+    with { ... }      an agent's own max_tokens, rounds and retries replace those of [run]
+    agent tools       an agent that may call agents or flows (`tools [...]`) may call the dearest of them
+                      `tools_per_round` times in each of its model calls
 """
 from __future__ import annotations
 
@@ -23,7 +26,8 @@ from dataclasses import dataclass, field, replace
 from typing import Optional
 
 from . import nodes as N
-from .budget import Limits, Price, cost_micro, fmt_cost, fmt_time, parse_budget
+from .agentsettings import settings_of
+from .budget import Limits, Price, fmt_cost, fmt_time, parse_budget, worst_cost_micro
 from .checker import Checker
 from .diagnostics import Diagnostic
 from .effects import MODEL_ALIASES, resolve_model
@@ -47,7 +51,8 @@ class EstimateConfig:
     def assumptions(self) -> str:
         return (f"up to {self.input_tokens:,} fresh input tokens per model call (plus conversation growth), "
                 f"{self.max_tokens:,} output tokens per call, {self.max_rounds} rounds and "
-                f"{self.max_retries} validation retries per agent, {self.tools_per_round} tool calls of "
+                f"{self.max_retries} validation retries per agent (unless its `with` sets its own), "
+                f"{self.tools_per_round} tool calls of "
                 f"~{self.tool_result_tokens:,} tokens per round, {self.model_seconds}s per model call, "
                 f"{self.tool_seconds}s per tool call")
 
@@ -115,26 +120,46 @@ class Estimator:
     def model_of(self, agent: N.AgentDecl) -> str:
         return resolve_model(agent, self.models, self.override)
 
-    def agent(self, a: N.AgentDecl) -> Est:
-        c = self.cfg
+    def agent(self, a: N.AgentDecl, _stack: tuple = ()) -> Est:
+        if a.name in _stack:                      # the checker rejects such cycles (E066); never loop here
+            return ZERO
+        est = self._agent_alone(a)
+        # agents and flows it may call as tools: up to `tools_per_round` calls of the dearest, every round
+        callees = ZERO
+        for name in a.tools:
+            d = self.chk.callables.get(name)
+            if isinstance(d, N.AgentDecl):
+                callees = callees.alt(self.agent(d, _stack + (a.name,)))
+            elif isinstance(d, N.FlowDecl):
+                callees = callees.alt(self.flow(d, cap=True, _stack=_stack + (a.name,)))
+        if callees != ZERO:
+            est = est + callees.times(est.calls * self.cfg.tools_per_round)
+        return est.capped(parse_budget(a.budget)[0]) if a.budget else est
+
+    def _agent_alone(self, a: N.AgentDecl) -> Est:
+        """The agent's own model calls, without the agents and flows it may call."""
+        c, s = self.cfg, settings_of(a)          # the agent's `with { ... }` wins over [run]
+        max_tokens = s.max_tokens or c.max_tokens
+        max_rounds = s.rounds or c.max_rounds
+        max_retries = c.max_retries if s.retries is None else s.retries
         plain = self.tenv.is_text(a.ret) or self.tenv.is_unit(a.ret)
         if a.tools:
-            calls = c.max_rounds
+            calls = max_rounds
         elif plain:
             calls = 1
         else:
-            calls = min(c.max_rounds, 1 + c.max_retries)
-        growth = c.max_tokens + (c.tool_result_tokens * c.tools_per_round if a.tools else 0)
-        remembered = (a.memory or 0) * (c.input_tokens + c.max_tokens)   # `memory N`: N earlier exchanges
+            calls = min(max_rounds, 1 + max_retries)
+        growth = max_tokens + (c.tool_result_tokens * c.tools_per_round if a.tools else 0)
+        remembered = (a.memory or 0) * (c.input_tokens + max_tokens)     # `memory N`: N earlier exchanges
         tin = sum(c.input_tokens + remembered + k * growth for k in range(calls))
-        tout = calls * c.max_tokens
+        tout = calls * max_tokens
         ms = calls * c.model_seconds * 1000 + (calls * c.tools_per_round * c.tool_seconds * 1000 if a.tools else 0)
         model = self.model_of(a)
         price: Optional[Price] = self.prices.get(model)
         if price is None:
             self.missing_prices.add(model)
-        est = Est(calls, tin, tout, cost_micro(price, tin, tout) if price else None, ms)
-        return est.capped(parse_budget(a.budget)[0]) if a.budget else est
+        # worst case: every input token at its dearest, written to the cache when that costs more than input
+        return Est(calls, tin, tout, worst_cost_micro(price, tin, tout) if price else None, ms)
 
     # ---------------------------------------------------------------- flows and statements
     def flow(self, f: N.FlowDecl, cap: bool = True, lines: Optional[list] = None, _stack: tuple = ()) -> Est:
@@ -202,8 +227,8 @@ class Estimator:
         if isinstance(e, N.ParFor):                         # at most `max` items, or the run fails before any
             body = self.expr(e.body, stack)
             return self.expr(e.items, stack) + self.waves(body.times(e.max), e.max, body.ms)
-        if isinstance(e, (N.ListLit, N.Index, N.Field, N.RecordLit)):
-            parts = (e.items if isinstance(e, N.ListLit) else
+        if isinstance(e, (N.ListLit, N.MapLit, N.Index, N.Field, N.RecordLit)):
+            parts = (e.items if isinstance(e, (N.ListLit, N.MapLit)) else
                      [e.target, e.index] if isinstance(e, N.Index) else
                      [f.value for f in e.fields] + ([e.base] if e.base is not None else [])
                      if isinstance(e, N.RecordLit) else [e.target])
@@ -218,7 +243,7 @@ class Estimator:
             total = total + self.expr(a, stack)
         decl = self.chk.callables.get(e.name)
         if isinstance(decl, N.AgentDecl):
-            return total + self.agent(decl)
+            return total + self.agent(decl, stack)
         if isinstance(decl, N.ToolDecl):
             return total + Est(ms=self.cfg.tool_seconds * 1000)
         if isinstance(decl, N.FlowDecl):

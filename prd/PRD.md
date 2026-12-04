@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | **Status** | Living document — source of truth for *what* Ganymede is and *why* |
-| **Current release** | 0.14.0 (2026-12-03) |
+| **Current release** | 0.15.0 (2026-12-04) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
-| **Last updated** | 2026-12-03 |
+| **Last updated** | 2026-12-04 |
 
 ## How to use this document
 
@@ -112,6 +112,18 @@ the tool*, not left to discipline:
 | R-LANG-7 | Agent prompts interpolate only parameters (`{name}`, `{name.field}`). | Shipped 0.8.0 |
 | R-LANG-8 | Language versioning: a project declares `language = "1"`; within a version valid programs stay valid and keep their meaning; breaking changes need a new version; the previous version stays supported for ≥1 minor release after a new one ships. | Shipped 0.8.0 |
 | R-LANG-9 | Source files are UTF-8; a UTF-8 BOM is accepted. | Shipped 0.8.2 |
+| R-LANG-25 | `ganymede.toml` is UTF-8 and may start with a UTF-8 BOM, like source files (R-LANG-9); a manifest that is not UTF-8 is a manifest error, not a crash. | Shipped 0.15.0 |
+| R-LANG-26 | Waits: `human.ask(question)` gives a person's answer, of the type where it goes (typed `let`, assigned variable, parameter, `return`), checked like a review edit (R-LANG-24): one that does not fit is refused and the run keeps waiting. `event NAME: Type "doc"?` declares an event; `event.wait("NAME", d)` gives `received(T) \| timed_out`; `time.sleep(d)` waits. A duration `d` is a number with `s`, `min`, `h` or `d`, more than zero, and only the length of a wait. A wait suspends the run in the journal; its end is fixed when first reached. `event` is a keyword. | Shipped 0.15.0 |
+| R-LANG-27 | Tests: `test "name" { mock... real... stmt* }` declarations run their body like a flow returning `Unit` that may call any flow, with no model, network or journal. `mock NAME(params) = value` or `{ block }` answers every call of an agent or tool, or of `human.approve`, `human.review`, `human.ask` or `event.wait` (giving the values a person or event would); `real T1, T2` runs tools in the sandbox. `expect cond` fails the test when false, showing both sides of a comparison; `calls(name)` counts calls so far. A mock's answer is checked against the call's type (shape before the run, limits and people's answers when it runs). Budgets apply, each mocked agent call counting as one call with no tokens or cost; `time.sleep` takes no time. `test`, `mock`, `real` and `expect` are keywords. | Shipped 0.15.0 |
+| R-LANG-28 | Prompt authoring: `"""..."""` text blocks span lines with no escapes, the line after the opening quotes and the closing quotes' own line dropped and common indentation removed, wherever a string goes. An agent's body may be `{ file "path" }`: a UTF-8 file relative to the declaring `.gmd` file (not a `.gmd`), read and checked like an inline prompt and stored with the run's source, so a resume uses the prompt it started with; `file` is not a keyword. Prompts are templates: `{name.field}` inserts, `{for x in list}...{end}` repeats, `{if flag}` / `{if not flag}` ... `{else}` ... `{end}` include on a `Bool`, `{{` is a literal `{`, and a tag alone on its line takes the line. | Shipped 0.15.0 |
+| R-LANG-29 | Prompt templates match variants: `{if path == variant}` and `{if path != variant}` include a section when a value is (or is not) that variant, matched by name, payload or not; `{else if COND}` chains another condition (any `{if}` form) before an optional `{else}`, and one `{end}` closes the chain. | Shipped 0.15.0 |
+| R-LANG-30 | `state NAME: T per thread = DEFAULT` declares typed state a thread keeps across runs (`state` is a keyword). `thread.NAME` reads the thread's value when it is read (live), or the default if none was written; `thread.NAME = e` replaces it whole. Reads and writes are journaled steps; only flows use state (agents get it as arguments). `test` declarations start every state at its default and keep writes for that test. | Shipped 0.15.0 |
+| R-LANG-31 | Pure built-in helpers, not journaled or mockable, that never fail for well-typed arguments (except an `Int` result outside 64 bits): `text.len/lower/upper/trim/contains/starts_with/ends_with/replace/split/join/slice/to_int/to_float`, `list.concat/slice/reverse/unique/sort/sum/min/max`, `math.min/max/abs/round/floor/ceil/to_float`. `text.to_int`/`to_float` return `number(T) \| not_a_number`; `list.min`/`max` take a fallback for an empty list; slices clamp. | Shipped 0.15.0 |
+| R-LANG-32 | `approval` on a tool declaration (`needs [...] approval`, with `idempotent` in either order; `approval` is a keyword) marks a tool whose calls by an agent's model wait for a person's approval. | Shipped 0.15.0 |
+| R-LANG-33 | `T?` is an optional type, short for `T \| none`; `none` is a built-in variant (JSON `null`). `?` goes right after a type name (`Text? max 280`, `[Text?]`, `[Text]?`), not on a payload. `match` takes the value out with `some(x)` (every value but `none`, bound with the type less `none`) or with an arm naming the value's type (`Text(t)`, `Contact(c)`). | Shipped 0.15.0 |
+| R-LANG-34 | `[Text: T]` is a map from `Text` keys to `T`, in the order keys were first added; literals `["a": 1]` and `[:]`. Helpers `map.get` (gives `T?`), `map.get_or` (with a fallback), `map.has`, `map.set`, `map.remove`, `map.keys`, `map.values` and `map.len` are pure, like R-LANG-31's; maps are values, never changed in place. | Shipped 0.15.0 |
+| R-LANG-35 | `import "path.gmd" as NAME` imports a file under a prefix: its types, capability sets, tools, agents and flows, and those of files it imports without `as`, are written `NAME.x` (types `NAME.T`, in `uses`, `tools`, mocks, `gmd run`); inside the file they keep their short names. Variants, events and states keep their names. Prefixes chain (`gh.u.x`); a file imported several ways is one file. A plain import stays flat. `as` is a keyword; an alias that is not one word, is used twice in a file, or names built-in functions is E070. | Shipped 0.15.0 |
+| R-LANG-36 | `Image` and `Document` are built-in records `{ path, url, data, media_type }` (all `Text?`), with exactly one of `path`, `url` or `data` (base64 with `media_type`); images are PNG, JPEG, GIF or WebP, documents PDF or plain text, at most 32 MB. Pure helpers `image.file/url/data` and `document.file/url/data` build them. Checked where a value enters the type, like limits. An agent parameter of these types (optional, or in a list) is sent as image or document blocks before the prompt's text, labelled with its name, and shown in the prompt as a placeholder; a `path` is read when the agent is called and needs `fs.read` covering it in the agent's `uses`. The journal keeps values as given. | Shipped 0.15.0 |
 | R-LANG-10 | `and`, `or`, `not` and `try` are keywords and `Error` is a built-in type, in language version 1 (a deliberate break while there are no users; see §9). | Shipped 0.9.0 |
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
@@ -146,6 +158,16 @@ the tool*, not left to discipline:
 | R-CHK-13 | A `match` arm that binds a payload its variant lacks is E082; an arm after `_` or for a variant already matched is W005; `Record(r)` binds a record member of a union with its record type. | Shipped 0.10.0 |
 | R-CHK-14 | A prompt's `{param.field}` is checked against the parameter's record type (E018). | Shipped 0.10.0 |
 | R-CHK-15 | A tool needing a capability kind other than `fs`, `net` or `shell` that `ganymede.toml` `[capabilities]` does not map is W006, once per kind, with the line to add. | Shipped 0.12.0 |
+| R-CHK-16 | An agent's `with { ... }`: an unknown or repeated key is E086; a value of the wrong kind, out of range or in conflict is E087; `{name}` in `system` is E088. | Shipped 0.15.0 |
+| R-CHK-17 | `human.ask` with nothing saying its answer's type is E089; a duration anywhere but a wait's length, a wait's length that is not a duration, or a zero duration is E090; `event.wait` on an undeclared event, or one not named by a text literal, is E091. | Shipped 0.15.0 |
+| R-CHK-18 | Tests: a `mock` or `real` of a flow, an undeclared name, a built-in, an agent marked `real`, or a name given twice is E092; anything a test may reach through the flows it calls that would call a model, tool, person or event, and is neither mocked nor `real`, is E093; a mock that calls anything is E094; `expect` outside a test or on a non-`Bool`, and `calls()` outside a test or on a name it cannot count, are E095; a mock or `real` nothing reaches is W007. A mock names all of the call's parameters or none (E014) and ends every path with `return` (E068). | Shipped 0.15.0 |
+| R-CHK-19 | Prompt templates: unpaired `{for}` / `{if}` / `{else}` / `{end}` are E096; `{for}` over a non-list or `{if}` on a non-`Bool` is E097; names not in scope (parameters, loop variables) are E050 and unknown fields E018, positioned inside text blocks and prompt files; a prompt file that is missing, not UTF-8, a `.gmd` file or not a relative path is E070. | Shipped 0.15.0 |
+| R-CHK-20 | A prompt's `{if x == v}` / `{if x != v}` where `x`'s type is not wholly variants, or has no variant `v`, is E098 (an error, where a flow's `==` with an impossible variant is only W004: a template has nothing else to go wrong). `{else if}` pairs up under E096 and its condition is checked like `{if}`'s. | Shipped 0.15.0 |
+| R-CHK-21 | E099: `thread.NAME` with no `state NAME` declared, a write to one field of a state, or a default that calls something or reads a state. Defaults and writes are type-checked (E012), limits included; mocks cannot use state (E094); states share a namespace of their own (E003 for a duplicate). | Shipped 0.15.0 |
+| R-CHK-22 | Helper calls are typed: E014 for the wrong number of arguments, E012 for an argument of the wrong type (with a hint: `text.of`, `math.to_float`, `math.round`); `list.sort`/`min`/`max` take lists of `Int`, `Float` or `Text` only, `list.sum` of `Int` or `Float`, `math.min`/`max` two of the same number type. Helper names are built-in (E003 to declare one; E071 for `try`). | Shipped 0.15.0 |
+| R-CHK-23 | `T?` does not fit `T` (E012); `some(x)` on a value that cannot be `none` is E017, and `some` with `none` covers a `match` (E013, W005). A map literal's keys are `Text` (E012), a text key written twice is E075, a map is not indexed (E012), and map helpers are typed as R-CHK-22's are. A union with both a map and a record, at any depth, is E100. A variant called `some`, or `none` with a payload, is E003. | Shipped 0.15.0 |
+| R-CHK-24 | E101: an `= mcp` target that is not `server:tool`, or a server `ganymede.toml` does not declare (checked when there is a manifest). W008, once per server: an MCP tool's `needs` are checked before the run but not enforced while it runs. W006 does not apply to MCP tools. | Shipped 0.15.0 |
+| R-CHK-25 | `Image` and `Document` cannot be declared (E003); `image.*` and `document.*` helpers take `Text` (E012) and the right number of arguments (E014). A name from a file imported with s is unknown without its prefix, as any undeclared name is. | Shipped 0.15.0 |
 
 ### 5.3 Agents and models
 
@@ -156,6 +178,17 @@ the tool*, not left to discipline:
 | R-AGT-3 | Agents may call declared tools (`tools [...]`) within their `uses` authority. | Shipped 0.8.0 |
 | R-AGT-4 | Mock mode: replay a recorded model script (`--mock mock.json`) so flows run with no API key. | Shipped 0.8.0 |
 | R-AGT-5 | `memory N` on an agent: every call of it in a run continues one conversation that holds its last N questions and final answers. Resume rebuilds it from replayed steps, with no journal format change. `memory` is a keyword; N ≥ 1 (E085); a memory agent cannot be called inside `par` or `par for` (E084). | Shipped 0.11.0 |
+| R-AGT-6 | `with { max_tokens, rounds, retries, temperature, thinking, system }` on an agent sets how its model calls are made; a key left out takes the `[run]` value. Budgets' pre-call check and `gmd estimate` use the agent's own `max_tokens`, `rounds` and `retries`. `system` is sent before Ganymede's own instructions and cannot interpolate (E088). `thinking` needs `max_tokens` above it in the same `with` and excludes `temperature` (E087). A custom provider is passed `temperature`, `thinking` and `cache` only if its `complete()` accepts them; a setting it cannot take is a provider error. | Shipped 0.15.0 |
+| R-AGT-7 | `[providers.NAME]` in `ganymede.toml` (`kind = "anthropic"` or `"openai"` for OpenAI-compatible chat completions, `key_env`, `base_url`) receives models written `NAME:model`; bare ids go to Anthropic. Keys come only from environment variables, read when a provider is first called; a missing one is a provider error, so the run stays resumable. `gmd doctor` reports each provider's key variable. | Shipped 0.15.0 |
+| R-AGT-8 | Prompt caching: Ganymede asks the provider to cache the tools, system prompt and conversation so far, for models priced with both `cache_read` and `cache_write` in `[prices]` or with no price; a model priced with only `input` and `output` is not cached. Cached input is priced with the cache prices, else as input (never lower). The pre-call budget check and `gmd estimate` price every input token at the dearer of `input` and `cache_write`. | Shipped 0.15.0 |
+| R-AGT-9 | An agent's `tools [...]` may list agents and flows. The model sees each as a tool (input: its parameters); arguments are checked against them, limits included (a misfit goes back to the model as `invalid_arguments`); the result goes back as text or JSON. A callee's `uses` / `grants` must be within the agent's `uses`, scopes included (E031); reaching itself through `tools` is E066; a memory agent reachable from `par` this way is E084. What `try` would catch goes back to the model as a tool error; breaches, provider errors and capability violations stop the run. Callee spend counts toward the agent's and enclosing budgets, and `gmd estimate` adds `tools_per_round` calls of the dearest callee per model call. A callee flow may suspend for a person; the agent continues from its checkpoint. Callee steps are journaled under the tool call (`step.sub.n`) and replay by structure; a replayed agent step re-counts its callees' spend. No journal format change. | Shipped 0.15.0 |
+| R-AGT-10 | A text after a tool's, agent's or flow's return type, or after a parameter's type, describes it to a model that may call it (the tool's `description`, the parameter's JSON Schema `description`). | Shipped 0.15.0 |
+| R-AGT-11 | `memory N per thread` keeps an agent's last N questions and answers across every run started with the same thread id (printable text, 1 to 200 characters). A flow that may call such an agent, through flows and `tools` too, is refused without a thread before a run is created. A run sees the thread as it stood when it started, plus its own calls, so a resume sees the same; runs of one thread may overlap. Memory is per agent name. `per` and `thread` are keywords; E084 and E085 apply. | Shipped 0.15.0 |
+| R-AGT-12 | A mock script entry `{"when": {param: value, ...}, "answer": ...}` answers every call of that agent whose arguments match (a record matches on the fields `when` gives), first match first, and is not used up; calls nothing matches take the ordered entries, as before. A `when` answer cannot be tool calls. A resumed run skips only the ordered answers its replayed steps used. A custom provider is passed the agent's arguments (`arguments=`) only if its `complete()` names that parameter. | Shipped 0.15.0 |
+| R-AGT-13 | An agent's call of an `approval` tool is a `human.approve` step under the agent's step, showing `{agent, tool, arguments}`: decided at the terminal, by `--yes`, or with the run suspended until `resume --approve/--reject`, `app.resume(approve=)` or `POST /runs/{id}/approve`. Approved, the call runs; rejected, it does not, and the model gets an error result with the reason (asked for at the terminal) and continues; the run does not fail. Resumes replay the decision and continue from the agent's checkpoint; a call approved but interrupted before its result is recorded needs `--rerun` (unless `idempotent`). Flows calling the tool directly are not asked. | Shipped 0.15.0 |
+| R-AGT-14 | In the JSON a model sees and gives (and tools, flow inputs and results, edits), a union member is: `null` for `none`; its name for a variant without a payload; the value itself for a `Text`, number, `Bool`, list or map; the object itself for a record when no other member is a record or a variant besides `none`; `{"variant", "value"}` otherwise. The tagged form is accepted for any member. A record field that may be `none` may be left out (it is `none`) and is not `required` in the schema. | Shipped 0.15.0 |
+| R-AGT-15 | Images and documents (R-LANG-36) go to Anthropic as image and document blocks (base64, URL or text source) and to OpenAI-compatible providers as content parts (a document by URL is a provider error there). Before a call, budgets count an image as 1,600 input tokens and a document by its size (10,000 by URL). | Shipped 0.15.0 |
+| R-AGT-16 | When someone listens to a run's events (R-RUN-17), agents' model calls stream: Anthropic and OpenAI-compatible providers are called with streaming and each piece of text becomes a `text` event as it arrives; the answer is checked as before once complete. Retries happen only before a stream starts. A mock script sends its answers in pieces too. A custom provider is passed `on_text` only if its `complete()` accepts it. | Shipped 0.15.0 |
 
 ### 5.4 Tools and sandbox — spec: [security.md](../docs/security.md)
 
@@ -169,6 +202,7 @@ the tool*, not left to discipline:
 | R-TOOL-6 | A scoped `net` grant holds in both languages: a tool reaches a host by a name the scope matches, and an address only when the scope matches it or a lookup of an allowed name returned it in the same call. A local socket needs unscoped `net`. The Node worker checks every connection (TCP, TLS, HTTP, `fetch`, WebSocket, UDP) and DNS lookup itself, since `--allow-net` is all or nothing and absent on Node 22. | Shipped 0.13.0 |
 | R-TOOL-7 | Accepting connections (a server, or a UDP socket on a port of its own choosing) needs unscoped `net`, in both languages. The Python worker also checks `socket.sendmsg`, reverse lookups (`getnameinfo`, `gethostbyaddr`) and `getaddrinfo(None)` (a lookup of `localhost`), and checks a path relative to a directory descriptor (`dir_fd=`) where it lands, refusing it where the system cannot say. Security review of 2026-12-03, findings 10–13 and 15. | Shipped 0.14.0 |
 | R-TOOL-8 | A scoped `shell` grant names the programs a tool may start, checked by both workers at every process start: a name (`shell("git")`) allows that program found on PATH, not a copy elsewhere; a pattern with a slash is a path in the project. A command run through a shell needs the shell in the scope. `net` and `shell` scopes need no `path` parameter (E063 and the run-time path check apply to `fs` and made-up kinds only). | Shipped 0.14.0 |
+| R-TOOL-9 | `= mcp "server:tool"` declares a tool of an MCP server, typed like any tool. Servers are `[mcp.NAME]` in `ganymede.toml`: `command` (stdio; a clean environment plus the variables in `env`; `cwd`) or `url` (streamable HTTP; `headers` with `${VAR}` from the environment), and `timeout_seconds`. A server starts at a run's first call to it and stops when the run ends or suspends; a crashed one restarts at the next call. Arguments go by parameter name, an optional one that is `none` left out; a result is read as text for `Text`, as `structuredContent` or JSON text otherwise, then validated; `isError` and protocol errors are tool errors. Servers run outside the sandbox. `gmd doctor` compares each declaration with the server's listed tool (existence, parameter names and JSON types). | Shipped 0.15.0 |
 
 ### 5.5 Budgets
 
@@ -184,7 +218,7 @@ the tool*, not left to discipline:
 
 | ID | Requirement | Status |
 |---|---|---|
-| R-RUN-1 | Every model call, tool call and human decision is recorded in SQLite (`.ganymede/journal.db`). | Shipped 0.8.0 |
+| R-RUN-1 | Every model call, tool call and human decision is recorded in SQLite (`.ganymede/journal.db`), or in PostgreSQL (R-RUN-16). | Shipped 0.8.0 |
 | R-RUN-2 | A run can suspend at `human.approve` and be resumed later (CLI, Python or HTTP) with the decision. | Shipped 0.8.0 |
 | R-RUN-3 | Resume replays recorded steps instead of re-running them, using the exact source (all imported files) the run started with. | Shipped 0.8.0 |
 | R-RUN-4 | Each run records its engine version and language version; resume refuses a language version it cannot run. | Shipped 0.8.0 |
@@ -195,15 +229,30 @@ the tool*, not left to discipline:
 | R-RUN-9 | With a journal key in the environment (`GANYMEDE_JOURNAL_KEY`, or the variable `[run] journal_key_env` names), every content value the journal writes is encrypted with AES-256-GCM, bound to its run, step and column, and replay hashes are keyed. Run ids, flows, statuses and times stay readable. Runs written before stay readable; `gmd journal encrypt` encrypts them; `gmd journal keygen` makes a key. A missing, short or wrong key, or a missing `cryptography` package (`ganymede-flow[encrypt]`), is a clear error. No journal format change. | Shipped 0.12.0 |
 | R-RUN-10 | `gmd journal rekey` re-encrypts a whole journal under the key in `GANYMEDE_JOURNAL_KEY`, opening it with the one in `GANYMEDE_JOURNAL_KEY_OLD` (the configured variable plus `_OLD`), and rebuilds the keyed replay hashes, in one transaction: a value neither key opens changes nothing. Plain runs are encrypted on the way; the same key twice is refused. `encrypt` and `rekey` then `VACUUM` the file so old contents do not stay in its free pages. | Shipped 0.13.0 |
 | R-RUN-11 | With a journal key, a run is resumed (or approved) only when every content value in it is sealed and every replay hash keyed, so a value put into the file by someone without the key is never replayed; a run from before the key was set resumes after `gmd journal encrypt`. Security review of 2026-12-03, finding 14. | Shipped 0.14.0 |
+| R-RUN-12 | Journal format 2 keeps thread memory (R-AGT-11): each run's `thread` and `thread_upto`, and a `thread_memory` table with one row per finished call of a `per thread` agent, added once per step (replay adds a row only if it is missing). With a key, questions and answers are sealed and bound to their thread, run and step; a plain row is refused rather than given to a model; `encrypt` and `rekey` cover the table. Clearing a thread deletes its rows and `VACUUM`s the file. Format 1 files migrate forward with their runs (tested on a real format 1 file). | Shipped 0.15.0 |
+| R-RUN-13 | Journal format 3: an `events` table keeps events sent to a run until an `event.wait` takes them (the oldest not taken; taking is recorded with the step, so replay takes the same one), and each suspended run's `wake_at` (readable without the key) says when its earliest timed wait ends. Event values are sealed like other content. `cancelled` is a final status that nothing running the run can overwrite; a running run stops at its next step, and tool workers it runs in the same process are stopped at once. Format 2 files migrate forward (tested on a real format 2 file). | Shipped 0.15.0 |
+| R-RUN-14 | `[run] thread_ttl` (a time in `s`, `min`, `h` or `d`) forgets what a thread remembers once it has been idle that long: no exchange added and no run of it created or changed since, and no run of it running, queued or suspended. Checked for a thread when a run starts in it (so the run starts fresh) and swept every 10 minutes by `gmd serve`; each delete re-checks idleness in the same statement and rebuilds the file (`VACUUM`). Runs stay. | Shipped 0.15.0 |
+| R-RUN-15 | Journal format 4 adds `thread_state` (the latest value of each state of each thread, encrypted and bound to thread and name, covered by `encrypt`/`rekey`). A flow that may use state needs a thread (as R-RUN-12). A stored value that no longer fits the reading run's type stops the run as an error naming the state and how to clear it; it resumes once the value is cleared or set. Clearing and `thread_ttl` expiry forget state with memory, and a state write counts as activity. | Shipped 0.15.0 |
+| R-RUN-16 | The journal can live in PostgreSQL 12 or newer (`pip install "ganymede-flow[postgres]"`, psycopg 3): a `postgresql://` URL given by `--journal`, `journal=`, the `GANYMEDE_JOURNAL` variable or `[run] journal`, first set wins (`GANYMEDE_JOURNAL` may also name a file). Same tables, created in the connection's schema, with the format number in `gmd_meta`; every write transaction takes one advisory lock, so many processes can share it as they would one SQLite file. Encryption works the same, without `VACUUM`. Upgrades are not copied first. A URL's password never appears in messages. Without psycopg, a clear error says what to install. | Shipped 0.15.0 |
+| R-RUN-17 | Every run emits events as it goes, to whoever listens: `run`, `flow`, `agent_start`, `text` (the model's words as generated), `tool`, `agent`, `replayed` and `finished` (always last), each a JSON object with `type` and `run_id`. Events are not stored and do not change what a run does; a listener that raises is dropped. | Shipped 0.15.0 |
+| R-RUN-18 | OpenTelemetry: with `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` set (and `OTEL_SDK_DISABLED` not `true`), each execution of a run is sent as one trace over OTLP/HTTP JSON with the standard library: a `run FLOW` or `resume FLOW` root, `agent NAME` spans (model, token counts) and `tool NAME` spans under the agent that called them. The trace id comes from the run id, so a resume continues it. `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_SERVICE_NAME` apply. Sent in the background when the execution stops; a collector that is down costs a warning once. No prompts, answers or arguments are sent. | Shipped 0.15.0 |
 
 ### 5.7 Command line (`gmd`)
 
 | ID | Requirement | Status |
 |---|---|---|
-| R-CLI-1 | Commands: `new`, `doctor`, `check`, `estimate`, `run`, `resume`, `runs`, `show`, `serve`, `lsp`. | Shipped 0.8.0 |
+| R-CLI-1 | Commands: `new`, `doctor`, `check`, `estimate`, `run`, `resume`, `runs`, `show`, `serve`, `lsp` (later also `journal`, `threads`, `signal`, `cancel`, `test` and `eval`; see below). | Shipped 0.8.0 |
 | R-CLI-2 | `gmd doctor` reports what is set up, what is missing and how to fix it (Python, API key, models, journal, every `.gmd` file and its tools). | Shipped 0.8.0 |
 | R-CLI-3 | `python -m ganymede_flow_cli` works as an alternative to `gmd`. | Shipped 0.8.0 |
 | R-CLI-4 | `gmd journal keygen` prints a new journal key; `gmd journal encrypt` encrypts the runs a journal still holds in plain text (R-RUN-9). | Shipped 0.12.0 |
+| R-CLI-5 | `gmd run --thread ID` starts a run in a thread; `gmd runs --thread ID` lists a thread's runs; `gmd threads` lists threads, `gmd threads show ID` shows what one remembers, `gmd threads clear ID [--agent NAME]` forgets it (R-AGT-11). | Shipped 0.15.0 |
+| R-CLI-6 | `gmd resume RUN --answer VALUE` answers a `human.ask` (the text as typed for `Text`, JSON otherwise; refused if it does not fit). `gmd signal RUN NAME [VALUE \| --value-file F]` sends an event and continues the run if it waits for it. `gmd cancel RUN` cancels a run; resuming it exits with code 11. A suspended run's report says what it waits for and how to continue it. | Shipped 0.15.0 |
+| R-CLI-7 | `gmd test [FILES] [-k NAME] [--quiet]` runs the `test` declarations of the project's `.gmd` files (or the files given), prints each result and why a failure failed, and exits 1 if a test fails or a file with tests does not check (0 when there are none). `gmd eval FILE FLOW --cases F.jsonl --score FLOW [--budget USD] [--baseline F] [--out F] [--mock F] [--model M]` runs the flow once per case (a JSON object whose keys name its parameters), journaled, scores each result with a flow returning `Float` that gets its parameters by name from the case plus `result`, and reports each case, the mean (a failed case scores 0.0), failures and cost. It refuses to start if the worst case of the flow and scorer times the cases exceeds `--budget`, or cannot be priced when a budget is given; a run that stops to wait is cancelled; `--out` saves the scores and `--baseline` compares per case, exiting 1 if the mean drops. | Shipped 0.15.0 |
+| R-CLI-8 | `gmd run`, `resume` and `signal` take `--prompts` to print each agent's prompt as sent; `gmd show RUN --prompts` renders each agent step's prompt from the run's stored source and the step's input. | Shipped 0.15.0 |
+| R-CLI-9 | `gmd threads expire [--idle TIME] [--dry-run]` forgets every thread idle longer than `--idle`, else `[run] thread_ttl` (refused with neither), and lists them; `--dry-run` only lists. | Shipped 0.15.0 |
+| R-CLI-10 | `gmd eval` takes `--score` more than once, and every run is scored by each scorer (each refused before anything runs if it is not a flow returning `Float`, is given twice, or needs a key a case lacks); a run whose flow or one scorer does not finish scores 0.0 with all of them. `--repeat N` (1 to 100) runs each case N times. It reports per case the mean over runs and scorers, each scorer's mean and, with `--repeat`, the spread (standard deviation over the runs); overall the mean, each scorer's mean and its spread. `--budget` covers the flow and every scorer times cases times runs; `--baseline` also compares each scorer's mean, and still exits 1 only when the overall mean drops. Extends R-CLI-7. | Shipped 0.15.0 |
+| R-CLI-11 | `gmd threads` lists each thread's states, `gmd threads show ID` shows their values with the run or source that wrote them, and `gmd threads clear ID` forgets memory and state (`--state NAME` one state, `--agent NAME` one agent's memory). | Shipped 0.15.0 |
+| R-CLI-12 | `gmd run` and `gmd resume` take `--stream`: every event (R-RUN-17) as a JSON line on stdout, the result being the `finished` event; exit codes are unchanged. `--journal` and `GANYMEDE_JOURNAL` take a `postgresql://` URL, and `gmd doctor` checks a PostgreSQL journal without creating anything (reachable, format, runs). | Shipped 0.15.0 |
 
 ### 5.8 HTTP server (`gmd serve`) — spec: [http-api.md](../docs/http-api.md)
 
@@ -219,6 +268,11 @@ the tool*, not left to discipline:
 | R-SRV-8 | The approver token sees a run only while it waits for an approval, and then only its id, flow, status, times and `awaiting` (never arguments, result, error, file or steps); to it any other run, in `GET` and `approve` alike, is the same `404 unknown_run` as one that does not exist. Narrows R-SRV-2. HTTP API stays version 1 (no users yet). | Shipped 0.14.0 |
 | R-SRV-9 | A `signature = "body"` hook uses its signature as the idempotency key, with no time limit, so a body is run once whatever unsigned delivery id comes with it; senders that mean to send one body twice use `timestamped`. Replaces the delivery-id keys of R-SRV-3's body-only mode. | Shipped 0.14.0 |
 | R-SRV-10 | When no admin token is set, `gmd serve` writes the one it generates to `.ganymede/admin-token` (0600 on POSIX), removed on shutdown, and never prints it. | Shipped 0.14.0 |
+| R-SRV-11 | `POST /runs` takes an optional `thread` (`400 bad_thread` when it is invalid, or missing for a flow that needs one); run summaries and `GET /runs?thread=` carry it. Admin-only `GET /threads`, `GET /threads/{id}` and `DELETE /threads/{id}` (with `?agent=`) list, show and clear threads. `gmd serve` refuses to start with a hook or schedule on a flow that needs a thread. Additive: HTTP API stays version 1. | Shipped 0.15.0 |
+| R-SRV-12 | `POST /runs/{id}/answer` (admin or approver; `400 invalid_answer`, `409 not_awaiting_answer`), `POST /runs/{id}/events/{name}` (admin; `400 bad_event`, `409 run_ended`; `delivered` says whether the run was waiting) and `POST /runs/{id}/cancel` (admin; `409 run_ended`). `awaiting.kind` adds `input` (with the answer's JSON Schema), `event` and `time` (with `until`); status adds `cancelled`. The approver token sees and answers runs waiting at `human.ask`, but not runs waiting for events or time. `gmd serve` wakes runs whose timed wait is over. Additive: HTTP API stays version 1. | Shipped 0.15.0 |
+| R-SRV-13 | A `[[serve.hooks]]` entry with `event` and `run_field` (optionally `value_field`, and `flow` to limit it to runs of one flow) sends that event to the run its JSON body names instead of starting one: signed as R-SRV-3 and R-SRV-9, the signature its idempotency key (a resend answers `"duplicate": true` and sends nothing), the answer as `POST /runs/{id}/events/{name}` gives it. `400 bad_body` without a run id or value, `404 unknown_run` for a run that does not exist or is not of `flow`. `gmd serve` refuses to start when the event is not declared where its runs come from. A hook entry with an unknown key is refused. Additive: HTTP API stays version 1. | Shipped 0.15.0 |
+| R-SRV-14 | `GET /threads` adds `state` (names) and `GET /threads/{id}` adds `state` (values with `run_id`, `source`, `at`). `PUT /threads/{id}/state/{name}` (admin) sets a value checked against the served files' declaration (`404 unknown_state`, `400 bad_state`); `DELETE /threads/{id}?state=` forgets one state, and without `agent` or `state` forgets memory and state. | Shipped 0.15.0 |
+| R-SRV-15 | `GET /runs/{id}/stream` (admin) sends a run's events from then on as server-sent events (`event:` the type, `data:` the JSON), ending with `finished`, at once for a run nobody is working on, with a keep-alive comment every 15 seconds. `POST /runs` with `"stream": true` answers with the new run's events from the first (`400 bad_request` for a non-boolean). Closing the stream does not stop the run. Additive: HTTP API stays version 1. | Shipped 0.15.0 |
 
 ### 5.9 Python API — spec: [python-api.md](../docs/python-api.md)
 
@@ -229,6 +283,14 @@ the tool*, not left to discipline:
 | R-PY-3 | The engine package depends only on `lark` and never imports the CLI (enforced by test). | Shipped 0.8.0 |
 | R-PY-4 | The public API is exactly `ganymede_flow.__all__`; everything else is internal. | Shipped 0.8.0 |
 | R-PY-5 | `Project.resume(..., reason=None)` passes a rejection's reason. | Shipped 0.9.0 |
+| R-PY-6 | `Project.run(..., thread=None)` starts a run in a thread (`GanymedeUsageError` when it is invalid or missing but needed); `runs(thread=)`, `threads()`, `thread_memory(thread, agent=None)` and `clear_thread(thread, agent=None)` (R-AGT-11). | Shipped 0.15.0 |
+| R-PY-7 | `Project.resume(..., answer=value)` answers a `human.ask` (`GanymedeUsageError` if it does not fit; the run keeps waiting); `signal(run_id, event, value=None)` sends an event and continues the run if it waits for it; `cancel(run_id)` cancels a run. `RunResult.awaiting` carries `kind` and, for timed waits, `until`; `status` may be `cancelled`. | Shipped 0.15.0 |
+| R-PY-8 | `Project.test(name=None, *, file=None)` → `list[TestResult]` (`GanymedeCheckError` for a file with tests that does not check); `Project.eval(flow, cases, *, score, file=None, budget=None, baseline=None)` → `EvalResult` (`mean`, `failures`, `cost_usd`, `cases`, `changes()`, `save()`), as `gmd eval`; `GanymedeUsageError` when it cannot start. `TestResult` and `EvalResult` are public. | Shipped 0.15.0 |
+| R-PY-9 | `Project.expire_threads(idle=None, *, dry_run=False)` → the thread ids forgotten (or that would be), `idle` a time like `"30d"` or seconds, default `[run] thread_ttl`; `GanymedeUsageError` with neither or a bad value. | Shipped 0.15.0 |
+| R-PY-10 | `Project.tester(mocks)` → `FlowTester`: runs flows as a `test` declaration does (no model, person, network or journal; budgets apply; tools only when `real(...)`), with mocks as Python callables of the call's arguments, one answer for every call, or several taken in turn; `run()` returns the result as plain data, `calls(name)` the arguments of each call in the last run. Answers for people and events are `True` / `False`, a variant's name, or `{"variant", "value"}`. Raises `FlowFailed` (`kind`) and `MockError`, both public. | Shipped 0.15.0 |
+| R-PY-11 | `Project.eval(..., score=NAME or [NAMES], repeat=1)`, as R-CLI-10. `EvalResult` has `scorers` (replacing `scorer`), `repeat`, `means`, `spread`, `to_json()`; each case `runs` (each with `status`, `scores`, `score`, `result`, `message`, `run_id`, `cost_usd`), `scores` and `spread`, its other fields taken from its runs; `failures` counts runs. Extends R-PY-8. | Shipped 0.15.0 |
+| R-PY-12 | `Project.thread_state(thread) -> dict`, `set_thread_state(thread, name, value)` (checked against the project's declaration; `GanymedeUsageError` otherwise) and `clear_thread(thread, agent=None, *, state=None)` (memory and state; returns exchanges plus values). `threads()` adds `state`. `FlowTester.run(..., state={...})` sets starting values and `FlowTester.state` shows them after the run. | Shipped 0.15.0 |
+| R-PY-13 | `Project.stream(flow, *args, **kwargs)` starts a run as `run()` does and yields its events (R-RUN-17) as they happen, ending with `finished`; a problem `run()` raises before the run starts is raised from the first `next()`. `run()` and `resume()` take `on_event=f`, called with each event. `Project(journal=...)` takes a `postgresql://` URL, and without `journal` `GANYMEDE_JOURNAL` comes before `ganymede.toml`. | Shipped 0.15.0 |
 
 ### 5.10 Editor support
 
@@ -242,7 +304,7 @@ the tool*, not left to discipline:
 | ID | Requirement |
 |---|---|
 | NFR-1 | **Platforms**: Python 3.12–3.15; Linux, macOS and Windows. Code is path- and shell-portable. |
-| NFR-2 | **Dependencies**: the engine depends only on `lark`. Node.js is optional (TypeScript tools only), and so is `cryptography` (journal encryption, the `encrypt` extra). |
+| NFR-2 | **Dependencies**: the engine depends only on `lark`. Node.js is optional (TypeScript tools only), and so are `cryptography` (journal encryption, the `encrypt` extra) and `psycopg` (a PostgreSQL journal, the `postgres` extra). OpenTelemetry needs no package. |
 | NFR-3 | **Compatibility**: language, journal, Python API and HTTP API are versioned stable interfaces; breaking changes follow the rules in their specs and are called out in the CHANGELOG. |
 | NFR-4 | **Docs ↔ code parity**: tests fail if diagnostic codes, keywords or public API surfaces are missing from the docs. |
 | NFR-5 | **Security**: least privilege by default; secrets never in worker environments; known limits documented in [security.md](../docs/security.md) and reviewed. |
@@ -267,14 +329,17 @@ Summarised from [security.md § Limits](../docs/security.md#limits-to-know-about
 - Network scopes for TypeScript tools are checked by the Node worker itself (as strong as the Python sandbox,
   not more); Node's own `--allow-net` is all or nothing, and absent on Node 22.
 - A process a tool starts runs outside the sandbox; a `shell` scope limits which programs, not what they do.
+- MCP servers run outside the sandbox: an MCP tool's `needs` are proved against its callers before the run
+  (W008), but nothing limits the server while it runs.
 - Capability kinds a project makes up are enforced only through what `[capabilities]` maps them to (files,
   hosts, processes); a finer scope like a table name is checked statically only, and an unmapped kind is
   static-only (W006).
 - Body-only webhook signatures cover no timestamp, so such hooks run each body once: two identical bodies are
   one run.
-- The approver token sees the value it is asked to approve, and can approve any waiting run whose id it learns.
-- The journal is plain text unless a journal key is set; with one, run ids, flows, statuses, times, step and
-  tool names, file paths, token counts and costs still are. Changing the key (`gmd journal rekey`) needs everything using the journal stopped, and copies made
+- The approver token sees the value it is asked to approve (or the question it is asked to answer), and can
+  approve or answer any waiting run whose id it learns.
+- The journal is plain text unless a journal key is set; with one, run ids, flows, event and state names, statuses, times,
+  step and tool names, file paths, token counts and costs still are. Changing the key (`gmd journal rekey`) needs everything using the journal stopped, and copies made
   before it still open with the old key.
 - No TLS, rate limiting or CORS in `gmd serve`.
 
@@ -294,11 +359,430 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~Multi-turn agent memory~~ | Shipped 0.11.0 | Moved to §5 (R-AGT-5); see the decisions below. |
 | ~~Run-time enforcement for capability kinds beyond `fs`, `net`, `shell`~~ | Shipped 0.12.0 | Moved to §5 (R-TOOL-5, R-CHK-15); see the decisions below. Security review finding 8. |
 | ~~Network scoping for TypeScript tools~~ | Shipped 0.13.0 | Moved to §5 (R-TOOL-6); see the decisions below. Security review finding 9. |
+| ~~MCP tools~~ | Shipped 0.15.0 | Moved to §5 (R-TOOL-9, R-CHK-24); see the decisions below. |
 | Publish the VS Code extension to the Marketplace | Proposed | Currently only attached to GitHub releases. |
+| ~~`Option` and `Map` types~~ | Shipped 0.15.0 | Moved to §5 (R-LANG-33, R-LANG-34, R-CHK-23, R-AGT-14); see the decisions below. |
+| ~~Approval of single tool calls inside an agent~~ | Shipped 0.15.0 | Moved to §5 (R-LANG-32, R-AGT-13); see the decisions below. |
+| ~~A standard library of pure helpers~~ | Shipped 0.15.0 | Moved to §5 (R-LANG-31, R-CHK-22); see the decisions below. |
 | Host-code agents (E067) | Proposed | Reserved in language 1; would need a design and likely a new language version. |
 | ~~Journal encryption at rest~~ | Shipped 0.12.0 | Moved to §5 (R-RUN-9); see the decisions below. |
 | ~~Journal key rotation~~ | Shipped 0.13.0 | Moved to §5 (R-RUN-10); see the decisions below. |
 | ~~Fixes for the 2026-12-03 security review~~ | Shipped 0.14.0 | Moved to §5 (R-TOOL-7, R-RUN-11); finding 16 was a documentation fix. |
+| ~~P-6~~ Per-agent model settings, providers and prompt caching | Shipped 0.15.0 | Retired; moved to §5 (R-AGT-6 to R-AGT-8, R-CHK-16); see the decisions below. |
+| ~~P-7~~ Agents and flows as tools, and tool descriptions | Shipped 0.15.0 | Retired; moved to §5 (R-AGT-9, R-AGT-10); see the decisions below. |
+| ~~P-8~~ Memory that lasts across runs (threads) | Shipped 0.15.0 | Retired; moved to §5 (R-AGT-11, R-RUN-12, R-CLI-5, R-SRV-11, R-PY-6); see the decisions below. Journal format 2. |
+| ~~Forget idle threads after a time (`[run] thread_ttl`)~~ | Shipped 0.15.0 | Moved to §5 (R-RUN-14, R-CLI-9, R-PY-9); see the decisions below. |
+| ~~P-12~~ Typed state per thread | Shipped 0.15.0 | Retired; moved to §5 (R-LANG-30, R-CHK-21, R-RUN-15, R-CLI-11, R-SRV-14, R-PY-12); see the decisions below. Journal format 4. |
+| ~~P-9~~ Waiting for input, events and time; cancelling runs | Shipped 0.15.0 | Retired; moved to §5 (R-LANG-26, R-CHK-17, R-RUN-13, R-CLI-6, R-SRV-12, R-PY-7); see the decisions below. Journal format 3. |
+| ~~Webhooks that send events to runs~~ | Shipped 0.15.0 | Moved to §5 (R-SRV-13); see the decisions below. |
+| ~~P-10~~ Tests, input-matched mocks and evals | Shipped 0.15.0 | Retired; moved to §5 (R-LANG-27, R-CHK-18, R-AGT-12, R-CLI-7, R-PY-8); see the decisions below. |
+| ~~A Python testing helper for pytest~~ | Shipped 0.15.0 | Moved to §5 (R-PY-10); see the decisions below. |
+| ~~Scorers and judges beyond one flow~~ | Shipped 0.15.0 | Moved to §5 (R-CLI-10, R-PY-11); see the decisions below. |
+| ~~P-11~~ Prompt authoring: multiline text, prompt files and templates | Shipped 0.15.0 | Retired; moved to §5 (R-LANG-28, R-CHK-19, R-CLI-8); see the decisions below. |
+| ~~Matching on variants in prompt templates~~ | Shipped 0.15.0 | Moved to §5 (R-LANG-29, R-CHK-20); see the decisions below. |
+| ~~Namespaced imports~~ | Shipped 0.15.0 | Moved to §5 (R-LANG-35, R-CHK-25); see the decisions below. |
+| ~~Image and document inputs~~ | Shipped 0.15.0 | Moved to §5 (R-LANG-36, R-CHK-25, R-AGT-15); see the decisions below. |
+| ~~Streaming a run's events and the model's text~~ | Shipped 0.15.0 | Moved to §5 (R-AGT-16, R-RUN-17, R-CLI-12, R-SRV-15, R-PY-13); see the decisions below. |
+| ~~OpenTelemetry traces~~ | Shipped 0.15.0 | Moved to §5 (R-RUN-18); see the decisions below. |
+| ~~A journal in PostgreSQL~~ | Shipped 0.15.0 | Moved to §5 (R-RUN-16, R-CLI-12, R-PY-13); see the decisions below. No journal format change. |
+
+### Proposal sketches
+
+P-6 to P-11 came from asking what Ganymede lacks for an expert to write agentic flows in it rather than in
+Python or LangGraph, and covered the patterns that could not be written. All six are built: see their decisions
+below. P-12 followed P-8 and is built too, and so are the smaller gaps listed after them (namespaced imports,
+image and document inputs, streaming, OpenTelemetry, a PostgreSQL journal). A new sketch keeps the existing guarantees: the checker still
+proves capabilities only shrink, `gmd estimate` still shows a worst case, and a resumed run still replays rather
+than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
+
+### Decisions taken for imports, media, streaming, traces and PostgreSQL (now R-LANG-35, R-LANG-36, R-CHK-25, R-AGT-15, R-AGT-16, R-RUN-16 to R-RUN-18, R-CLI-12, R-SRV-15, R-PY-13)
+
+Settled with the owner (2026-12-04):
+
+- **Imports: an optional `as`.** `import "lib/github.gmd" as gh` prefixes that file's names; a plain import
+  stays flat, so no existing program changes. Requiring a prefix on every import, or selective imports
+  (`import { search } from ...`), were the alternatives.
+- **Media: built-in `Image` and `Document` records.** Values come as `{"path"}`, `{"url"}` or
+  `{"data", "media_type"}` and go to the model as image or document blocks. A single `Media` type, or files
+  attached only by tools, were the alternatives.
+- **Streaming: events plus the model's text**, on `gmd run --stream` (JSON lines), server-sent events in
+  `gmd serve`, and a Python iterator. Events alone, without text, was the alternative.
+- **PostgreSQL: an optional psycopg extra** (`ganymede-flow[postgres]`), named by a URL in `[run] journal` or
+  an environment variable; its tests run only when `GMD_TEST_POSTGRES_URL` is set, and CI starts a server.
+
+Taken while building:
+
+- **Imports are resolved by renaming** before the files are merged, so the checker, runner, journal and tests
+  see ordinary names with dots in them, and nothing after the import step changed. Variants, events and states
+  stay global because models, callers and the whole program write them.
+- **Reading a media `path` is the engine's, checked against the agent's `uses`**, not a tool's: the agent is
+  what the content is shown to, so it is what must hold `fs.read`. The journal keeps the path, not the bytes.
+- **Events are listeners on the run's tracer**, not a stored log: streaming changes nothing in the journal,
+  and a reader that goes away cannot slow or stop a run. Text is streamed from the provider only when someone
+  listens.
+- **OpenTelemetry without the SDK**: a small OTLP/HTTP JSON exporter on the standard library, configured by
+  the standard `OTEL_*` variables, keeps the engine's one dependency (`lark`). Spans are built from the same
+  events, carry no content, and share a trace id derived from the run id so a resume joins its first part.
+- **PostgreSQL behind sqlite3's shape**: an adapter gives the journal the part of `sqlite3` it uses, so one
+  `Journal` class serves both. The SQL was changed to the subset both understand (`ON CONFLICT DO NOTHING`, a
+  delete before an insert), and one advisory lock per write transaction keeps SQLite's one-writer assumptions
+  true across processes. `GANYMEDE_JOURNAL` was added so a URL need not be written in `ganymede.toml`.
+
+### Decisions taken for MCP tools (now R-TOOL-9, R-CHK-24)
+
+Settled with the owner (2026-12-04):
+
+- **Typed declarations, one per tool**: `tool search(q: Text) -> [Issue] needs [net] = mcp "github:search"`,
+  so the checker, limits, descriptions, `idempotent`, `approval`, journaling and tests work as for Python
+  tools, and nothing is learned from a server only at run time. `gmd doctor` compares each declaration with
+  the server. Giving an agent a whole server (`tools [github.*]`) was the alternative.
+- **Declared in `ganymede.toml`, checked statically**: servers are other programs the sandbox cannot police,
+  so an MCP tool's `needs` are proved against its callers before the run, the checker says once per server
+  that nothing limits it while it runs (W008), and the server is trusted with the access it is given.
+  Requiring `shell` to start a server was the alternative.
+- **stdio and streamable HTTP, one server per run**: a local server starts at a run's first call to it and
+  stops when the run ends or suspends, so no state is shared between runs.
+
+Taken while building:
+
+- **No new dependency**: a small JSON-RPC client on the standard library (subprocess pipes, `urllib`, a short
+  server-sent-events reader) rather than the MCP SDK, so `lark` stays the only requirement.
+- **Secrets stay in the environment**: a local server gets a clean environment plus the variables its `env`
+  lists; a remote one's `headers` refer to variables as `${VAR}`, and an unset one stops the call with its
+  name rather than sending an empty token.
+- **Results follow the declared type**: text for `Text`, `structuredContent` (or the text read as JSON) for
+  anything else, then validated as any tool result. An `isError` result is a tool error, so `try` catches it.
+- **`none` arguments are left out**, since MCP servers mark optional parameters by leaving them out of
+  `required`, and many refuse `null`.
+- **Requests from a server** are answered: `ping` with an empty result, anything else (sampling, roots) with
+  "method not found", since a flow's tool call has no model or folders to offer.
+- **E101 needs the manifest**: the server name is checked when a `ganymede.toml` is found; a lone `.gmd` file is
+  checked without it, and an unknown server then fails the call.
+
+### Decisions taken for `Option` and `Map` types (now R-LANG-33, R-LANG-34, R-CHK-23, R-AGT-14)
+
+Settled with the owner (2026-12-04):
+
+- **`T?` is `T | none`**, reusing unions rather than a separate `Option(T)` with `some(...)` values: a present
+  value is just the value (`let x: Text? = "a"`), and `none` is JSON's `null`. `match` takes it out with
+  `some(x)` or by naming the type.
+- **Optional fields may be left out in JSON only**: an agent's answer, a tool result, a flow input or an edit
+  may omit an optional field or send `null`; a record literal in a flow still gives every field
+  (`phone: none`), so a forgotten field is still an error.
+- **Maps are `[Text: T]`**, written like lists (`["a": 1]`, `[:]`), with `Text` keys only, and used through
+  `map.` helpers.
+
+Taken while building:
+
+- **Plain values in unions**: a `Text`, number, `Bool`, list or map in a union is the value itself, in JSON and
+  at run time, so `Text?` is `"a"` or `null` and `x == "a"` works. This replaced `{"variant": "Text", "value":
+  ...}`, which no one could type by hand, and fixed `match` on a union value a flow built itself. A record is
+  the object itself when nothing else in the union is an object (`Contact?`); otherwise it stays tagged. The
+  tagged form is still read, for any member.
+- **`none` is a reserved variant**, not a keyword: a program that declared `type M = Text | none` keeps
+  working, now with `none` as `null`. A variant called `some`, or `none(T)`, is E003.
+- **No `m[k]`**: a key may be missing, so a lookup is `map.get` (giving `T?`) or `map.get_or` with a fallback,
+  as `list.min`/`max` take one; indexing a map is E012.
+- **A map and a record in one union is E100**: both are JSON objects, so neither the model's answer nor a
+  value at run time would say which it is.
+- **No new keywords**: `none`, `some` and the `map.` names are names, so existing programs that use them as
+  variables still parse.
+
+### Decisions taken for approving single tool calls (now R-LANG-32, R-AGT-13)
+
+Settled with the owner (2026-12-04):
+
+- **Marked on the tool**: `needs [net] approval`, like `idempotent`, so every agent that may call a risky tool
+  asks, and the tool's declaration says so where its authority is declared.
+- **A rejection goes back to the model**: the call does not run, and the agent gets an error result saying a
+  person declined it (with the reason, if given), so it can try another way or answer without it. Failing the
+  run was the alternative; `human.approve` in the flow still does that.
+- **Agents only**: a flow's direct call is written in the code, where `human.approve` can go before it; the
+  risk this answers is a model choosing a call and its arguments. Tests are unaffected, since they mock agents
+  whole.
+
+Taken while building:
+
+- **A `human.approve` step under the call** (step `AGENT.CALL.0`), so waiting, `resume --approve/--reject`, the
+  approver token, `gmd serve` and replay all work as for any approval, with no new HTTP or Python surface. The
+  value shown is `{agent, tool, arguments}`.
+- **The capability check comes first**: a call its agent may not make is refused without asking anyone.
+- **Crash safety as before**: a call waiting for its decision, or refused, never ran, so a resume enters it
+  again freely; one approved but interrupted before its result was recorded needs `--rerun` unless the tool is
+  `idempotent`.
+
+### Decisions taken for pure helpers (now R-LANG-31, R-CHK-22)
+
+- **Three namespaces of plain calls**: `text.`, `list.` and `math.`, beside the existing `text.of` and
+  `list.len/append/contains`. No methods (`t.lower()`) and no higher-order `map`/`filter`: `par for` and `for`
+  already transform lists, and functions as values would be a language change.
+- **Total, so `try` stays meaningful**: no helper fails for arguments of the right type. Slices clamp, `""`
+  as a `text.split` separator splits on white space, an empty `text.replace` pattern changes nothing, and
+  `list.sum([])` is 0. The only failure is an `Int` result outside 64 bits, as for arithmetic.
+- **Parsing returns a variant** (settled with the owner, 2026-12-04): `text.to_int(t)` is
+  `number(Int) | not_a_number`, so the flow must handle bad input, with no `Option` type needed.
+- **`list.min`/`list.max` take a fallback** (settled with the owner, 2026-12-04) returned for an empty list,
+  rather than failing or needing a match.
+- **Numbers stay unmixed**: `math.to_float` and `math.round`/`floor`/`ceil` are the explicit conversions,
+  matching arithmetic's rule (E076). `math.round` rounds halves away from zero, as people expect, not to even.
+- **Ordering only where `<` exists**: `list.sort`, `min` and `max` take lists of `Int`, `Float` or `Text`;
+  sorting records by a field was left out.
+- **Not journaled**: helpers are recomputed on replay, which gives the same result because they are pure.
+
+### Decisions taken for P-12 (retired; now R-LANG-30, R-CHK-21, R-RUN-15, R-CLI-11, R-SRV-14, R-PY-12)
+
+- **A declaration with a type and a default**: `state profile: Profile per thread = { ... }`, read as
+  `thread.profile` and written as `thread.profile = e`. `state` became a keyword, as `per` and `thread` did
+  in P-8. Facts a thread keeps sit beside the conversation memory of R-AGT-11, not inside it.
+- **Reads are live and journaled**: a read returns what the thread holds when it is read, not a snapshot from
+  when the run started, since a run resumed after an approval should act on today's facts. Each read is a step
+  whose value a replay gets back, so a resumed run takes the same path.
+- **Writes replace the whole value**: a write to one field is E099 (`{ thread.x with f: v }` instead). The
+  last write wins between runs of one thread; compare-and-set was left out.
+- **Defaults are plain values**: they cannot call anything or read a state (E099), so the checker can type
+  them and any process can evaluate them.
+- **A value that no longer fits stops the run**, as an error rather than a failure, naming the state and how to
+  clear or set it; the run resumes after. Nothing is dropped or migrated silently.
+- **Set from outside, checked**: `PUT /threads/{id}/state/{name}` and `set_thread_state()` check the value
+  against the type declared in the project. A value written by a run records the run and step; one set from
+  outside records its source.
+- **Flows only**: agents get state as arguments, so prompts stay checkable (R-LANG-7); mocks cannot use it.
+- **One clear for both**: `clear_thread` and `gmd threads clear` forget memory and state unless told which
+  (`agent`, `state`); `thread_ttl` forgets both, and a state write counts as activity. Per-user state that
+  outlives threads stays out of scope: a thread id can be a user id.
+
+### Decisions taken for several scorers and repeated runs (now R-CLI-10, R-PY-11)
+
+- **Scores are named by their scorer**: each `--score FLOW` is one named score, so a case's scores are
+  `{"exact": 1.0, "tone": 0.5}`. A scorer returning a record of several scores was the alternative, but it would
+  need a new rule for which fields are scores; several flows need none, and a judge agent can still be shared.
+- **One number to gate on**: the overall mean, the mean of each run's mean over the scorers, is what
+  `--baseline` exits 1 on, as before. Weights per scorer were left out: repeating a scorer is refused, and
+  `means` is there for a caller who wants its own rule.
+- **Variance as a spread per case**: with `--repeat N`, each case's score is its mean over the runs, and its
+  spread the population standard deviation of those runs' scores. The eval's spread per scorer is the mean of
+  the cases' spreads: how much one case's score moves between runs, not how cases differ from each other.
+- **A failed run fails every score**: as a failed case scored 0.0 before. A scorer that fails is a bug to fix,
+  not a low score, so it is reported as a failure, never averaged in silently.
+- **Old baselines still load**: a saved eval without per-scorer means compares on the overall mean and per case.
+
+### Decisions taken for the Python testing helper (now R-PY-10)
+
+- **A method, not a module**: `app.tester()` rather than `ganymede_flow.testing`, which stays internal like every
+  submodule. It finds flows, checks arguments and runs real tools exactly as the project does.
+- **The same engine as `test`**: a `FlowTester` run is a `test` declaration's run with Python answering the
+  mocks, so budgets, `real` tools and answer checking behave the same in both.
+- **Checked when called, not before**: a `test` declaration must mock all it may reach (E093). From Python, a
+  call that is not mocked is a `MockError` when it happens, so a test mocks only the path it takes.
+- **Plain data in and out**: arguments reach mocks, and results and `calls()` come back, as JSON-shaped Python
+  data (as R-AGT-14 writes JSON), the shape `RunResult.result` has.
+- **Flows are not mocked**: flows run as they are, as in `test`; mock what they call.
+
+### Decisions taken for matching on variants in templates (now R-LANG-29, R-CHK-20)
+
+- **`{if x == v}` and `{else if}`, not `{match}`**: the comparison reads like a flow's `==`, and `{else if}`
+  covers the several-variant case a `{match}` would have. A template stays one construct for choosing and one
+  for repeating. No payload binding: a template that needs the payload inserts the field it is in.
+- **Only variants**: `{if lang == "en"}` on a `Text` or comparisons of numbers are not templates' business; a
+  flow computes a `Bool` or a variant for them.
+- **An error, not a warning**: E098 for a variant the value cannot be. In a flow such a comparison is W004
+  because the code around it may still mean something; in a prompt it can only be a typo.
+- **No keyword change**: `else if` and `==` inside a tag are template syntax, read only inside prompts.
+
+### Decisions taken for webhooks that send events (now R-SRV-13)
+
+- **One hook table, two kinds**: `[[serve.hooks]]` keeps one shape. `event` turns a hook from starting a run
+  into sending an event, so signing, secrets and idempotency stay one mechanism.
+- **The body names the run**: `run_field` is a dotted path into the JSON body, since senders echo back
+  metadata given to them (a payment's metadata, a job's labels) and rarely let the URL be chosen per call. No
+  header or query option: none was needed yet.
+- **`flow` narrows who can be reached**: without it, anyone holding the hook's secret can send the event to any
+  run whose source declares it. With it, other runs answer `404 unknown_run`, so the secret of one integration
+  cannot wake runs of another flow.
+- **Idempotent like starting**: the signature is the key, stored in the same `triggers` table against the run,
+  so a provider's retry does not leave two events for two waits. No journal format change.
+- **Checked at start**: the event must be declared in the flow's file, or in some served file without `flow`,
+  so a typo is found when `gmd serve` starts, not on the first delivery.
+
+### Decisions taken for thread expiry (now R-RUN-14, R-CLI-9, R-PY-9)
+
+- **Idle, not old**: a whole thread is forgotten once nothing has happened in it for `thread_ttl`, rather than
+  each exchange expiring on its own age. A conversation in use keeps all of its last N exchanges, and one that
+  stopped goes entirely, which is what a retention rule usually asks for.
+- **A waiting run keeps its thread**: a run that is running, queued or suspended was started with the thread's
+  memory as it stood (R-AGT-11), so the thread is not idle until it ends, however long it waits. A run that
+  errored or was interrupted does not hold it: it can still be resumed, but what it sees of the thread is
+  then whatever is left.
+- **When**: when a run starts in the thread, so it never sees memory past the limit, even without `gmd serve`;
+  every 10 minutes in `gmd serve`; and on demand (`gmd threads expire`, `expire_threads()`). There is no
+  background process otherwise. The delete repeats the idle test in the same SQL statement, so a run another
+  process starts meanwhile keeps its memory.
+- **Off by default**, as before: without `thread_ttl`, threads stay until cleared. No journal format change, and
+  nothing new over HTTP: `gmd serve` applies the setting itself.
+
+### Decisions taken for P-11 (retired; now R-LANG-28, R-CHK-19, R-CLI-8)
+
+- **`"""` text blocks** have no escapes at all, so a prompt can hold `"`, `\` and JSON as written; they cannot
+  hold `"""`. As in Swift and Kotlin, the line break after an opening `"""` and the closing `"""`'s own line are
+  not part of the text, so a block ends without a trailing newline. Only the lines after the opening `"""` are
+  dedented. They work wherever a string does.
+- **`file` is not a keyword**: `{ file "path" }` is read as a name followed by a string, and any other name there
+  is a syntax error. `file` is a common parameter name, so reserving it would have broken more programs than
+  it served. Prompt files may have any extension but `.gmd`, follow `import`'s path rules (E070), must be UTF-8,
+  and are stored in the run's source bundle (`"prompts"`), with no journal format change.
+- **Templates**: `{for x in path}`, `{if path}`, `{if not path}`, `{else}`, `{end}`, where a path is a parameter
+  or a loop variable and its fields. Loops nest. `{if}` takes only a `Bool`, answering the sketch's open
+  question; matching on variants in templates is left as a proposal (§9). `{{` is a literal `{`, the other open
+  question; any other `{` that does not start a tag or a name stays text, so JSON examples need no escaping.
+- **`end` is not a keyword** either: `{end}` is a template tag, so a parameter named `end` cannot be inserted,
+  which is the only change to what a name means.
+- **A tag alone on its line takes the line**, so templates can be laid out one tag per line.
+- **Checked like the rest**: unpaired tags are E096; `{for}` over a non-list and `{if}` on a non-`Bool` are E097;
+  unknown names are still E050 and unknown fields E018. Diagnostics point at the right line and column inside a
+  text block or a prompt file.
+- **Seeing prompts**: `gmd run --prompts` (and `resume`, `signal`) prints each prompt as sent, in the trace;
+  `gmd show RUN --prompts` renders each agent step's prompt again from the run's stored source and the step's
+  input. The sketch's `--trace` does not exist; the trace is on unless `--quiet`.
+- **Variants still go in as JSON** (`"high"`), as before; `text.of` in the flow gives the bare word.
+
+### Decisions taken for P-10 (retired; now R-LANG-27, R-CHK-18, R-AGT-12, R-CLI-7, R-PY-8)
+
+- **Tests are in the language**, as the sketch proposed, answering its open question: workflow authors stay
+  in one language, and the checker types every mock against what it stands for. A Python helper is left as a
+  proposal (§9).
+- **People and events are mocked like agents**, instead of the sketch's `approve all`, `reject`, `edit` and
+  `answer`: `mock human.approve(v) = approved | rejected("why")`, `mock human.review(v) = approved |
+  edited(x) | rejected("why")`, `mock human.ask(q) = value` and `mock event.wait(name) = received(v) |
+  timed_out`. One form covers every outside answer and can branch on what was asked. Their answers' types
+  depend on the call, so they are checked when the test runs, and a misfit fails the test.
+- **Each mock body is a small flow**, checked and run as one, with its parameters typed by the declaration it
+  mocks. It may only compute (E094), so mocks cannot hide calls. A mock names all of the call's parameters or
+  none.
+- **Reachability is checked**: a test must mock, or mark `real`, everything it may reach through the flows it
+  calls (E093), so `gmd test` never calls a model or the network by accident. Flows always run; agents can be
+  mocked but not made `real`.
+- **Budgets apply** with each mocked agent call counting as one call that costs nothing, so `calls` budgets
+  are testable and `cost` and `tokens` budgets are not. `time.sleep` takes no time.
+- **`expect` shows both sides** of a failed comparison, so most tests need no message.
+- **`when` in mock scripts** matches a subset of the agent's arguments, records by the fields given, and is not
+  used up; ordered entries still work. Providers receive the arguments only when they name an `arguments`
+  parameter, so the Anthropic, OpenAI and routing providers are unchanged.
+- **Evals take a flow file and two flows**: `gmd eval FILE FLOW --cases --score`. A case's keys name the
+  flow's parameters, and its other keys (an expected answer) reach the scorer by name with `result`. The
+  scorer is a flow, not an agent: a flow can call a judge agent in one line, and its runs are journaled and
+  priced like the flow's. A case that does not finish scores 0.0 and counts as a failure, so the mean never
+  hides failures; a run that stops to wait is cancelled. Before starting, the estimate of the flow plus the
+  scorer, times the cases, must fit `--budget`, and without prices a budget refuses rather than guesses.
+  Baselines compare per case by its line in the cases file; `--baseline` exits 1 when the mean drops, for CI.
+- **No journal or HTTP change**: tests write nothing; evals journal their runs like any other.
+
+### Decisions taken for P-9 (retired; now R-LANG-26, R-CHK-17, R-RUN-13, R-CLI-6, R-SRV-12, R-PY-7)
+
+- **Events are declared**: `event payment_received: Payment "doc"`. That answers the sketch's open question.
+  The checker knows every event's type, so `event.wait` gives `received(Payment) | timed_out` without needing a
+  destination, a value sent to a run is checked against the run's own declaration before it is kept, and a
+  typo is E091. It cost a keyword (`event`, a v1 break, noted in the CHANGELOG). The name in `event.wait` is a
+  text literal, so the checker can find the declaration.
+- **`human.ask` takes its type from where the answer goes**, as the sketch said, and with nowhere to take it
+  from it is E089. The type, limits included, is kept with the step, so an answer is checked before the run
+  continues, in every interface, and refused answers leave the run waiting. At a terminal, `gmd run` asks
+  there and asks again until the answer fits.
+- **Durations are their own token** with units `s`, `min`, `h` and `d` (not the budget's `k`), allowed only as
+  a wait's length (E090). Each wait's end is stored with its pending step the first time the run reaches it,
+  so a resume does not restart the clock, and replay does not depend on the clock at all.
+- **Journal format 3, not "no format change"**: events that arrive before the run waits need a table, and
+  `gmd serve` needs to find runs to wake without reading (or decrypting) their contents, hence `runs.wake_at`.
+  A wait takes the oldest event of its name not yet taken and records its step in that row, in the same
+  transaction, so replaying it takes the same event and never a second. An event for a run that has ended is
+  refused.
+- **Cancel is cooperative, plus a kill.** `cancelled` is final, and `set_status` never overwrites it, so code
+  still running a run cannot undo a cancel. A running run checks for a cancel before each step and at each
+  checkpoint, and stops there. Tool workers of a run executing in the same process are killed at once; a tool
+  call killed this way ends the run as cancelled, not as an error `try` could catch. A run executing in another
+  process (`gmd serve`) stops at its next step. Resuming a cancelled run reports `cancelled` (`gmd` exits
+  with 11).
+- **Who may do what over HTTP**: the approver token may answer a `human.ask`, as it may approve; sending events
+  and cancelling are admin-only. To the approver, runs waiting for events or time are the same 404 as runs it
+  cannot see.
+- **No webhook-to-event mapping yet.** Events come from `POST /runs/{id}/events/{name}`, `gmd signal` and
+  `signal()`. Mapping a signed webhook to an event is left as a proposal (§9).
+- **`try` catches nothing new**: a timeout is a value, and a cancel always stops the run.
+- **Waiting time does not count toward `time` budgets**, as for people today (R-BUD-2).
+
+### Decisions taken for P-8 (retired; now R-AGT-11, R-RUN-12, R-CLI-5, R-SRV-11, R-PY-6)
+
+- **`memory N per thread`, as sketched.** `per thread` is a clause on `memory`, so `memory N` keeps its meaning.
+  Both `per` and `thread` became keywords (a v1 break, noted in the CHANGELOG), which keeps the grammar plain.
+  A thread id is printable text of 1 to 200 characters chosen by the caller.
+- **A thread is needed before a run exists.** The checker's reachability (the one E084 uses, through flows and
+  agents' `tools`) says whether a flow may call a `per thread` agent; if so, a run with no thread is refused
+  before it is created: a usage error in Python, `400 bad_thread` over HTTP, and `gmd serve` will not start
+  with a hook or schedule on such a flow, since those carry no thread.
+- **No locking; a run sees a snapshot.** The sketch had a second run wait for the first (`409 thread_busy`).
+  Instead, a run records the thread's last sequence number when it starts (`thread_upto`) and is shown only
+  exchanges up to it, plus its own calls, which are rebuilt from its steps on resume. That settles the open
+  question: a suspended run does not hold the thread, a person can keep talking while an approval waits, and
+  a resumed run still sees exactly what it saw. The cost, as the sketch said, is that a resumed run's later
+  exchanges land after newer ones in the thread. Overlapping runs each add their exchanges as calls finish.
+- **Stored per step, once.** Each finished call of a `per thread` agent adds a row keyed by (run, step), in one
+  statement that takes the next sequence number, so two processes cannot collide and a replay adds nothing
+  (or adds the row an earlier session stopped before writing). All rows are kept, not just the last N: an
+  agent's N may differ between source versions, and pruning would change what a waiting run is shown.
+- **Encrypted like the rest of the journal**, bound to thread, run and step, so a row moved to another thread
+  fails to open. With a key, a plain row is refused rather than shown to a model, in line with R-RUN-11.
+- **Clearing is explicit.** `gmd threads clear`, `clear_thread()` and `DELETE /threads/{id}` delete a thread's
+  memory (or one agent's) and `VACUUM` the file; the runs stay. `[run] thread_ttl` was left for later (§9).
+- **Memory is per agent name**, across the flows of a project: two flows calling one agent in a thread share it.
+- **Nothing changes for estimates**: `gmd estimate` already counts N exchanges per call.
+
+### Decisions taken for P-7 (retired; now R-AGT-9, R-AGT-10)
+
+- **A callee sees only its typed arguments**, not the caller's conversation (no "handoff"), which keeps prompts
+  checkable (R-LANG-7) and answered the sketch's open question.
+- **Capabilities reuse E031** (rather than a new code), now also covering agents and flows in `tools`, and are
+  checked with scopes, as authority handed down from a flow is (E032, E033), not by kind only as for tools.
+- **Recursion reuses E066**, now over flows and agents together; every member of a cycle is reported.
+- **Arguments a model gets wrong go back to it** as `invalid_arguments`, rather than failing the run: a model
+  can fix its call, as it does with a tool error.
+- **The journal needed no format change.** The callee's steps take ids under the agent's tool call
+  (`step.sub.n`), which the existing structural ids and replay already handle; such runs cannot be resumed by a
+  `gmd` that cannot check their source. Building it showed two things the sketch missed: a whole agent step
+  replayed from the journal must also re-count its callees' spend toward budgets (their steps are not visited
+  again), and the caller's tool-round time must leave out the callees' time, which they record themselves, or
+  `time` budgets would count it twice.
+- **Re-entering an interrupted callee is safe** without `--rerun`, unlike a non-idempotent tool: its own steps
+  replay from the journal.
+- **The estimate** adds `[estimate] tools_per_round` calls of the dearest callee per model call of the agent: an
+  upper bound under the same assumption tools already use.
+- **Descriptions** reuse R-LANG-21's rule (a text after the type) for tools, agents, flows and parameters.
+
+### Decisions taken for P-6 (retired; now R-AGT-6 to R-AGT-8, R-CHK-16)
+
+- **`with { ... }` on an agent**, reusing a keyword, so no valid program breaks. Settings are numbers,
+  token quantities and texts, written like budget values; codes E086 to E088 report them.
+- **`max_tokens` includes `thinking`**, as the Anthropic API counts it, so the budget reservation per call
+  stays `max_tokens`. `thinking` must therefore come with a `max_tokens` above it in the same `with`, rather
+  than raising the output allowance silently; and it excludes `temperature`, which thinking models refuse.
+- **`system` cannot interpolate** (E088), so it is the same on every call and can be cached. It goes before
+  Ganymede's own instructions.
+- **Caching only where its cost is known exactly.** A cache write costs more than plain input, so pricing it as
+  input (the sketch's idea) would undercount, against R-BUD-4. Instead a model is cached only when it has both
+  cache prices, or no price at all (cost then is not tracked); one priced with only `input` and `output` is not
+  cached. The sketch's "preflight assumes no cache hit" was not enough for the same reason: the pre-call check
+  and the estimate price every input token at the dearer of `input` and `cache_write`.
+- **Cache points** go after the system prompt (with the tools before it) and after the last message, the two
+  that pay off across rounds of one call and calls of a `memory` agent. OpenAI-compatible APIs cache on their
+  own; cached input they report is priced with `cache_read`, or as input.
+- **No journal format change.** Token counts already include cached input; the cost column holds the actual cost.
+- **Providers are `anthropic` and `openai` (OpenAI-compatible chat completions)**, over `urllib`, keeping NFR-2.
+  A Python plug-in kind was left out: `Project(provider=...)` already covers custom providers from Python.
+- **Bare model ids still go to Anthropic**, and `NAME:` routes only when `NAME` is a configured provider (or
+  `anthropic`), so ids that contain a colon keep working.
+- **Keys are read when a provider is first called**, not before a run, so a project can configure providers it
+  does not use on every machine; a missing key is a provider error, which leaves the run resumable.
+- **Settings a provider cannot take are refused, not ignored**: the OpenAI-compatible provider refuses
+  `thinking`, and a custom provider whose `complete()` lacks a keyword refuses an agent that sets it. `cache` is
+  only offered, never required.
 
 ### Decisions taken for P-3 (retired; now R-LANG-14 to R-LANG-16, R-CHK-7)
 
@@ -490,3 +974,24 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Narrowed security limits 3 and 8: R-TOOL-8 (scoped `shell`; E063 no longer applies to `net` and `shell`) and R-SRV-10 (generated admin token in a file) added as Built; §8 updated. |
 | 2026-12-03 | Released 0.14.0: R-TOOL-7, R-TOOL-8, R-RUN-11 and R-SRV-8 to R-SRV-10, and the §9 row for the review's fixes, marked Shipped 0.14.0; current release updated. |
 | 2026-12-03 | NFR-7: the license changes from MIT to Apache 2.0, starting with 0.14.0. |
+| 2026-12-04 | Added proposals P-6 to P-11 (per-agent model settings and providers, agents and flows as tools, thread memory, waiting for input/events/time and cancelling, tests and evals, prompt authoring), with sketches in §9, from a review of what agentic flows need beyond Python or LangGraph. |
+| 2026-12-04 | Built P-6: R-AGT-6 to R-AGT-8 and R-CHK-16 added as Built, the P-6 sketch replaced by the decisions taken. |
+| 2026-12-04 | Added R-LANG-25 (a `ganymede.toml` with a UTF-8 BOM loads), Built. |
+| 2026-12-04 | Built P-7: R-AGT-9 and R-AGT-10 added as Built, the P-7 sketch replaced by the decisions taken. |
+| 2026-12-04 | Built P-8: R-AGT-11, R-RUN-12, R-CLI-5, R-SRV-11 and R-PY-6 added as Built, the P-8 sketch replaced by the decisions taken (no thread locking: runs see a snapshot). Thread expiry and per-thread state added to §9 as proposals. |
+| 2026-12-04 | Built P-9: R-LANG-26, R-CHK-17, R-RUN-13, R-CLI-6, R-SRV-12 and R-PY-7 added as Built, the P-9 sketch replaced by the decisions taken (events are declared; journal format 3; cooperative cancel). Webhooks that send events added to §9 as a proposal; §8 updated. |
+| 2026-12-04 | Built P-10: R-LANG-27, R-CHK-18, R-AGT-12, R-CLI-7 and R-PY-8 added as Built, R-CLI-1 updated, the P-10 sketch replaced by the decisions taken (people and events mocked with `mock`; reachability checked; scorers are flows). A Python testing helper and richer scorers added to §9 as proposals. |
+| 2026-12-04 | Built P-11: R-LANG-28, R-CHK-19 and R-CLI-8 added as Built, the P-11 sketch replaced by the decisions taken (`file` and `end` are not keywords; `{if}` takes only a `Bool`; `{{` escapes). Matching on variants in templates added to §9 as a proposal. The proposal-sketch introduction now says P-6 to P-11 are all built. |
+| 2026-12-04 | Built thread expiry: R-RUN-14, R-CLI-9 and R-PY-9 added as Built, the §9 row retired with the decisions taken (whole threads go when idle; waiting runs keep them). |
+| 2026-12-04 | Built webhooks that send events: R-SRV-13 added as Built, the §9 row retired with the decisions taken (`event` on a hook; the body names the run; `flow` narrows it). |
+| 2026-12-04 | Built matching on variants in prompt templates: R-LANG-29 and R-CHK-20 added as Built, the §9 row retired with the decisions taken (`{if x == v}` and `{else if}` rather than `{match}`; E098 is an error). |
+| 2026-12-04 | Built the Python testing helper: R-PY-10 added as Built, the §9 row retired with the decisions taken (`app.tester()`; mocks checked when called). |
+| 2026-12-04 | Built several scorers and repeated runs for evals: R-CLI-10 and R-PY-11 added as Built, the §9 row retired with the decisions taken (scores named by scorer; spread per case; old baselines load). |
+| 2026-12-04 | Added the P-12 sketch (typed state per thread), replacing the §9 row for typed key-value state per thread. Four open questions. |
+| 2026-12-04 | Built P-12: R-LANG-30, R-CHK-21, R-RUN-15, R-CLI-11, R-SRV-14 and R-PY-12 added as Built, the P-12 sketch replaced by the decisions taken (live journaled reads; whole-value writes; a value that no longer fits stops the run; set from outside, checked; journal format 4). |
+| 2026-12-04 | Built a standard library of pure helpers: R-LANG-31 and R-CHK-22 added as Built, the §9 gap retired with the decisions taken (parsing returns `number(T) \| not_a_number`; `list.min`/`max` take a fallback; helpers are total). |
+| 2026-12-04 | Built approval of single tool calls: R-LANG-32 and R-AGT-13 added as Built, the §9 gap retired with the decisions taken (`approval` on the tool; a rejection goes back to the model; agents only). |
+| 2026-12-04 | Built `Option` and `Map` types: R-LANG-33, R-LANG-34, R-CHK-23 and R-AGT-14 added as Built, the §9 gap retired with the decisions taken (`T?` is `T | none`; optional fields may be left out in JSON only; `[Text: T]` maps; plain values in unions). |
+| 2026-12-04 | Built MCP tools: R-TOOL-9 and R-CHK-24 added as Built, the §9 gap retired with the decisions taken (typed declarations; servers declared and checked statically, W008; stdio and HTTP, one server per run); §8 updated. |
+| 2026-12-04 | Built the smaller gaps of §9: namespaced imports (R-LANG-35), image and document inputs (R-LANG-36, R-CHK-25, R-AGT-15), streaming (R-AGT-16, R-RUN-17, R-CLI-12, R-SRV-15, R-PY-13), OpenTelemetry traces (R-RUN-18) and a PostgreSQL journal (R-RUN-16), added as Built, with the decisions taken (an optional `as`; built-in `Image` and `Document`; events plus model text on the CLI, SSE and Python; a standard-library OTLP exporter; an optional psycopg extra); R-RUN-1 and NFR-2 updated. |
+| 2026-12-04 | Released 0.15.0: every Built item in §5 and §9 marked Shipped 0.15.0; current release updated. The rows added for the smaller gaps of §9 got their missing status column. |

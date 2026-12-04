@@ -7,6 +7,7 @@ budget meter will plug in later: wrap an Effects instance and you see every effe
 from __future__ import annotations
 
 import fnmatch
+import inspect
 from pathlib import Path
 import json
 import os
@@ -17,11 +18,15 @@ import time
 from contextlib import contextmanager, nullcontext
 from typing import Any, Optional
 
+from . import media
+from . import nodes as N
+from .agentsettings import settings_of
 from .budget import BudgetMeter, estimate_input_tokens, strict_limits
-from .checker import INTERP, covers_kind
+from . import prompts
+from .checker import covers_kind
 from .errors import (AmbiguousEffect, BudgetExceeded, FlowFail, HostError, ProviderError, RuntimeFlowError,
-                     ValidationFailure)
-from .host import InProcessBridge
+                     ValidationFailure, failure_of)
+from .host import make_bridge
 from .sandbox import compute_policy, scope_is_a_path
 from .providers import ToolCall, Usage
 from .trace import Tracer
@@ -29,6 +34,25 @@ from .typeops import TypeEnv, ValidationError
 from .values import render, short, to_jsonable
 
 MODEL_ALIASES = {"fast": "claude-haiku-5-5", "default": "claude-sonnet-5-5", "large": "claude-opus-5-5"}
+
+
+class _BadArguments(Exception):
+    """A model called an agent or flow with arguments that do not fit its parameters."""
+
+
+def render_prompt(agent, args: dict) -> str:
+    """An agent's prompt for these arguments: its template (prompts.py) with parameters inserted. An image or
+    document parameter is not written in: the text says it is attached (see media_blocks)."""
+    nodes = agent.template
+    if nodes is None:                    # not checked (a hand-built program): parse it now
+        nodes = agent.template = prompts.parse(agent.prompt)[0]
+    kinds = {p.name: media.media_kind(p.type) for p in agent.params}
+    if any(kinds.values()):
+        args = {k: media.placeholder(k, kinds[k]) if kinds.get(k) else v for k, v in args.items()}
+    try:
+        return prompts.render(nodes, args, render)
+    except prompts.RenderError as e:
+        raise RuntimeFlowError(f"prompt of `{agent.name}`: {e}") from None
 
 
 def _alias(name: str) -> str:
@@ -85,6 +109,26 @@ class Effects:
         value cannot be edited."""
         raise NotImplementedError
 
+    def human_ask(self, question: str, answer) -> Any:
+        """A person's answer to `question`, a value that fits `answer` (a typeops.EditType)."""
+        raise NotImplementedError
+
+    def event_wait(self, name: str, seconds: float, payload) -> Any:
+        """The value of event `name` (checked against `payload`, an EditType), or NO_EVENT once `seconds` pass."""
+        raise NotImplementedError
+
+    def time_sleep(self, seconds: float) -> None:
+        raise NotImplementedError
+
+    def state_read(self, name: str, check) -> tuple:
+        """The run's thread's value of state `name`: (True, value checked against `check`, an EditType), or
+        (False, None) if nothing was written yet (the caller then uses the declared default)."""
+        raise NotImplementedError
+
+    def state_write(self, name: str, value: Any) -> None:
+        """Replace the thread's value of state `name` with `value` (plain JSON data, already checked)."""
+        raise NotImplementedError
+
     # `par` support: wrappers that need structural step ids (the journal) override these.
     def par_begin(self, n: int) -> Any:
         return None
@@ -105,7 +149,7 @@ class LiveEffects(Effects):
                  capabilities: dict | None = None):
         self.chk = checker
         self.capabilities = capabilities or {}             # ganymede.toml [capabilities]: made-up kind -> grants
-        self.host = host or InProcessBridge(base_dirs)      # how `tool` declarations actually run
+        self.host = host or make_bridge(None, base_dirs)    # how `tool` declarations actually run
         # the folder relative paths are resolved against when checking scopes (the tools' working directory)
         self.root = Path(getattr(getattr(self.host, "s", None), "cwd", None) or os.getcwd())
         self.meter = meter
@@ -118,7 +162,11 @@ class LiveEffects(Effects):
         self.recorder = None            # set by JournaledEffects: checkpoints + tool-call records
         self._tl = threading.local()    # per-thread last_call (parallel `par` branches)
         self.interactive = sys.stdin.isatty() if interactive is None else interactive
-        self.tool_alias = {_alias(n): d for n, d in checker.callables.items() if hasattr(d, "needs")}
+        # what a model may name in a tool call: tools, and agents and flows (when its agent lists them)
+        self.tool_alias = {_alias(n): d for n, d in checker.callables.items()
+                           if isinstance(d, (N.ToolDecl, N.AgentDecl, N.FlowDecl))}
+        self.outer: Effects = self      # what the interpreter calls (JournaledEffects wraps this one)
+        self.interp = None              # set by the runner: runs flows an agent calls as tools
         self.memory: dict = {}          # agent name -> its last `memory N` (question, answer) pairs in this run
 
     # ------------------------------------------------------------------ memory
@@ -129,16 +177,28 @@ class LiveEffects(Effects):
             out += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
         return out
 
+    def exchange(self, agent, args: dict, value: Any) -> tuple:
+        """A finished call as it is remembered: (the question as sent, the answer as text)."""
+        answer = "(done)" if value is None else value if isinstance(value, str) else render(value)
+        return self._render_prompt(agent, args), answer
+
     def remember(self, agent, args: dict, value: Any) -> None:
         """Keep a finished call's question and answer. Called for live calls and for calls replayed from the
         journal alike, so a resumed run rebuilds the same memory. Both are derived from the step's input and
-        output, which is why the journal needs nothing more."""
+        output, which is why the journal needs nothing more within a run. (`memory N per thread`: what earlier
+        runs of the thread left is loaded first, by `load_thread`.)"""
         if not getattr(agent, "memory", None):
             return
-        answer = "(done)" if value is None else value if isinstance(value, str) else render(value)
         pairs = self.memory.setdefault(agent.name, [])
-        pairs.append((self._render_prompt(agent, args), answer))
+        pairs.append(self.exchange(agent, args, value))
         del pairs[:-agent.memory]
+
+    def load_thread(self, journal, thread: str, upto: Optional[int]) -> None:
+        """Start every `memory N per thread` agent from its last N exchanges in `thread`, as they stood when the
+        run started (`upto`), so a resumed run sees the same."""
+        for d in self.chk.callables.values():
+            if isinstance(d, N.AgentDecl) and d.memory and d.per_thread:
+                self.memory[d.name] = journal.thread_history(thread, d.name, upto, d.memory)
 
     # ------------------------------------------------------------------ budgets
     def budget_scope(self, label: str, budget):
@@ -179,7 +239,11 @@ class LiveEffects(Effects):
         t0 = time.monotonic()
         text_mode = self.types.is_text(agent.ret)
         unit_mode = self.types.is_unit(agent.ret)
-        system = self._system(agent, text_mode or unit_mode)
+        cfg = settings_of(agent)                 # `with { ... }`; what it leaves out comes from [run]
+        max_tokens = cfg.max_tokens or self.max_tokens
+        max_rounds = cfg.rounds or self.max_rounds
+        max_retries = self.max_retries if cfg.retries is None else cfg.retries
+        system = self._system(agent, text_mode or unit_mode, cfg.system)
         tools = self._tool_specs(agent)
         rec, meter = self.recorder, self.meter
         saved = rec.load_checkpoint() if rec else None
@@ -187,9 +251,30 @@ class LiveEffects(Effects):
             messages, rounds = saved["messages"], saved["rounds"]
             sp = saved.get("spent") or {}
         else:
-            messages = self.history(agent) + [{"role": "user", "content": self._render_prompt(agent, args)}]
+            question = self._render_prompt(agent, args)
+            self.tracer.prompt(agent.name, question)
+            attached = self.media_blocks(agent, args)
+            content = attached + [{"type": "text", "text": question}] if attached else question
+            messages = self.history(agent) + [{"role": "user", "content": content}]
             rounds, sp = 0, {}
         model, retries = self._model(agent), 0
+        options = {}                             # passed only when set, so older custom providers keep working
+        if cfg.temperature is not None:
+            options["temperature"] = cfg.temperature
+        if cfg.thinking:
+            options["thinking"] = cfg.thinking
+        for key in options:
+            if not self._provider_takes(key):
+                raise ProviderError(f"agent `{agent.name}` sets `{key}`, but the model provider in use does not "
+                                    f"accept it (its complete() has no `{key}` parameter)")
+        if (meter is None or meter.caching_allowed(model)) and self._provider_takes("cache"):
+            options["cache"] = True
+        if self._provider_takes("arguments") and "arguments" in self._takes:    # named, not just **kwargs
+            options["arguments"] = to_jsonable(args)     # the call's arguments: a mock script matches on them
+        on_text = self.tracer.text_listener(agent.name)  # someone streams the run: ask for the text as it comes
+        if on_text is not None and self._provider_takes("on_text"):
+            options["on_text"] = on_text
+        self.tracer.agent_start(agent.name, model)
         usage = Usage(sp.get("in", 0), sp.get("out", 0))
         cost_acc, ms_acc = sp.get("cost", 0), sp.get("ms", 0)
         if saved and meter:              # what the interrupted attempt already spent still counts
@@ -213,19 +298,22 @@ class LiveEffects(Effects):
                     calls, pending = pending, None
                 else:
                     rounds += 1
-                    if rounds > self.max_rounds:
-                        raise RuntimeFlowError(f"agent `{agent.name}` exceeded {self.max_rounds} model rounds")
+                    if rounds > max_rounds:
+                        raise RuntimeFlowError(f"agent `{agent.name}` exceeded {max_rounds} model rounds")
                     if meter:
-                        meter.preflight(model, estimate_input_tokens(system, messages), self.max_tokens)
+                        meter.preflight(model, estimate_input_tokens(system, messages), max_tokens)
                     t_call = time.monotonic()
                     turn = self.provider.complete(model=model, system=system, messages=messages,
-                                                  tools=tools or None, max_tokens=self.max_tokens, label=agent.name)
+                                                  tools=tools or None, max_tokens=max_tokens, label=agent.name,
+                                                  **options)
                     dt = int((time.monotonic() - t_call) * 1000)
                     usage.add(turn.usage)
                     self.tracer.add_usage(turn.usage)
                     ms_acc += dt
                     if meter:
-                        c = meter.record(model, turn.usage.input_tokens, turn.usage.output_tokens, dt)
+                        u = turn.usage
+                        c = meter.record(model, u.input_tokens, u.output_tokens, dt,
+                                         getattr(u, "cache_read", 0), getattr(u, "cache_write", 0))
                         if c is not None:
                             cost_acc += c
                             self.tracer.add_cost(c)
@@ -237,9 +325,10 @@ class LiveEffects(Effects):
                             rec.save_checkpoint(messages, rounds, spent())
 
                 if calls:
-                    t_tools = time.monotonic()
+                    t_tools, nested_before = time.monotonic(), self._nested_ms()
                     results = [self._tool_result_for_model(agent, tc) for tc in calls]
-                    dt = int((time.monotonic() - t_tools) * 1000)
+                    # agents and flows called as tools record their own time: count only the rest here
+                    dt = max(0, int((time.monotonic() - t_tools) * 1000) - (self._nested_ms() - nested_before))
                     ms_acc += dt
                     messages.append({"role": "user", "content": results})
                     if rec:
@@ -260,7 +349,7 @@ class LiveEffects(Effects):
                     break
                 except (ValidationError, ValueError) as e:
                     retries += 1
-                    if retries > self.max_retries:
+                    if retries > max_retries:
                         raise ValidationFailure(agent.name, str(e), turn.text) from None
                     messages.append({"role": "assistant", "content": turn.text or "(empty)"})
                     messages.append({"role": "user", "content":
@@ -276,23 +365,70 @@ class LiveEffects(Effects):
         self.remember(agent, args, value)
         return value
 
+    def media_blocks(self, agent, args: dict) -> list:
+        """The images and documents an agent's arguments hold, as content blocks sent before its prompt, each
+        labelled with its parameter's name. A `path` is read here, and only within the agent's `fs.read`."""
+        out = []
+        for p in agent.params:
+            kind = media.media_kind(p.type)
+            if kind is None or p.name not in args:
+                continue
+
+            def read(path: str, name=p.name) -> bytes:
+                self._may_read(agent, path, name)
+                try:
+                    return (self.root / path).read_bytes()
+                except OSError as e:
+                    raise ValueError(f"cannot read {path!r}: {e.strerror or e}") from None
+
+            try:
+                out += media.blocks_for(p.name, args[p.name], read, kind)
+            except ValueError as e:
+                raise RuntimeFlowError(f"agent `{agent.name}`, parameter `{p.name}`: {e}") from None
+        return out
+
+    def _may_read(self, agent, path: str, param: str) -> None:
+        """An agent is given a file to look at: it needs `fs.read` in its `uses`, and a scoped one must cover the
+        file (after following symbolic links), as for a tool's `path`."""
+        need = N.Cap("fs.read")
+        rel = [g for g in (self.chk.resolve(agent.uses) if agent.uses else []) if covers_kind(g, need)]
+        where = f"agent `{agent.name}` was given the file {path!r} in `{param}`"
+        if not rel:
+            raise RuntimeFlowError(f"{where}, but has no `fs.read` capability: add it to its `uses` (scoped to "
+                                   f"where such files are, e.g. `uses [fs.read(\"photos/**\")]`), or pass a `url` "
+                                   f"or `data`")
+        if any(g.scope is None for g in rel):
+            return
+        scopes, p = [g.scope for g in rel], _norm_path(path)
+        if ".." in p.split("/") or not any(fnmatch.fnmatchcase(p, sc) for sc in scopes):
+            raise RuntimeFlowError(f"{where}, which is outside its `fs.read` scope {scopes}")
+        real = _resolve_in(self.root, path)
+        if real is not None and not any(fnmatch.fnmatchcase(real, sc) for sc in scopes):
+            raise RuntimeFlowError(f"{where}, which resolves to {real!r} (through a symbolic link), outside its "
+                                   f"`fs.read` scope {scopes}")
+
+    def _provider_takes(self, key: str) -> bool:
+        """Does the provider's complete() accept this optional keyword (by name or through **kwargs)?"""
+        takes = getattr(self, "_takes", None)
+        if takes is None:
+            try:
+                params = inspect.signature(self.provider.complete).parameters.values()
+                takes = self._takes = ({"*"} if any(p.kind is p.VAR_KEYWORD for p in params) else set()) | \
+                    {p.name for p in params}
+            except (TypeError, ValueError):
+                takes = self._takes = set()
+        return "*" in takes or key in takes
+
     def _model(self, agent) -> str:
         return resolve_model(agent, self.models, self.model_override)
 
     def _render_prompt(self, agent, args: dict) -> str:
-        def sub(m):
-            root, *path = m.group(1).split(".")
-            if root not in args:
-                raise RuntimeFlowError(f"prompt of `{agent.name}` refers to unknown variable `{m.group(1)}`")
-            v = args[root]
-            for seg in path:
-                v = v[seg]
-            return render(v)
-        return INTERP.sub(sub, agent.prompt)
+        return render_prompt(agent, args)
 
-    def _system(self, agent, plain: bool) -> str:
-        parts = [f"You are `{agent.name}`, one step in an automated workflow. "
-                 f"Do the task described in the user message."]
+    def _system(self, agent, plain: bool, own: Optional[str] = None) -> str:
+        parts = [own] if own else []             # the agent's `system`, first: the same on every call
+        parts.append(f"You are `{agent.name}`, one step in an automated workflow. "
+                     f"Do the task described in the user message.")
         if agent.tools:
             parts.append("Use the provided tools when you need to read or change things. "
                          "Never claim to have done something you have not done.")
@@ -304,50 +440,144 @@ class LiveEffects(Effects):
 
     # ------------------------------------------------------------------ tools
     def _tool_specs(self, agent) -> list:
+        """What the model is told it may call: tools, and the agents and flows in `tools [...]`, each described by
+        the text after its return type (and its parameters by the text after theirs)."""
         specs = []
         for tn in agent.tools:
             t = self.chk.callables.get(tn)
-            if t is None or not hasattr(t, "needs"):
+            if not isinstance(t, (N.ToolDecl, N.AgentDecl, N.FlowDecl)):
                 continue
+            default = (f"Host tool `{t.name}` ({t.host_lang})." if isinstance(t, N.ToolDecl) else
+                       f"Ask agent `{t.name}` to do this part of the work; it answers with its result."
+                       if isinstance(t, N.AgentDecl) else f"Run the workflow `{t.name}`; it returns its result.")
+            props = {}
+            for p in t.params:
+                s = dict(self.types.schema(p.type))
+                if p.doc:
+                    s["description"] = p.doc
+                props[p.name] = s
             specs.append({
                 "name": _alias(t.name),
-                "description": f"Host tool `{t.name}` ({t.host_lang}).",
-                "input_schema": {"type": "object",
-                                 "properties": {p.name: self.types.schema(p.type) for p in t.params},
-                                 "required": [p.name for p in t.params]},
+                "description": t.doc or default,
+                "input_schema": {"type": "object", "properties": props, "required": [p.name for p in t.params]},
             })
         return specs
+
+    def _nested_ms(self) -> int:
+        """Milliseconds this thread has spent inside agents and flows called as tools (they meter their own)."""
+        return getattr(self._tl, "nested_ms", 0)
+
+    def _callee_args(self, decl, raw: dict) -> dict:
+        """The arguments a model gave an agent or flow it called, checked against its parameters, limits
+        included, as a flow's arguments would be."""
+        args = {}
+        for p in decl.params:
+            if p.name not in raw:
+                raise ValidationError(f"missing argument `{p.name}`")
+            v = self.types.validate(p.type, raw[p.name])
+            args[p.name] = self.interp.conform(v, self.chk.type_set(p.type)) if self.interp else v
+        return args
+
+    def _call_callee(self, agent, decl, args: dict) -> Any:
+        """An agent or flow the model called as a tool, called as a flow would call it; its steps are journaled
+        under this tool call."""
+        if isinstance(decl, N.AgentDecl):
+            return self.outer.call_agent(decl, args)
+        if self.interp is None:
+            raise RuntimeFlowError(f"agent `{agent.name}` can call flow `{decl.name}` only inside a run")
+        return self.interp.run_flow(decl, args)
 
     def _tool_result_for_model(self, agent, tc) -> dict:
         tool = self.tool_alias.get(tc.name)
         name = tool.name if tool else tc.name.replace("__", ".")
+        callee = isinstance(tool, (N.AgentDecl, N.FlowDecl))
         rec = self.recorder
+        asks = isinstance(tool, N.ToolDecl) and tool.approval and tool.name in agent.tools
         if rec:
             prior = rec.lookup_tool(tc.id)
             if prior is not None and prior["block"] is not None:
                 return prior["block"]              # already ran before the interruption: never run twice
-            if prior is not None:                  # started, but we never saw it finish
+            # started, but we never saw it finish. A call still waiting for (or refused) its approval never ran.
+            if prior is not None and not callee and (not asks or rec.call_approved(prior["sub"])):
                 rec.confirm_rerun(name)            # raises unless idempotent or --rerun
+            # (an agent or flow called as a tool is safe to enter again: its own steps replay from the journal)
         sub = rec.tool_started(name, tc.id, tc.input) if rec else None
         t0 = time.monotonic()
         ms = lambda: int((time.monotonic() - t0) * 1000)  # noqa: E731
+        if callee and tool.name in agent.tools:
+            try:
+                try:
+                    args = self._callee_args(tool, tc.input or {})
+                except ValidationError as e:
+                    raise _BadArguments(str(e)) from None
+                t_callee, base = time.monotonic(), self._nested_ms()
+                try:
+                    with rec.nested(sub) if rec else nullcontext():
+                        result = self._call_callee(agent, tool, args)
+                finally:            # set, not added: callees of the callee are inside this time already
+                    self._tl.nested_ms = base + int((time.monotonic() - t_callee) * 1000)
+            except Exception as e:  # noqa: BLE001  (what `try` would catch goes back to the model; the rest stops)
+                caught = ("invalid_arguments", str(e)) if isinstance(e, _BadArguments) else failure_of(e)
+                if caught is None:
+                    raise
+                self.tracer.tool(name, False, caught[1], ms() / 1000)
+                block = {"type": "tool_result", "tool_use_id": tc.id, "content": f"Error ({caught[0]}): {caught[1]}",
+                         "is_error": True}
+                if rec:
+                    rec.tool_finished(sub, False, block, ms())
+                return block
+            content = (result if isinstance(result, str) else render(result)) or "(ok)"
+            self.tracer.tool(name, True, short(tc.input, 48), ms() / 1000)
+            block = {"type": "tool_result", "tool_use_id": tc.id, "content": content}
+            if rec:
+                rec.tool_finished(sub, True, block, ms())
+            return block
         try:
-            if tool is None or tool.name not in agent.tools:
+            if tool is None or tool.name not in agent.tools or callee:
                 raise PermissionError(f"tool `{tc.name}` is not available to `{agent.name}`")
             self._enforce(self.chk.resolve(agent.uses), f"agent `{agent.name}`", tool, tc.input)
+            if asks:
+                approved, reason = self._approve_call(agent, tool, tc.input, sub)
+                if not approved:
+                    why = f"a person declined this call{': ' + reason if reason else ''}. It did not run."
+                    self.tracer.tool(name, False, why, ms() / 1000)
+                    block = {"type": "tool_result", "tool_use_id": tc.id, "content": f"Error (declined): {why}",
+                             "is_error": True}
+                    if rec:
+                        rec.tool_finished(sub, False, block, ms())
+                    return block
             result = self._exec(tool, tc.input, self.chk.resolve(agent.uses))
             content = render(result) or "(ok)"
-            self.tracer.tool(name, True, short(tc.input, 48))
+            self.tracer.tool(name, True, short(tc.input, 48), ms() / 1000)
             block = {"type": "tool_result", "tool_use_id": tc.id, "content": content}
             if rec:
                 rec.tool_finished(sub, True, block, ms())
             return block
         except (PermissionError, RuntimeFlowError, ValidationError, ValueError, TypeError, OSError, KeyError) as e:
-            self.tracer.tool(name, False, str(e))
+            self.tracer.tool(name, False, str(e), ms() / 1000)
             block = {"type": "tool_result", "tool_use_id": tc.id, "content": f"Error: {e}", "is_error": True}
             if rec:
                 rec.tool_finished(sub, False, block, ms())
             return block
+
+    def _approve_call(self, agent, tool, args: dict, sub) -> tuple:
+        """A person's decision on an agent's call of a tool marked `approval`: (approved, reason). With the
+        journal it is a `human.approve` step under the call, so the run waits for it like any approval and a
+        resume replays it. Without one, it is asked at the console (or approved by --yes)."""
+        value = {"agent": agent.name, "tool": tool.name, "arguments": to_jsonable(args)}
+        if self.recorder:
+            with self.recorder.nested(sub):
+                approved, reason, _ = self.recorder.decide_call(value)
+            return approved, reason
+        if self.auto_yes:
+            self.tracer.note(f"{tool.name} → auto-approved (--yes)")
+            return True, None
+        if not self.interactive:
+            raise FlowFail(f"agent `{agent.name}` called `{tool.name}`, which needs a person's approval, but stdin is "
+                           f"not interactive (rerun with --yes, or with the journal on so the run can wait)",
+                           catchable=False)
+        approved, reason, _ = self._ask_or_fail(value, True, "approval")
+        return approved, reason
 
     def _enforce(self, held: list, holder: str, tool, args: dict) -> None:
         """Runtime capability check (defence in depth on top of the static checker).
@@ -387,11 +617,18 @@ class LiveEffects(Effects):
         for p in tool.params:
             if p.name not in args:
                 raise ValueError(f"missing argument `{p.name}`")
-            kwargs[p.name] = to_jsonable(self.types.validate(p.type, args[p.name], path=p.name))
+            # run-time values (`none`, variants) are written as JSON first, as the tool will receive them
+            kwargs[p.name] = to_jsonable(self.types.validate(p.type, to_jsonable(args[p.name]), path=p.name))
         policy = None
-        if held is not None and getattr(self.host, "sandboxed", False):
-            policy = compute_policy(self.chk.resolve(tool.needs), held, self.capabilities)
-        result = self.host.call(tool, kwargs, policy)
+        if tool.host_lang == "mcp":                    # outside the sandbox: `needs` were proved before the run
+            call_mcp = getattr(self.host, "call_mcp", None)
+            if call_mcp is None:
+                raise HostError("startup", f"tool `{tool.name}` is an MCP tool, but this run has no MCP servers")
+            result = call_mcp(tool, kwargs, self.types.is_text(tool.ret))
+        else:
+            if held is not None and getattr(self.host, "sandboxed", False):
+                policy = compute_policy(self.chk.resolve(tool.needs), held, self.capabilities)
+            result = self.host.call(tool, kwargs, policy)
         if self.types.is_unit(tool.ret):
             return None
         return self.types.validate(tool.ret, result, path=f"{tool.name} result")
@@ -399,6 +636,12 @@ class LiveEffects(Effects):
     def close(self) -> None:
         """Stop any tool worker processes."""
         self.host.close()
+
+    def stop_tools(self) -> None:
+        """Kill tool workers now, even mid-call (the run was cancelled). May be called from another thread."""
+        kill = getattr(self.host, "kill", None)
+        if kill is not None:
+            kill()
 
     def call_tool(self, tool, args: dict, held=None, holder: str = "flow") -> Any:
         if held is not None:
@@ -408,7 +651,7 @@ class LiveEffects(Effects):
                 raise RuntimeFlowError(str(e)) from None
         t0 = time.monotonic()
         result = self._exec(tool, args, held)
-        self.tracer.tool(tool.name, True, short(args, 48))
+        self.tracer.tool(tool.name, True, short(args, 48), time.monotonic() - t0)
         if self.meter:
             self.meter.add_time(int((time.monotonic() - t0) * 1000))
             self.meter.check_after()
@@ -437,6 +680,43 @@ class LiveEffects(Effects):
         verdict = review_verdict(approved, reason, edited)
         self.tracer.note(f"human.review → {verdict[0]}" + (f": {reason or '(no reason)'}" if not approved else ""))
         return verdict
+
+    def human_ask(self, question: str, answer) -> Any:
+        if not self.interactive:
+            raise FlowFail("`human.ask` needs an answer but stdin is not interactive (keep the journal on so the "
+                           "run can wait for one)", catchable=False)
+        try:
+            return self.ask_value(question, answer)
+        except NoOneThere:
+            self.interactive = False
+            raise FlowFail("`human.ask` needs an answer but nobody answered at the console (stdin ended)",
+                           catchable=False) from None
+
+    def ask_value(self, question: str, answer) -> Any:
+        """Ask at the console until the answer fits its type. NoOneThere if stdin ends instead."""
+        print(f"\nQuestion: {question}", file=sys.stderr)
+        form = "" if answer.plain else " (as JSON)"
+        try:
+            while True:
+                try:
+                    return answer.check(answer.from_text(self.input_fn(f"Answer{form}: ")))
+                except ValidationError as e:
+                    print(f"That answer does not fit: {e}", file=sys.stderr)
+        except EOFError:
+            print(file=sys.stderr)
+            raise NoOneThere() from None
+
+    def event_wait(self, name: str, seconds: float, payload) -> Any:
+        raise FlowFail(f"`event.wait(\"{name}\", ...)` needs the journal, so the run can wait", catchable=False)
+
+    def time_sleep(self, seconds: float) -> None:
+        raise FlowFail("`time.sleep` needs the journal, so the run can wait", catchable=False)
+
+    def state_read(self, name: str, check) -> tuple:
+        raise FlowFail(f"`thread.{name}` needs the journal, where a thread's state is kept", catchable=False)
+
+    def state_write(self, name: str, value: Any) -> None:
+        raise FlowFail(f"`thread.{name}` needs the journal, where a thread's state is kept", catchable=False)
 
     def _ask_or_fail(self, value: Any, ask_reason: bool, what: str, edit=None) -> tuple:
         """Without a journal a run cannot wait, so nobody answering ends it (and no `try` may hide that)."""
@@ -475,6 +755,7 @@ class LiveEffects(Effects):
 
 
 NO_EDIT = object()                          # "no edit was given" (an edit may be any value, even null)
+NO_EVENT = object()                         # `event.wait` timed out (an event's value may be anything, even null)
 
 
 def review_verdict(approved: bool, reason: Optional[str], edited: Any) -> tuple:

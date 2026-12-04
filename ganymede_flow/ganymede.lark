@@ -6,10 +6,23 @@
 
 start: decl*
 
-?decl: import_decl | type_decl | caps_decl | tool_decl | agent_decl | flow_decl
+?decl: import_decl | type_decl | caps_decl | tool_decl | agent_decl | flow_decl | event_decl | state_decl | test_decl
 
-// `import "lib/tickets.gmd"`: everything that file declares (and imports) becomes part of this program
-import_decl: "import" ESCAPED_STRING
+// `test "urgent tickets wait" { mock classify(m) = {...}  real fs.read  let r = triage("x")  expect r == "y" }`
+test_decl: "test" ESCAPED_STRING "{" (mock_clause | real_clause)* stmt* "}"
+mock_clause: "mock" NAME "(" (NAME ("," NAME)*)? ")" ("=" expr | block)
+real_clause: "real" NAME ("," NAME)*
+
+// `event payment_received: Payment`: something outside may send a run while it waits (`event.wait`)
+event_decl: "event" NAME ":" union_type ESCAPED_STRING?
+
+// `state profile: Profile per thread = {...}`: kept for each thread across its runs; `thread.profile` reads it,
+// `thread.profile = value` writes it (both are NAMEs and an assignment, so they need no rule of their own)
+state_decl: "state" NAME ":" union_type "per" "thread" "=" expr
+
+// `import "lib/tickets.gmd"`: everything that file declares (and imports) becomes part of this program;
+// `import "lib/github.gmd" as gh`: the same, its names written `gh.search`, `gh.Issue`
+import_decl: "import" ESCAPED_STRING ("as" NAME)?
 
 // ---------- types ----------
 // A text after a type or a record field describes it; it is sent to the model in the JSON Schema.
@@ -28,6 +41,8 @@ bound: NUMBER
      | "-" NUMBER -> neg_bound
 type_ref: NAME -> tname
         | "[" type_ref ("|" type_ref)* "]" -> tlist     // `[low | high]`: a list whose items are either
+        | "[" NAME ":" type_ref ("|" type_ref)* "]" -> tmap   // `[Text: Int]`: a map from Text keys to Ints
+        | type_ref "?" -> topt                          // `Text?`: a Text or `none`
 
 // ---------- capabilities ----------
 caps_decl: "caps" NAME "=" cap_list
@@ -37,22 +52,29 @@ cap_spec: cap_list
         | NAME -> cap_set_ref
 
 // ---------- declarations ----------
+// A text after a parameter's type, or after a tool's, agent's or flow's return type, describes it to a model
+// that may call it (as a tool, or as an agent's `tools`).
 params: (param ("," param)*)?
-param: NAME ":" union_type
+param: NAME ":" union_type ESCAPED_STRING?
 
-tool_decl: "tool" NAME "(" params ")" "->" union_type "needs" cap_spec IDEMPOTENT? host_ref
+tool_decl: "tool" NAME "(" params ")" "->" union_type ESCAPED_STRING? "needs" cap_spec (IDEMPOTENT | APPROVAL)* host_ref
 host_ref: "=" NAME ESCAPED_STRING
 
-agent_decl: "agent" NAME "(" params ")" "->" union_type (uses_clause | tools_clause | model_clause | memory_clause | within_clause)* agent_body
+agent_decl: "agent" NAME "(" params ")" "->" union_type ESCAPED_STRING? (uses_clause | tools_clause | model_clause | memory_clause | within_clause | settings_clause)* agent_body
 uses_clause: "uses" cap_spec
 tools_clause: "tools" "[" NAME ("," NAME)* "]"
 model_clause: "model" NAME
-memory_clause: "memory" NUMBER          // remembers its last N questions and answers in this run
+memory_clause: "memory" NUMBER per_thread?   // remembers its last N questions and answers in this run...
+per_thread: "per" "thread"                    // ...or in every run started with the same thread id
 within_clause: "within" budget
+// `with { max_tokens: 800, rounds: 2, temperature: 0.0, system: "..." }`: how this agent's model calls are made
+settings_clause: "with" "{" setting ("," setting)* "}"
+setting: NAME ":" (QUANTITY | NUMBER | ESCAPED_STRING)
 agent_body: "{" ESCAPED_STRING "}" -> prompt_body
+          | "{" NAME ESCAPED_STRING "}" -> prompt_file   // `{ file "prompts/classify.md" }` (`file` is not a keyword)
           | host_ref
 
-flow_decl: "flow" NAME "(" params ")" "->" union_type (grants_clause | within_clause)* block
+flow_decl: "flow" NAME "(" params ")" "->" union_type ESCAPED_STRING? (grants_clause | within_clause)* block
 grants_clause: "grants" cap_spec
 
 budget: "{" budget_item ("," budget_item)* "}"
@@ -62,7 +84,8 @@ budget_item: NAME ":" (QUANTITY | NUMBER)
 block: "{" stmt* "}"
 
 ?stmt: let_stmt | assign_stmt | if_stmt | match_stmt | loop_stmt | for_stmt | par_stmt
-     | within_stmt | return_stmt | fail_stmt | break_stmt | block | expr_stmt
+     | within_stmt | return_stmt | fail_stmt | break_stmt | block | expr_stmt | expect_stmt
+expect_stmt: "expect" expr                    // in a test: it fails here unless the condition is true
 
 let_stmt: "let" MUT? NAME let_type? "=" expr
 let_type: ":" union_type
@@ -117,9 +140,12 @@ expr_stmt: call | await_call
      | ident
      | ESCAPED_STRING -> string
      | NUMBER -> number
+     | QUANTITY -> quantity                     // a duration (`48h`), as the argument of `time.sleep` or `event.wait`
      | "true" -> true
      | "false" -> false
      | "[" (expr ("," expr)*)? "]" -> list_lit
+     | "[" map_entry ("," map_entry)* "]" -> map_lit   // `["a": 1, "b": 2]`: a map
+     | "[" ":" "]" -> empty_map                 // `[:]`: the empty map
      | "try" (call | await_call) -> try_call   // the call's failure becomes `ok(T) | failed(Error)`
      // `par for t in tickets max 20 { summarize(t) }`: the body once per item, in parallel; a list of the results
      | "par" "for" NAME "in" expr "max" NUMBER "{" expr "}" -> par_for
@@ -131,6 +157,7 @@ expr_stmt: call | await_call
      | "{" expr "with" record_field ("," record_field)* "}" -> record_with
 
 record_field: NAME ":" expr
+map_entry: expr ":" expr
 
 call: NAME "(" (expr ("," expr)*)? ")"
 await_call: ("await" | "effect") call
@@ -139,12 +166,16 @@ ident: NAME
 // ---------- terminals ----------
 MUT: "mut"
 IDEMPOTENT: "idempotent"
+APPROVAL: "approval"
 NAME: /[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*/
 NUMBER: /[0-9]+(\.[0-9]+)?/
 QUANTITY.2: /\$[0-9]+(\.[0-9]+)?|[0-9]+(\.[0-9]+)?[a-z]+/
 COMMENT: /\/\/[^\n]*/
 
-%import common.ESCAPED_STRING
+// A text: `"..."` with JSON escapes on one line, or `"""..."""` over several lines with no escapes (its common
+// indentation is removed; see prompts.dedent_block)
+%import common._STRING_ESC_INNER
+ESCAPED_STRING: /"""[\s\S]*?"""/ | "\"" _STRING_ESC_INNER "\""
 %import common.WS
 %ignore WS
 %ignore COMMENT

@@ -9,7 +9,8 @@ What Ganymede protects, what it does not, and what the last review found. Read t
 |---|---|---|
 | A tool doing more than it declared, through a bug or a model steering it with bad input | Python and Node workers enforce each call's capabilities (declared needs ∩ what the caller holds) | Good against honest code; **not** a boundary against malicious code (see below) |
 | A flow granting more than it should | The checker proves, before anything runs, that authority only shrinks from flow to agent to tool (E031–E034) | Static and complete |
-| Tools reading the user's secrets from the environment | Workers start with a clean environment; only `[host] env` variables pass through | Good |
+| Tools reading the user's secrets from the environment | Workers start with a clean environment; only `[host] env` variables pass through. Local MCP servers likewise get only their own `[mcp.NAME] env` | Good |
+| An MCP server doing more than its tools declare | Nothing at run time: a server is another program, outside the sandbox. The checker still proves callers hold each MCP tool's `needs`, and warns once per server (W008) | **None** while it runs; give the server narrow access of its own (a scoped token, its own settings) |
 | Strangers calling `gmd serve` | Bearer tokens (compared in constant time), separate admin and approver roles, loopback by default | Good, given TLS in front of anything exposed |
 | Forged or replayed webhooks | HMAC-SHA256 over a timestamp and the raw body, checked before the body is parsed; a 5-minute window; the signature doubles as the idempotency key; hooks are never unsigned | Good. Hooks set to `signature = "body"` (GitHub-style) run each body once, with no time limit; see below |
 | Web pages attacking a `--no-auth` server on localhost | Loopback `Host` header and `application/json` POSTs required | Good |
@@ -61,24 +62,39 @@ what it says. But each is a place where a stronger guarantee could be wrongly as
    delivery id comes with it. The price is that two identical bodies are one run; a sender that means to send
    the same body twice should use the default `timestamped` mode. Someone who captures a delivery can still
    read it, so use this mode behind TLS.
-6. **The journal holds everything a run handled**: arguments, results, model conversations and tool inputs.
-   Unless you set a journal key, that is plain text, created with your default file permissions. With
-   `GANYMEDE_JOURNAL_KEY` set it is encrypted ([journal.md § Encryption](journal.md#encryption)). Still
-   readable: run ids, flow names, statuses and times, step names and kinds (so tool and agent names), file
-   paths, token counts and costs. The key protects a journal file that is copied or stolen, not one read by a
+6. **The journal holds everything a run handled**: arguments, results, model conversations and tool inputs,
+   the answers people give to `human.ask`, the values of events sent to runs, and what `memory N per thread`
+   agents remember across runs, which stays until it is cleared (`gmd threads clear`) or, with `[run]
+   thread_ttl` set, until the thread has been idle that long. Unless you set a journal key, that is plain text, created with your default file
+   permissions. With `GANYMEDE_JOURNAL_KEY` set it is encrypted ([journal.md § Encryption](journal.md#encryption)).
+   Still readable: run ids, thread ids, flow, event and state names, statuses and times (when a waiting run wakes,
+   too), step names and kinds (so tool and agent names), file paths, token counts and costs. The key protects a journal file that is copied or stolen, not one read by a
    process that has the key. Someone who can write the file but has no key can still delete runs, though no
    longer slip in values a resume would replay. Either way, treat `.ganymede/` as sensitive.
 7. **The approver token sees the value it is asked to approve.** Since 0.14.0 that is all it sees: a run
    waiting for an approval shows its flow, status, times and that value, never its arguments, result or
-   steps, and any other run is the same `404` as one that does not exist. The token cannot list runs. It can
-   still approve any waiting run whose id it learns, and run ids are 32 random bits, so do not treat them as
-   secrets.
+   steps, and any other run is the same `404` as one that does not exist. A run waiting at `human.ask` is shown
+   the same way, with its question, and the token may answer it; it cannot send events or cancel runs. The
+   token cannot list runs. It can still approve or answer any waiting run whose id it learns, and run ids are
+   32 random bits, so do not treat them as secrets.
 8. **A generated admin token is kept in a file.** When `GANYMEDE_SERVE_TOKEN` is not set, `gmd serve` makes a
    token for that run and writes it to `.ganymede/admin-token`, never to its output (before 0.14.0 it was
    printed to stderr, which often ends up in logs). The file is removed on shutdown. On Linux and macOS only
    its owner can read it. On Windows it takes the project folder's permissions, as the journal does. Set the
    variable to choose your own token.
 9. **There is no TLS, rate limiting or CORS.** Use a reverse proxy for anything exposed.
+10. **Images and documents are read by the engine, not by a tool.** An agent given an `Image` or `Document`
+    with a `path` reads that file itself, so the agent must hold `fs.read` for it (a scoped grant must cover the
+    path, and a symbolic link that leads outside the scope is refused). The file's bytes then go to the model
+    provider, as a prompt's text does. A `url` is passed to the provider, which fetches it: Ganymede does not
+    check the host, since no request is made from your machine.
+11. **The event stream shows what the model writes.** `GET /runs/{run_id}/stream` sends each agent's text as it
+    is generated, before it is checked, so it needs the admin token; the approver token cannot open it.
+    OpenTelemetry traces carry no prompts or answers, only names, counts and times, plus the first 500
+    characters of a failed run's message ([observability.md](observability.md)).
+12. **A PostgreSQL journal is as sensitive as the file.** Anyone with the database user's rights can read and
+    change what the journal holds, and the same encryption key protects it the same way. Give that user rights
+    only on the journal's schema, and keep its password out of the URL (`PGPASSWORD`, `~/.pgpass`).
 
 ## Review of 2026-12-03
 

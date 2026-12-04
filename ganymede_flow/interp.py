@@ -12,12 +12,17 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional
 
 from . import nodes as N
+from . import stdlib
 import operator
 
-from .errors import BudgetExceeded, FlowFail, RuntimeFlowError, Suspended, failure_of
+from .budget import wait_seconds
+from .checker import WAITS
+from .stdlib import HELPERS
+from .effects import NO_EVENT
+from .errors import BudgetExceeded, ExpectFailed, FlowFail, RuntimeFlowError, Suspended, failure_of
 from .trace import Tracer
-from .typeops import EditType, ValidationError
-from .values import Variant
+from .typeops import EditType, ValidationError, variants_to_json
+from .values import Variant, short, to_jsonable
 
 _COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
 
@@ -31,7 +36,14 @@ class _Break(Exception):
     """`break`: caught by the innermost `loop` or `for` (the checker, E077, makes sure there is one)."""
 
 
-INT_MIN, INT_MAX = -(2 ** 63), 2 ** 63 - 1          # Int is signed 64-bit; a result outside fails the run
+def _show(v) -> str:
+    """A value as a failed `expect` shows it: JSON-like, variants by name, cut short."""
+    from .values import to_jsonable
+    text = json.dumps(to_jsonable(v), ensure_ascii=False)
+    return text if len(text) <= 200 else text[:197] + "..."
+
+
+INT_MIN, INT_MAX =-(2 ** 63), 2 ** 63 - 1          # Int is signed 64-bit; a result outside fails the run
 
 
 class Scope:
@@ -113,6 +125,10 @@ class Interpreter:
                 v = self.conform(v, self.chk.type_set(s.type))
                 self.check_limits(s.type, v, f"`{s.name}`", s.pos)
             scope.define(s.name, v)
+        elif isinstance(s, N.StateWrite):
+            v = self.conform(self.eval(s.value, scope), s.checked_type)
+            self.check_limits(s.checked_decl, v, f"`{s.name}`", s.pos)
+            self.fx.state_write(s.state, to_jsonable(v))
         elif isinstance(s, N.Assign):
             v = self.conform(self.eval(s.value, scope), s.checked_type)
             self.check_limits(s.checked_decl, v, f"`{s.name}`", s.pos)
@@ -164,8 +180,35 @@ class Interpreter:
             self.eval(s.expr, scope)
         elif isinstance(s, N.Block):
             self.exec_block(s.body, scope)
+        elif isinstance(s, N.Expect):
+            self.exec_expect(s, scope)
         else:
             raise RuntimeFlowError(f"unsupported statement {type(s).__name__}")
+
+    def exec_expect(self, s: N.Expect, scope: Scope) -> None:
+        """`expect cond` (tests only): ExpectFailed unless it holds. For `==`, `!=` and orderings, the failure shows
+        both sides' values, each evaluated once."""
+        c = s.cond
+        sides = None
+        if isinstance(c, (N.Eq, N.Compare)):
+            left, right = self.eval(c.left, scope), self.eval(c.right, scope)
+            sides = (left, right)
+            if isinstance(c, N.Eq):
+                ok = (left == right) != c.negate
+            else:
+                if isinstance(left, bool) or isinstance(right, bool) or not isinstance(left, (int, float)) \
+                        or not isinstance(right, (int, float)):
+                    raise RuntimeFlowError(f"line {c.pos.line}: `{c.op}` needs numbers, got {left!r} and {right!r}")
+                ok = _COMPARE[c.op](left, right)
+        else:
+            ok = self.eval(c, scope) is True
+        if ok:
+            return
+        detail = ""
+        if sides is not None:
+            op = ("!=" if c.negate else "==") if isinstance(c, N.Eq) else c.op
+            detail = f": the left side is {_show(sides[0])}, the right side {_show(sides[1])} (expected `{op}`)"
+        raise ExpectFailed(f"expect failed at line {s.pos.line}{detail}", s.pos.line)
 
     def exec_within(self, s: N.Within, scope: Scope) -> None:
         """`within { ... } { body } on_exceed { fallback }`.
@@ -261,17 +304,39 @@ class Interpreter:
         return results
 
     def exec_match(self, m: N.Match, scope: Scope) -> None:
+        """A variant matches the arm of its name; a plain value (a Text, Int, Float, Bool, list, map or record in
+        a union such as `Text | none`) the arm of its type, if one names it; anything but `none` matches `some`."""
         subject = self.eval(m.subject, scope)
-        if not isinstance(subject, Variant):
-            raise RuntimeFlowError("`match` needs a union value")
+        if isinstance(subject, Variant):
+            name, payload = subject.name, subject.payload
+        else:
+            name, payload = self.type_name_of(subject, m), subject
         for arm in m.arms:
-            if arm.pattern in ("_", subject.name):
+            if arm.pattern in ("_", name) or (arm.pattern == "some" and name != "none"):
                 inner = Scope(scope)
                 if arm.binding:
-                    inner.define(arm.binding, subject.payload)
+                    inner.define(arm.binding, subject if arm.pattern == "some" else payload)
                 self.exec_stmt(arm.body, inner)
                 return
-        raise RuntimeFlowError(f"no match arm for `{subject.name}`")
+        raise RuntimeFlowError(f"no match arm for `{name or short(subject)}`")
+
+    def type_name_of(self, v: Any, m: N.Match) -> Optional[str]:
+        """The arm name a plain value goes to: its primitive type, or for a record the record type an arm names
+        (a union holds at most one record type that is not tagged; see `conform`). None: only `some` or `_`."""
+        if isinstance(v, bool):
+            return "Bool"
+        if isinstance(v, int):
+            return "Int"
+        if isinstance(v, float):
+            return "Float"
+        if isinstance(v, str):
+            return "Text"
+        if v is None:
+            return "Unit"
+        if isinstance(v, dict):
+            return next((a.pattern for a in m.arms if a.pattern in self.chk.types
+                         and self.chk.types[a.pattern].fields is not None), None)
+        return None
 
     # ---------- expressions ----------
     def eval(self, e, scope: Scope) -> Any:
@@ -283,6 +348,12 @@ class Interpreter:
             return e.value
         if isinstance(e, N.ListLit):
             return [self.eval(x, scope) for x in e.items]
+        if isinstance(e, N.MapLit):
+            out = {}
+            for k, x in zip(e.keys, e.values):         # in the order written: a key, then its value
+                key = self.eval(k, scope)
+                out[key] = self.eval(x, scope)
+            return out
         if isinstance(e, N.RecordLit):
             return self.eval_record(e, scope)
         if isinstance(e, N.Index):
@@ -300,6 +371,8 @@ class Interpreter:
                     raise RuntimeFlowError(f"line {e.pos.line}: no field `{seg}`")
                 v = v[seg]
             return v
+        if isinstance(e, N.StateRead):
+            return self.eval_state(e)
         if isinstance(e, N.Ident):
             return self.eval_ident(e, scope)
         if isinstance(e, N.Call):
@@ -406,7 +479,9 @@ class Interpreter:
     def conform(self, v: Any, t: Optional[frozenset]) -> Any:
         """Give a value the run-time form of the type it goes into. A record on its own is a plain dict, but
         inside a union with other members (`Diff | Abort`) it is tagged with its type's name, as an agent's
-        answer of that union would be. Lists, record fields and payloads are conformed in turn."""
+        answer of that union would be; except when the union's only other members are `none`, Texts, numbers,
+        Bools, lists and maps (`Profile?`), which no JSON object can be mistaken for. Lists, maps, record fields
+        and payloads are conformed in turn."""
         if not t:
             return v
         types = self.chk.types
@@ -414,18 +489,22 @@ class Interpreter:
             recs = [n for n in sorted(t) if n in types and types[n].fields is not None]
             match = [n for n in recs if set(types[n].fields) == set(v)]
             if not match:
+                if any(map(N.is_map, t)):
+                    vals = self.chk.vals(t)
+                    return {k: self.conform(x, vals) for k, x in v.items()}
                 return v
             inner = {k: self.conform(x, self.chk.type_set(types[match[0]].fields[k])) for k, x in v.items()}
-            return inner if len(t) == 1 else Variant(match[0], inner)
+            return inner if len(t) == 1 or self.chk.plain_record(t) == match[0] else Variant(match[0], inner)
         if isinstance(v, Variant) and v.payload is not None:
             d = types.get(v.name)
-            if d is not None and d.fields is not None and len(t) == 1 and v.name in t:
-                return self.conform(v.payload, t)              # a tagged record going where only it fits
+            if d is not None and d.fields is not None and v.name in t and (
+                    len(t) == 1 or self.chk.plain_record(t) == v.name):
+                return self.conform(v.payload, t)              # a tagged record going where it is plain
             if v.name in self.chk.payloads:
                 return Variant(v.name, self.conform(v.payload,
                                                     self.chk.type_set([N.Variant(self.chk.payloads[v.name])])))
             return v
-        if isinstance(v, list) and any(n.startswith("[") for n in t):
+        if isinstance(v, list) and any(map(N.is_list, t)):
             elems = self.chk.elems(t)
             return [self.conform(x, elems) for x in v]
         return v
@@ -472,6 +551,19 @@ class Interpreter:
             return args[1] in xs
         raise RuntimeFlowError(f"unknown built-in `{c.name}`")
 
+    def eval_wait(self, c: N.Call, scope: Scope) -> Any:
+        """`human.ask`, `event.wait` and `time.sleep`: each suspends the run until it can go on (see journaled.py)."""
+        if c.name == "human.ask":
+            return self.fx.human_ask(self.eval(c.args[0], scope), EditType(self.chk.tenv, c.answer_type))
+        seconds = wait_seconds(c.args[-1].text)
+        if c.name == "time.sleep":
+            self.fx.time_sleep(seconds)
+            return None
+        name = c.args[0].value
+        decl = self.chk.events[name]
+        got = self.fx.event_wait(name, seconds, EditType(self.chk.tenv, variants_to_json(decl.type)))
+        return Variant("timed_out") if got is NO_EVENT else Variant("received", got)
+
     @staticmethod
     def text_of(v) -> str:
         """`text.of`: `true`/`false` as Ganymede writes them, numbers as JSON does (`2`, `1.5`), a variant by name."""
@@ -479,7 +571,27 @@ class Interpreter:
             return "true" if v else "false"
         if isinstance(v, Variant):
             return v.name
-        return json.dumps(v)
+        return json.dumps(to_jsonable(v))
+
+    def state_default(self, decl: N.StateDecl) -> Any:
+        """A state's declared default (pure, so it can be evaluated anywhere), in its type's run-time form."""
+        v = self.conform(self.eval(decl.default, Scope()), self.chk.type_set(decl.type))
+        self.check_limits(decl.type, v, f"the default of state `{decl.name}`", decl.pos)
+        return v
+
+    def eval_state(self, e: N.StateRead) -> Any:
+        """`thread.NAME` (and `thread.NAME.field`): the thread's value now, or the default if none was written."""
+        decl = self.chk.states[e.state]
+        found, v = self.fx.state_read(e.state, EditType(self.chk.tenv, variants_to_json(decl.type)))
+        if not found:
+            v = self.state_default(decl)
+        for seg in e.path:
+            if isinstance(v, Variant) and isinstance(v.payload, dict):
+                v = v.payload
+            if not isinstance(v, dict) or seg not in v:
+                raise RuntimeFlowError(f"`{e.name}`: no field `{seg}`")
+            v = v[seg]
+        return v
 
     def eval_ident(self, e: N.Ident, scope: Scope) -> Any:
         root, *path = e.name.split(".")
@@ -495,6 +607,12 @@ class Interpreter:
         raise RuntimeFlowError(f"undefined name `{e.name}`")
 
     def eval_call(self, c: N.Call, scope: Scope) -> Any:
+        if c.calls_of is not None:                     # `calls(name)` in a test
+            return self.fx.count(c.calls_of)
+        if c.loose:                                    # `edited(v)` and the like, in a mock of a person or event
+            return Variant(c.name, self.eval(c.args[0], scope))
+        if c.name in WAITS and c.name not in self.chk.callables:
+            return self.eval_wait(c, scope)
         args = [self.eval(a, scope) for a in c.args]
         if c.name == "human.approve":
             self.fx.human_approve(args[0] if args else None)
@@ -505,6 +623,11 @@ class Interpreter:
             if verdict == "approved":
                 return Variant("approved")
             return Variant("edited", payload) if verdict == "edited" else Variant("rejected", payload or "")
+        if c.name in HELPERS:
+            try:
+                return stdlib.call(c.name, args, as_float=c.as_float)
+            except ValueError as e:                    # an Int result outside 64 bits, as for arithmetic
+                raise RuntimeFlowError(f"line {c.pos.line}: `{c.name}`: {e}") from None
         if c.name.startswith("list."):
             return self.list_call(c, args)
         if c.name == "text.of":

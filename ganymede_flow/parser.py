@@ -17,6 +17,7 @@ except ImportError:                      # keep the rest of the CLI (e.g. `docto
 
 from . import nodes as N
 from .diagnostics import Diagnostic
+from .prompts import dedent_block
 from .syntaxhelp import brace_depth, describe_expected
 
 _GRAMMAR = Path(__file__).with_name("ganymede.lark")
@@ -65,23 +66,51 @@ def _pos(n) -> N.Pos:
 
 def _unquote(tok) -> str:
     s = str(tok)
+    if s.startswith('"""') and len(s) >= 6:
+        return dedent_block(s[3:-3])[0]
     try:
         return json.loads(s)
     except ValueError:
         return s[1:-1]
 
 
+_TYPE_REFS = ("tname", "tlist", "tmap", "topt")
+
+
 def _tref(t: Tree) -> str:
+    """A type as a name: "Text", "[Step]", "[Text: Int]"; `T?` inside a list or map is "T | none"."""
     if t.data == "tname":
         return str(t.children[0])
+    if t.data == "topt":
+        inner = _tref(t.children[0])
+        return inner if inner == "none" or inner.endswith(" | none") else inner + " | none"
+    if t.data == "tmap":
+        key = t.children[0]
+        if str(key) != "Text":
+            raise GanymedeSyntaxError(Diagnostic("error", "E000", f"a map's keys are Text, not `{key}`",
+                                                 _pos(key), len(str(key)),
+                                                 help="write `[Text: ...]`; to look things up by a number, "
+                                                      "use `text.of(n)` as the key"))
+        return "[Text: " + " | ".join(_tref(c) for c in t.children[1:]) + "]"
     return "[" + " | ".join(_tref(c) for c in t.children) + "]"
 
 
-def _variant(t: Tree) -> N.Variant:
-    refs = [c for c in t.children if c.data in ("tname", "tlist")]
-    lims = [c for c in t.children if c.data.startswith("lim_")]
-    payload = _tref(refs[1]) if len(refs) > 1 else None
-    return N.Variant(_tref(refs[0]), payload, _limits(lims) if lims else None)
+def _variant(t: Tree) -> list:
+    """One alternative as written; `T?` gives two: `T` and `none`."""
+    refs = [c for c in t.children if isinstance(c, Tree) and c.data in _TYPE_REFS]
+    lims = [c for c in t.children if isinstance(c, Tree) and c.data.startswith("lim_")]
+    payload = None
+    if len(refs) > 1:
+        if refs[1].data == "topt":
+            raise GanymedeSyntaxError(Diagnostic("error", "E000", "a payload cannot be optional", _pos(refs[1]), 1,
+                                                 help="name it first: `type MaybeText = Text?`, then "
+                                                      "`found(MaybeText)`"))
+        payload = _tref(refs[1])
+    first, optional = refs[0], False
+    while first.data == "topt":
+        first, optional = first.children[0], True
+    v = N.Variant(_tref(first), payload, _limits(lims) if lims else None)
+    return [v, N.Variant("none")] if optional and v.name != "none" else [v]
 
 
 def _limits(trees: list) -> N.Limits:
@@ -107,12 +136,23 @@ _LIMIT_WORD = {"max": "max", "min": "min", "range": "in", "pattern": "matching"}
 
 
 def _union(t: Tree) -> list:
-    return [_variant(v) for v in t.children]
+    out = []
+    for v in t.children:
+        out += [x for x in _variant(v) if not (x.name == "none" and any(y.name == "none" for y in out))]
+    return out
 
 
 def _params(t: Tree) -> list:
-    return [N.Param(str(p.children[0]), _union(p.children[1]), _pos(p.children[0]))
+    return [N.Param(str(p.children[0]), _union(p.children[1]), _pos(p.children[0]),
+                    _unquote(p.children[2]) if len(p.children) > 2 else None)
             for p in t.children]
+
+
+def _split_doc(children: list) -> tuple:
+    """A declaration's children after its return type: (its description or None, the rest)."""
+    if children and isinstance(children[0], Token) and children[0].type == "ESCAPED_STRING":
+        return _unquote(children[0]), children[1:]
+    return None, children
 
 
 def _budget(t: Tree) -> dict:
@@ -150,18 +190,30 @@ def _decl(t: Tree):
             return N.TypeDecl(str(c[0]), None, fields, _pos(c[0]), doc, docs, dups)
         return N.TypeDecl(str(c[0]), _union(body), None, _pos(c[0]), doc)
     if k == "import_decl":
+        if len(c) > 1:
+            return N.ImportDecl(_unquote(c[0]), _pos(c[0]), str(c[1]), _pos(c[1]))
         return N.ImportDecl(_unquote(c[0]), _pos(c[0]))
     if k == "caps_decl":
         return N.CapsDecl(str(c[0]), _capspec(c[1]), _pos(c[0]))
+    if k == "state_decl":
+        return N.StateDecl(str(c[0]), _union(c[1]), _expr(c[2]), _pos(c[0]))
+    if k == "event_decl":
+        return N.EventDecl(str(c[0]), _union(c[1]), _pos(c[0]), _unquote(c[2]) if len(c) > 2 else None)
     if k == "tool_decl":
-        host = c[-1]
-        idem = any(isinstance(x, Token) and x.type == "IDEMPOTENT" for x in c[4:-1])
-        return N.ToolDecl(str(c[0]), _params(c[1]), _union(c[2]), _capspec(c[3]),
+        doc, rest = _split_doc(c[3:])
+        host = rest[-1]
+        flags = [x.type for x in rest[1:-1] if isinstance(x, Token)]
+        if len(set(flags)) < len(flags):
+            word = next(f for f in flags if flags.count(f) > 1).lower()
+            raise GanymedeSyntaxError(Diagnostic("error", "E000", f"`{word}` is written twice on tool `{c[0]}`",
+                                                 _pos(c[0]), len(str(c[0]))))
+        return N.ToolDecl(str(c[0]), _params(c[1]), _union(c[2]), _capspec(rest[0]),
                           str(host.children[0]), _unquote(host.children[1]), _pos(c[0]),
-                          idempotent=idem)
+                          idempotent="IDEMPOTENT" in flags, approval="APPROVAL" in flags, doc=doc)
     if k == "agent_decl":
-        a = N.AgentDecl(str(c[0]), _params(c[1]), _union(c[2]), pos=_pos(c[0]))
-        for x in c[3:]:
+        doc, rest = _split_doc(c[3:])
+        a = N.AgentDecl(str(c[0]), _params(c[1]), _union(c[2]), pos=_pos(c[0]), doc=doc)
+        for x in rest:
             d = str(x.data)
             if d == "uses_clause":
                 a.uses = _capspec(x.children[0])
@@ -171,18 +223,37 @@ def _decl(t: Tree):
                 a.model = str(x.children[0])
             elif d == "memory_clause":
                 a.memory = int(float(str(x.children[0])))
+                a.per_thread = len(x.children) > 1
             elif d == "within_clause":
                 a.budget = _budget(x.children[0])
+            elif d == "settings_clause":
+                for s in x.children:
+                    key, val = s.children
+                    kind = {"ESCAPED_STRING": "text", "QUANTITY": "quantity"}.get(val.type, "number")
+                    a.settings.append(N.Setting(str(key), _unquote(val) if kind == "text" else str(val), kind,
+                                                _pos(key)))
             elif d == "prompt_body":
-                a.prompt = _unquote(x.children[0])
-                a.prompt_pos = _pos(x.children[0])
+                tok = x.children[0]
+                a.prompt, a.prompt_pos = _unquote(tok), _pos(tok)
+                if str(tok).startswith('"""'):           # where the text's first character is, for diagnostics
+                    _, dropped, indent = dedent_block(str(tok)[3:-3])
+                    a.prompt_at = (tok.line + 1, 1 + indent, indent) if dropped else \
+                        (tok.line, tok.column + 3, indent)
+            elif d == "prompt_file":
+                word, path = x.children
+                if str(word) != "file":
+                    raise GanymedeSyntaxError(Diagnostic(
+                        "error", "E000", f"unexpected `{word}`: an agent's body is a prompt `{{ \"...\" }}` or "
+                                         f"`{{ file \"path\" }}`", _pos(word), len(str(word))))
+                a.prompt_file, a.prompt_pos = _unquote(path), _pos(path)
             elif d == "agent_body":                      # `= lang "module:function"`, reserved (E067)
                 ref = x.children[0]
                 a.host = (str(ref.children[0]), _unquote(ref.children[1]))
         return a
     if k == "flow_decl":
-        f = N.FlowDecl(str(c[0]), _params(c[1]), _union(c[2]), [], pos=_pos(c[0]))
-        for x in c[3:-1]:
+        doc, rest = _split_doc(c[3:])
+        f = N.FlowDecl(str(c[0]), _params(c[1]), _union(c[2]), [], pos=_pos(c[0]), doc=doc)
+        for x in rest[:-1]:
             d = str(x.data)
             if d == "grants_clause":
                 f.grants = _capspec(x.children[0])
@@ -190,6 +261,22 @@ def _decl(t: Tree):
                 f.budget = _budget(x.children[0])
         f.body = _block(c[-1])
         return f
+    if k == "test_decl":
+        mocks, real, body = [], [], []
+        for x in c[1:]:
+            d = str(x.data)
+            if d == "mock_clause":
+                *names, last = x.children
+                if last.data == "block":
+                    stmts = _block(last)
+                else:
+                    stmts = [N.Return(_expr(last), _pos(last))]
+                mocks.append(N.Mock(str(names[0]), [str(n) for n in names[1:]], stmts, _pos(names[0])))
+            elif d == "real_clause":
+                real += [(str(n), _pos(n)) for n in x.children]
+            else:
+                body.append(_stmt(x))
+        return N.TestDecl(_unquote(c[0]), mocks, real, body, _pos(c[0]))
     raise ValueError(f"unexpected declaration node: {k}")
 
 
@@ -208,7 +295,11 @@ def _stmt(t: Tree):
             typ, rest = _union(rest[1].children[0]), [rest[0], rest[2]]
         return N.Let(str(rest[0]), mut, _expr(rest[1]), p, type=typ)
     if k == "assign_stmt":
-        return N.Assign(str(c[0]), _expr(c[1]), p)
+        name = str(c[0])
+        if name.startswith("thread."):
+            _, state, *path = name.split(".")
+            return N.StateWrite(name, _expr(c[1]), p, state=state, path=path)
+        return N.Assign(name, _expr(c[1]), p)
     if k == "if_stmt":
         return N.If(_expr(c[0]), _block(c[1]), _block(c[2]) if len(c) > 2 else [], p)
     if k == "match_stmt":
@@ -231,6 +322,8 @@ def _stmt(t: Tree):
         return N.Block(_block(t), p)
     if k == "expr_stmt":
         return N.ExprStmt(_expr(c[0]), p)
+    if k == "expect_stmt":
+        return N.Expect(_expr(c[0]), p)
     raise ValueError(f"unexpected statement node: {k}")
 
 
@@ -244,16 +337,26 @@ def _arm(t: Tree) -> N.Arm:
 def _expr(t: Tree):
     k, c, p = str(t.data), t.children, _pos(t)
     if k == "ident":
-        return N.Ident(str(c[0]), _pos(c[0]))
+        name = str(c[0])
+        if name.startswith("thread."):
+            _, state, *path = name.split(".")
+            return N.StateRead(name, _pos(c[0]), state=state, path=path)
+        return N.Ident(name, _pos(c[0]))
     if k == "string":
         return N.Str(_unquote(c[0]), p)
     if k == "number":
         text = str(c[0])                       # an Int literal stays exact: float() would round above 2**53
         return N.Num(float(text) if "." in text else int(text), p, is_float="." in text)
+    if k == "quantity":
+        return N.Quantity(str(c[0]), p)
     if k in ("true", "false"):
         return N.BoolLit(k == "true", p)
     if k == "list_lit":
         return N.ListLit([_expr(x) for x in c], p)
+    if k == "map_lit":
+        return N.MapLit([_expr(x.children[0]) for x in c], [_expr(x.children[1]) for x in c], p)
+    if k == "empty_map":
+        return N.MapLit([], [], p)
     if k == "index":
         return N.Index(_expr(c[0]), _expr(c[1]), p)
     if k == "field":
