@@ -15,6 +15,12 @@
     [models]                            # aliases for `model fast` / `model large` in .gmd files
     default = "claude-sonnet-5-5"
     fast = "claude-haiku-5-5"
+    cheap = "openai:some-model"         # PROVIDER:model sends it to [providers.PROVIDER]; a bare id goes to Anthropic
+
+    [providers.openai]                  # optional: models from other APIs
+    kind = "openai"                     # "anthropic", or "openai" for any OpenAI-compatible chat completions API
+    key_env = "OPENAI_API_KEY"          # the variable holding its key (the key never goes in this file)
+    base_url = "https://api.openai.com/v1"
 
     [host]
     paths = ["tools"]                   # directories searched for `= python "module:function"` tools
@@ -31,6 +37,8 @@
     [prices."claude-sonnet-5-5"]        # USD per million tokens, from your provider's pricing page.
     input = 3.00                        # Needed only if a flow declares a `cost` budget; never guessed.
     output = 15.00
+    cache_read = 0.30                   # optional, both or neither: with them, prompts of this model are cached
+    cache_write = 3.75
 
     [estimate]                          # assumptions for `gmd estimate` (the worst case is an upper bound
     input_tokens = 4000                 # under these, not a prediction)
@@ -138,6 +146,7 @@ class Manifest:
     run_limits: dict = field(default_factory=dict)    # max_tokens / max_rounds / max_retries / max_parallel
     estimate: dict = field(default_factory=dict)      # assumptions for `gmd estimate`
     capabilities: dict = field(default_factory=dict)  # made-up kind -> [Cap] of fs/net/shell grants (W006)
+    providers: dict = field(default_factory=dict)     # name -> ProviderConfig, from [providers.NAME]
     warnings: list = field(default_factory=list)
 
     @property
@@ -162,7 +171,10 @@ def find_manifest(start: Path) -> Optional[Path]:
 
 def load_manifest(path: Path) -> Manifest:
     try:
-        data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+        # utf-8-sig: a byte-order mark (Notepad, PowerShell 5.1's Set-Content -Encoding utf8) is skipped, as in .gmd files
+        data = tomllib.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except UnicodeDecodeError as e:
+        raise ManifestError(f"{path}: not UTF-8 text ({e.reason} at byte {e.start}); save it as UTF-8") from None
     except tomllib.TOMLDecodeError as e:
         raise ManifestError(f"{path}: invalid TOML: {e}") from None
     m = Manifest(Path(path))
@@ -179,7 +191,7 @@ def load_manifest(path: Path) -> Manifest:
             if k not in keys:
                 m.warnings.append(f"unknown key `{k}` in [{sec}]")
     for k in data:
-        if k not in KNOWN_KEYS and k not in ("models", "prices", "capabilities"):
+        if k not in KNOWN_KEYS and k not in ("models", "prices", "capabilities", "providers"):
             m.warnings.append(f"unknown section [{k}]")
 
     for label, value in (("project.name", proj.get("name")), ("run.journal", run.get("journal")),
@@ -238,16 +250,62 @@ def load_manifest(path: Path) -> Manifest:
     m.capabilities = _load_capabilities(section("capabilities"), path)
 
     for model, entry in section("prices").items():
-        if not isinstance(entry, dict) or set(entry) != {"input", "output"}:
-            raise ManifestError(f'{path}: [prices."{model}"] needs exactly `input` and `output` '
-                                f"(USD per million tokens)")
+        keys = set(entry) if isinstance(entry, dict) else set()
+        if not isinstance(entry, dict) or not {"input", "output"} <= keys or not keys <= PRICE_KEYS:
+            raise ManifestError(f'{path}: [prices."{model}"] needs `input` and `output` (USD per million tokens), '
+                                f"and may add `cache_read` and `cache_write`; nothing else")
+        if ("cache_read" in keys) != ("cache_write" in keys):
+            raise ManifestError(f'{path}: [prices."{model}"] needs both `cache_read` and `cache_write`, or neither')
         nums = {}
         for k, v in entry.items():
             if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
                 raise ManifestError(f'{path}: prices."{model}".{k} must be a non-negative number')
             nums[k] = Decimal(str(v))
-        m.prices[model] = Price(nums["input"], nums["output"])
+        m.prices[model] = Price(nums["input"], nums["output"], nums.get("cache_read"), nums.get("cache_write"))
+    m.providers = _load_providers(section("providers"), path)
     return m
+
+
+PRICE_KEYS = {"input", "output", "cache_read", "cache_write"}
+PROVIDER_KINDS = ("anthropic", "openai")
+PROVIDER_KEYS = {"kind", "key_env", "base_url"}
+DEFAULT_KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
+_PROVIDER_NAME = re.compile(r"^[a-z][a-z0-9_-]*$")
+
+
+@dataclass
+class ProviderConfig:
+    """`[providers.NAME]`: where models named `NAME:model` are sent. The key itself lives in the environment."""
+    name: str
+    kind: str                               # anthropic | openai (the OpenAI-compatible chat completions API)
+    key_env: str
+    base_url: Optional[str] = None          # None: the provider's own API
+
+
+def _load_providers(table: dict, path) -> dict:
+    out = {}
+    for name, entry in table.items():
+        if not _PROVIDER_NAME.match(name):
+            raise ManifestError(f"{path}: providers.{name}: a provider name is lowercase letters, digits, - or _")
+        if not isinstance(entry, dict):
+            raise ManifestError(f"{path}: providers.{name} must be a table ([providers.{name}])")
+        unknown = set(entry) - PROVIDER_KEYS
+        if unknown:
+            raise ManifestError(f"{path}: providers.{name}: unknown key `{sorted(unknown)[0]}` "
+                                f"(keys: kind, key_env, base_url)")
+        kind = entry.get("kind", name if name in PROVIDER_KINDS else None)
+        if kind not in PROVIDER_KINDS:
+            raise ManifestError(f'{path}: providers.{name}.kind must be "anthropic" or "openai" '
+                                f"(any API compatible with OpenAI's chat completions)")
+        key_env = entry.get("key_env", DEFAULT_KEY_ENV[kind] if name == kind else None)
+        if not isinstance(key_env, str) or not key_env:
+            raise ManifestError(f"{path}: providers.{name}.key_env must name the environment variable that holds "
+                                f"its API key (the key itself never goes in this file)")
+        base_url = entry.get("base_url")
+        if base_url is not None and not (isinstance(base_url, str) and re.match(r"^https?://", base_url)):
+            raise ManifestError(f"{path}: providers.{name}.base_url must be an http:// or https:// URL")
+        out[name] = ProviderConfig(name, kind, key_env, base_url.rstrip("/") if base_url else None)
+    return out
 
 
 def _language_version(value, path) -> str:

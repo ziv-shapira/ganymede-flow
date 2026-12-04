@@ -1,13 +1,22 @@
 """Model providers.
 
-`complete()` is the single method the runtime needs. AnthropicProvider talks to the
-Messages API over plain urllib (no SDK dependency); MockProvider replays a script so
+`complete()` is the single method the runtime needs. AnthropicProvider talks to the Messages API and
+OpenAIProvider to any OpenAI-compatible chat completions API, both over plain urllib (no SDK dependency).
+RoutingProvider sends `NAME:model` to `[providers.NAME]` from ganymede.toml. MockProvider replays a script so
 flows can be run and tested without a key or a network.
+
+The runtime always speaks the Messages API's shapes (content blocks, `tool_use`, `tool_result`); a provider for
+another API translates on the way in and out.
+
+Optional keywords of `complete()`, passed only when an agent sets them, so a provider written for an older
+version keeps working: `temperature`, `thinking` (tokens of extended thinking) and `cache` (mark the stable
+prefix of the request for the provider's prompt cache).
 """
 from __future__ import annotations
 
 import copy
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -16,15 +25,21 @@ from dataclasses import dataclass, field
 
 from .errors import ProviderError
 
+RETRY_STATUS = (429, 500, 502, 503, 529)
+
 
 @dataclass
 class Usage:
-    input_tokens: int = 0
+    input_tokens: int = 0               # all input, cached or not
     output_tokens: int = 0
+    cache_read: int = 0                 # the part of input_tokens read from the provider's prompt cache
+    cache_write: int = 0                # the part of input_tokens written to it
 
     def add(self, other: "Usage") -> None:
         self.input_tokens += other.input_tokens
         self.output_tokens += other.output_tokens
+        self.cache_read += other.cache_read
+        self.cache_write += other.cache_write
 
 
 @dataclass
@@ -43,62 +58,230 @@ class ModelTurn:
     stop_reason: str = "end_turn"
 
 
+def _post(url: str, body: dict, headers: dict, timeout: float, retries: int, what: str) -> dict:
+    data = json.dumps(body).encode("utf-8")
+    for attempt in range(retries):
+        req = urllib.request.Request(url, data=data, headers={"content-type": "application/json", **headers},
+                                     method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")
+            if e.code in RETRY_STATUS and attempt < retries - 1:
+                time.sleep(2 ** attempt)
+                continue
+            raise ProviderError(f"{what} {e.code}: {_api_message(detail)}") from None
+        except urllib.error.URLError as e:
+            if attempt < retries - 1:
+                time.sleep(2 ** attempt)
+                continue
+            raise ProviderError(f"network error: {e.reason}") from None
+    raise ProviderError("no response from provider")
+
+
+def _api_message(detail: str) -> str:
+    try:
+        err = json.loads(detail)["error"]
+        return err["message"] if isinstance(err, dict) else str(err)
+    except (ValueError, KeyError, TypeError):
+        return detail[:300]
+
+
+# ---------------------------------------------------------------- Anthropic
 class AnthropicProvider:
     def __init__(self, api_key: str, url: str = "https://api.anthropic.com/v1/messages",
                  timeout: float = 120.0, retries: int = 3):
         self.api_key, self.url, self.timeout, self.retries = api_key, url, timeout, retries
 
-    def complete(self, *, model, system, messages, tools=None, max_tokens=4096, label="") -> ModelTurn:
-        body = {"model": model, "max_tokens": max_tokens, "system": system, "messages": messages}
+    def complete(self, *, model, system, messages, tools=None, max_tokens=4096, label="",
+                 temperature=None, thinking=None, cache=False) -> ModelTurn:
+        model = model.removeprefix("anthropic:")
+        body = {"model": model, "max_tokens": max_tokens, "messages": messages,
+                "system": [{"type": "text", "text": system}] if cache else system}
         if tools:
             body["tools"] = tools
-        data = json.dumps(body).encode("utf-8")
-        headers = {"content-type": "application/json", "x-api-key": self.api_key,
-                   "anthropic-version": "2023-06-01"}
-        payload = None
-        for attempt in range(self.retries):
-            req = urllib.request.Request(self.url, data=data, headers=headers, method="POST")
-            try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                    payload = json.load(resp)
-                break
-            except urllib.error.HTTPError as e:
-                detail = e.read().decode("utf-8", "replace")
-                if e.code in (429, 500, 502, 503, 529) and attempt < self.retries - 1:
-                    time.sleep(2 ** attempt)
-                    continue
-                raise ProviderError(f"Anthropic API {e.code}: {_api_message(detail)}") from None
-            except urllib.error.URLError as e:
-                if attempt < self.retries - 1:
-                    time.sleep(2 ** attempt)
-                    continue
-                raise ProviderError(f"network error: {e.reason}") from None
-        if payload is None:
-            raise ProviderError("no response from provider")
-        return _parse(payload)
+        if temperature is not None:
+            body["temperature"] = temperature
+        if thinking:
+            body["thinking"] = {"type": "enabled", "budget_tokens": thinking}
+        if cache:
+            _mark_cache(body)
+        headers = {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}
+        return _parse(_post(self.url, body, headers, self.timeout, self.retries, "Anthropic API"))
 
 
-def _api_message(detail: str) -> str:
-    try:
-        return json.loads(detail)["error"]["message"]
-    except (ValueError, KeyError, TypeError):
-        return detail[:300]
+def _mark_cache(body: dict) -> None:
+    """Cache points: after the system prompt (with the tools before it, the same on every call of an agent), and
+    after the last message, so the next round of the same call, or a `memory` agent's next call, reads the
+    conversation so far from the cache. The caller's messages are copied, never changed."""
+    body["system"][-1]["cache_control"] = {"type": "ephemeral"}
+    if not body["messages"]:
+        return
+    msgs = body["messages"] = list(body["messages"])
+    last = dict(msgs[-1])
+    content = last["content"]
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else [dict(b) for b in content]
+    if blocks:
+        blocks[-1]["cache_control"] = {"type": "ephemeral"}
+        last["content"] = blocks
+        msgs[-1] = last
 
 
 def _parse(payload: dict) -> ModelTurn:
     raw, text, calls = [], [], []
     for b in payload.get("content", []):
-        if b.get("type") == "text":
+        t = b.get("type")
+        if t == "text":
             text.append(b["text"])
             raw.append({"type": "text", "text": b["text"]})
-        elif b.get("type") == "tool_use":
+        elif t == "tool_use":
             calls.append(ToolCall(b["id"], b["name"], b.get("input") or {}))
             raw.append({"type": "tool_use", "id": b["id"], "name": b["name"], "input": b.get("input") or {}})
+        elif t in ("thinking", "redacted_thinking"):
+            raw.append(dict(b))      # sent back unchanged: the API needs it to continue a turn with tool calls
     u = payload.get("usage", {})
-    return ModelTurn("".join(text), calls, Usage(u.get("input_tokens", 0), u.get("output_tokens", 0)),
-                     raw, payload.get("stop_reason", "end_turn"))
+    read, write = u.get("cache_read_input_tokens") or 0, u.get("cache_creation_input_tokens") or 0
+    usage = Usage(u.get("input_tokens", 0) + read + write, u.get("output_tokens", 0), read, write)
+    return ModelTurn("".join(text), calls, usage, raw, payload.get("stop_reason", "end_turn"))
 
 
+# ---------------------------------------------------------------- OpenAI-compatible
+class OpenAIProvider:
+    """Any API compatible with OpenAI's chat completions (`POST {base_url}/chat/completions`). Such APIs cache
+    on their own; cached input they report is priced with `cache_read`, or as plain input without it."""
+
+    def __init__(self, api_key: str, base_url: str = "https://api.openai.com/v1", timeout: float = 120.0,
+                 retries: int = 3):
+        self.api_key, self.url, self.timeout, self.retries = api_key, base_url.rstrip("/") + "/chat/completions", \
+            timeout, retries
+
+    def complete(self, *, model, system, messages, tools=None, max_tokens=4096, label="",
+                 temperature=None, thinking=None, cache=False) -> ModelTurn:
+        if thinking:
+            raise ProviderError(f"agent `{label}` sets `thinking`, which the OpenAI-compatible provider does not "
+                                f"support; remove it or use an Anthropic model")
+        body = {"model": model, "max_completion_tokens": max_tokens, "messages": to_openai_messages(system, messages)}
+        if tools:
+            body["tools"] = [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
+                                                               "parameters": t["input_schema"]}} for t in tools]
+        if temperature is not None:
+            body["temperature"] = temperature
+        payload = _post(self.url, body, {"authorization": f"Bearer {self.api_key}"}, self.timeout, self.retries,
+                        "OpenAI-compatible API")
+        return parse_openai(payload)
+
+
+def to_openai_messages(system: str, messages: list) -> list:
+    """The runtime's Messages-API conversation in chat completions form."""
+    out = [{"role": "system", "content": system}] if system else []
+    for m in messages:
+        content = m["content"]
+        if isinstance(content, str):
+            out.append({"role": m["role"], "content": content})
+            continue
+        if m["role"] == "assistant":
+            text = "".join(b.get("text", "") for b in content if b.get("type") == "text")
+            calls = [{"id": b["id"], "type": "function",
+                      "function": {"name": b["name"], "arguments": json.dumps(b.get("input") or {})}}
+                     for b in content if b.get("type") == "tool_use"]
+            msg = {"role": "assistant", "content": text or None}
+            if calls:
+                msg["tool_calls"] = calls
+            out.append(msg)
+            continue
+        texts = []
+        for b in content:
+            if b.get("type") == "tool_result":
+                c = b.get("content", "")
+                out.append({"role": "tool", "tool_call_id": b["tool_use_id"],
+                            "content": c if isinstance(c, str) else json.dumps(c)})
+            elif b.get("type") == "text":
+                texts.append(b["text"])
+        if texts:
+            out.append({"role": "user", "content": "".join(texts)})
+    return out
+
+
+def parse_openai(payload: dict) -> ModelTurn:
+    choices = payload.get("choices") or []
+    if not choices:
+        raise ProviderError(f"OpenAI-compatible API returned no choices: {str(payload)[:300]}")
+    msg = choices[0].get("message") or {}
+    text = msg.get("content") or ""
+    raw = [{"type": "text", "text": text}] if text else []
+    calls = []
+    for tc in msg.get("tool_calls") or []:
+        fn = tc.get("function") or {}
+        try:
+            args = json.loads(fn.get("arguments") or "{}")
+        except ValueError:
+            args = {}
+        if not isinstance(args, dict):
+            args = {}
+        calls.append(ToolCall(tc["id"], fn.get("name", ""), args))
+        raw.append({"type": "tool_use", "id": tc["id"], "name": fn.get("name", ""), "input": args})
+    u = payload.get("usage") or {}
+    cached = ((u.get("prompt_tokens_details") or {}).get("cached_tokens")) or 0
+    usage = Usage(u.get("prompt_tokens", 0), u.get("completion_tokens", 0), cached, 0)
+    stop = "tool_use" if calls else {"length": "max_tokens"}.get(choices[0].get("finish_reason"), "end_turn")
+    return ModelTurn(text, calls, usage, raw, stop)
+
+
+# ---------------------------------------------------------------- routing
+class RoutingProvider:
+    """Sends `NAME:model` to the provider configured as `[providers.NAME]`, `anthropic:model` and anything else
+    to Anthropic (so a model id that happens to contain `:` but names no provider is passed through whole). Each provider's key is
+    read when it is first used: a missing one is a provider error, which leaves the run resumable."""
+
+    def __init__(self, configs: dict, env=None, anthropic_key=None):
+        self.configs = dict(configs)
+        self.env = os.environ if env is None else env
+        self.anthropic_key = anthropic_key
+        self._made: dict = {}
+        self._lock = threading.Lock()
+
+    def route(self, model: str) -> tuple:
+        name, sep, rest = model.partition(":")
+        if sep and (name in self.configs or name == "anthropic"):
+            return name, rest
+        return "anthropic", model
+
+    def _provider(self, name: str):
+        with self._lock:
+            if name not in self._made:
+                cfg = self.configs.get(name)
+                kind = cfg.kind if cfg else "anthropic"
+                key_env = cfg.key_env if cfg else "ANTHROPIC_API_KEY"
+                key = (self.anthropic_key if name == "anthropic" and self.anthropic_key else None) \
+                    or self.env.get(key_env)
+                if not key:
+                    raise ProviderError(f"{key_env} is not set, so models of provider `{name}` cannot be called")
+                if kind == "openai":
+                    self._made[name] = OpenAIProvider(key, cfg.base_url or "https://api.openai.com/v1")
+                elif cfg is not None and cfg.base_url:
+                    self._made[name] = AnthropicProvider(key, cfg.base_url + "/v1/messages")
+                else:
+                    self._made[name] = AnthropicProvider(key)
+            return self._made[name]
+
+    def complete(self, *, model, **kw) -> ModelTurn:
+        name, model_id = self.route(model)
+        return self._provider(name).complete(model=model_id, **kw)
+
+
+def build_provider(providers: dict | None = None, env=None, api_key: str | None = None):
+    """The provider for real model calls. Without `[providers]`, Anthropic with `api_key` or ANTHROPIC_API_KEY,
+    or None when neither is set (the caller says how to fix it). With `[providers]`, a RoutingProvider, which
+    checks each key when that provider is first used."""
+    env = os.environ if env is None else env
+    if providers:
+        return RoutingProvider(providers, env, api_key)
+    key = api_key or env.get("ANTHROPIC_API_KEY")
+    return AnthropicProvider(key) if key else None
+
+
+# ---------------------------------------------------------------- mock
 class MockProvider:
     """Replays scripted responses per agent name.
 
@@ -125,9 +308,10 @@ class MockProvider:
             if len(queue) > 1:
                 queue.pop(0)
 
-    def complete(self, *, model, system, messages, tools=None, max_tokens=4096, label="") -> ModelTurn:
+    def complete(self, *, model, system, messages, tools=None, max_tokens=4096, label="", **options) -> ModelTurn:
         with self._lock:
             self.calls.append({"label": label, "model": model, "system": system, "tools": tools,
+                               "max_tokens": max_tokens, "options": dict(options),
                                "messages": copy.deepcopy(messages)})
             queue = self.script.get(label)
             if not queue:

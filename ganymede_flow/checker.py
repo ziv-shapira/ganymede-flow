@@ -22,6 +22,9 @@ Capability rules (all static, nothing is inferred):
   E078  a limit that does not fit its type (`Int max 5`, `Text in 1..5`, `Float in 0..1`, `in 5..1`, `min 5 max 1`)
   E079  a `matching` regex that is invalid, or outside the subset JSON Schema and Python read the same way
   E080  a literal value outside the limits of the type it goes into
+  E086  an unknown or repeated key in an agent's `with { ... }`
+  E087  a malformed or conflicting value in an agent's `with { ... }`
+  E088  an agent's `system` text that interpolates `{name}`
   W006  a tool needs a made-up kind (`db.write`) that ganymede.toml [capabilities] does not map to fs/net/shell
         grants, so nothing limits the tool while it runs
 
@@ -41,6 +44,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from . import nodes as N
+from .agentsettings import parse_settings
 from .budget import parse_budget
 from .diagnostics import Diagnostic
 from .sandbox import is_enforced_kind, mapped_grants, scope_is_a_path
@@ -585,6 +589,8 @@ class Checker:
         if a.memory is not None and a.memory < 1:
             self.err("E085", f"agent `{a.name}` has `memory {a.memory}`; it must remember at least 1 exchange",
                      a.pos, len(a.name), help="write `memory 1` or more, or leave `memory` out")
+        for code, s, msg, help_ in parse_settings(a.settings)[1]:
+            self.err(code, msg, s.pos if s.pos.line else a.pos, len(s.key), help=help_)
         uses = self.resolve(a.uses)
         needs_all = []
         for tname in a.tools:

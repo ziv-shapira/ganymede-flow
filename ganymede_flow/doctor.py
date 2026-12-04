@@ -64,6 +64,19 @@ def check_api_key(env) -> Check:
                  "set it, e.g.  export ANTHROPIC_API_KEY=...   (Windows cmd: set ANTHROPIC_API_KEY=...)")
 
 
+def check_providers(manifest: Optional[Manifest], env) -> list:
+    """One line per `[providers.NAME]`: is the variable holding its key set? (The key is never shown.)"""
+    out = []
+    for name, p in sorted((manifest.providers if manifest else {}).items()):
+        where = f" at {p.base_url}" if p.base_url else ""
+        if (env.get(p.key_env) or "").strip():
+            out.append(Check(OK, f"provider {name} ({p.kind}{where}): {p.key_env} is set"))
+        else:
+            out.append(Check(WARN, f"provider {name} ({p.kind}{where}): {p.key_env} is not set, so its models "
+                                   f"cannot be called", f"set {p.key_env} to its API key"))
+    return out
+
+
 def check_models(manifest: Optional[Manifest], env) -> Check:
     models = {**MODEL_ALIASES, **(manifest.models if manifest else {})}
     shown = []

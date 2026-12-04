@@ -13,6 +13,34 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 0.15.0 - unreleased
+
+New in language version 1, with nothing removed: a program that checked clean before still does and means the
+same. The journal format (1) and the HTTP API (1) are unchanged. In the Python API, a custom `provider=` keeps
+working; it is offered new optional keywords only if its `complete()` accepts them.
+
+- **Settings for each agent**: `with { max_tokens: 800, rounds: 2, retries: 0, temperature: 0.0, thinking: 8k,
+  system: "..." }` on an agent sets how its model calls are made. Before, every agent shared `[run] max_tokens`
+  and `max_rounds`, so a one-word classifier reserved as much of a budget as a long writer. Keys left out keep
+  the `[run]` values. `gmd estimate` and budgets use each agent's own limits. `system` is a fixed system prompt,
+  sent before Ganymede's own instructions; it cannot insert `{name}`. New checks: E086 (an unknown or repeated
+  setting), E087 (a bad value, or `thinking` without `max_tokens` above it, or with `temperature`) and E088
+  (`{name}` in `system`). See "Agent settings" in [docs/language.md](docs/language.md#agent-settings).
+- **Models from other providers**: `[providers.NAME]` in `ganymede.toml` adds an Anthropic endpoint or any API
+  compatible with OpenAI's chat completions (`kind = "openai"`, `key_env`, `base_url`). Write such a model as
+  `NAME:model`, usually in `[models]`: `cheap = "openai:some-model"`. Bare model ids still go to Anthropic.
+  Keys stay in environment variables; `gmd doctor` says which are missing.
+- **Prompt caching**: Ganymede now asks Anthropic to cache each agent's tools and system prompt and the
+  conversation so far, so tool rounds, retries and `memory` agents pay less for input they already sent. It
+  does so for models priced with the new optional `cache_read` and `cache_write` in `[prices]`, and for models
+  with no price. A model priced with only `input` and `output` is not cached, so its cost stays exact; add the
+  two cache prices to turn caching on. Budgets still never let a call start that could go past a limit.
+- **Thinking**: with an Anthropic model, `thinking` turns on extended thinking, and the model's thinking is kept
+  through tool rounds as the API requires.
+- **Windows**: a `ganymede.toml` saved with a UTF-8 byte-order mark (as PowerShell 5.1's
+  `Set-Content -Encoding utf8` and older Notepad write it) no longer fails with "invalid TOML" on line 1. A
+  manifest that is not UTF-8 at all now gets a clear message instead of a Python error.
+
 ## 0.14.0 - 2026-12-03
 
 Security fixes. The language version (1), the journal format (1) and the Python API are unchanged. The HTTP

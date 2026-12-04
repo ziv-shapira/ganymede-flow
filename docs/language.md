@@ -167,6 +167,7 @@ agent coder(plan: Plan) -> Diff
   - `model NAME`: a model alias (`fast`, `large`, `default`, or any alias in `[models]`) or a model id.
   - `memory N`: the agent remembers its last `N` questions and answers in this run (see below).
   - `within { ... }`: a budget.
+  - `with { ... }`: how its model calls are made (see [Agent settings](#agent-settings)).
 - `= python "module:function"` in place of the prompt is reserved for agents written in host code, which
   language 1 does not have (E067). Put host code in a `tool` and call that instead.
 - The model's answer must match the return type. Invalid answers are retried (`[run] max_retries`) and then
@@ -183,6 +184,53 @@ agent coder(plan: Plan) -> Diff
   agent tutor(question: Text) -> Text
     memory 10
     { "Answer the student's question: {question}" }
+  ```
+
+#### Agent settings
+
+```
+agent classify(message: Text) -> Ticket
+  model fast
+  with { max_tokens: 800, rounds: 2, temperature: 0.0,
+         system: "You triage support tickets for Acme. Be strict about urgency." }
+  { "Classify this message:\n{message}" }
+```
+
+`with { key: value, ... }` sets how this agent's model calls are made. Every key is optional; one left out
+takes the value under `[run]` in `ganymede.toml`, or the built-in default.
+
+| Key | Value | Default | Meaning |
+|---|---|---|---|
+| `max_tokens` | tokens, `800` or `8k` | `[run] max_tokens` (4096) | Output allowed per model call, thinking included. Budgets reserve this much before each call, so a small value keeps a small agent cheap to admit. |
+| `rounds` | a whole number ≥ 1 | `[run] max_rounds` (8) | Model calls one call of the agent may make, tool rounds and retries included. |
+| `retries` | a whole number ≥ 0 | `[run] max_retries` (2) | Invalid answers retried before the call fails. |
+| `temperature` | `0.0` to `1.0` | the provider's | Sampling temperature. |
+| `thinking` | tokens, `8k` | off | Extended thinking per model call, on models that support it. Needs `max_tokens` in the same `with`, above it, and cannot be combined with `temperature`. |
+| `system` | text | none | A system prompt, sent before Ganymede's own instructions (the answer's JSON Schema). It cannot insert `{name}` (E088): it is the same on every call, which is what lets it be cached. |
+
+- An unknown key, or a key given twice, is E086. A value of the wrong kind, out of range, or in conflict with
+  another (`thinking` without `max_tokens` above it, or with `temperature`) is E087.
+- `gmd estimate` and budget checks use the agent's own `max_tokens`, `rounds` and `retries`.
+- A provider that does not take a setting fails the call with a provider error, which `try` does not catch and
+  which leaves the run resumable (the OpenAI-compatible provider does not take `thinking`).
+- **Prompt caching.** Ganymede asks the provider to cache the stable start of each request: the tools and
+  system prompt, and the conversation so far, which later rounds of a call and later calls of a `memory` agent
+  reuse. It does so for a model priced with `cache_read` and `cache_write` in `[prices]`, or with no price at all.
+  A model priced with only `input` and `output` is not cached, so a cache write, which costs more than plain
+  input, is never charged at a lower price than it costs. Budgets assume the dearer of `input` and
+  `cache_write` for every input token before a call, so a cache never lets a call past a limit.
+- **Providers.** A model written `NAME:model` (usually in `[models]`) goes to `[providers.NAME]` in
+  `ganymede.toml`: Anthropic, or any API compatible with OpenAI's chat completions. A bare model id goes to
+  Anthropic. Prices are looked up by the model as written, `[prices."openai:some-model"]`.
+
+  ```toml
+  [models]
+  cheap = "openai:some-model"
+
+  [providers.openai]
+  kind = "openai"                 # "anthropic" or "openai"
+  key_env = "OPENAI_API_KEY"      # the variable holding the key; the key never goes in this file
+  base_url = "https://api.openai.com/v1"
   ```
 
 ### `flow`
@@ -593,6 +641,9 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E083 | A type name that does not start with a capital letter. |
 | E084 | An agent with `memory` called inside `par` or `par for`, directly or through a flow. |
 | E085 | `memory 0`: an agent must remember at least 1 exchange. |
+| E086 | An agent's `with { ... }` has a key that is not a setting, or gives a key twice. |
+| E087 | An agent setting with a value of the wrong kind or out of range, or settings that conflict: `thinking` without `max_tokens` above it in the same `with`, or `thinking` with `temperature`. |
+| E088 | An agent's `system` text inserts `{name}`; a system prompt is the same on every call. |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true, because of the types or a declared range (`priority > 5` with `priority: Int in 1..5`). |
 | W005 | A `match` arm that never runs: it comes after `_`, or names a variant an earlier arm matches. |

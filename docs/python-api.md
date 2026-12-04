@@ -56,7 +56,7 @@ stops for a person and `auto_approve` is false.
 | Option | Meaning |
 |---|---|
 | `path` | A project folder (its `ganymede.toml` is found as `gmd` finds it) or a single `.gmd` file. |
-| `api_key` | The Anthropic API key. Defaults to `ANTHROPIC_API_KEY`. |
+| `api_key` | The Anthropic API key. Defaults to `ANTHROPIC_API_KEY`. Other providers in `ganymede.toml` `[providers]` read their own variables. |
 | `mock` | Scripted model answers instead of a model: a dict, or the path of a JSON file, as for `gmd run --mock`. |
 | `provider` | **Experimental.** An object that answers model calls in place of the built-in provider. Its interface is internal and may change in a minor release. |
 | `journal` | The journal file, or `":memory:"`. Defaults to the project's (`.ganymede/journal.db`). It is encrypted when `GANYMEDE_JOURNAL_KEY` (or the variable `[run] journal_key_env` names) is set; see [journal.md § Encryption](journal.md#encryption). |
@@ -64,6 +64,13 @@ stops for a person and `auto_approve` is false.
 | `trace` | `True` prints progress to stderr; a file-like object receives it instead. Off by default: nothing is printed and nothing prompts. |
 
 Model access is chosen in this order: `provider`, then `mock`, then `api_key`, then `ANTHROPIC_API_KEY`.
+With `[providers]` in `ganymede.toml`, a model written `NAME:model` goes to that provider, and its key is read
+from its `key_env` variable when it is first called; a missing key fails that call with a provider error and
+leaves the run resumable.
+
+A custom `provider` has a `complete(*, model, system, messages, tools=None, max_tokens=4096, label="")` method.
+It is passed `temperature`, `thinking` and `cache` only if it accepts them (by name or `**kwargs`). An agent
+that sets `temperature` or `thinking` fails with a provider error on a provider that does not.
 
 | Member | Returns | Meaning |
 |---|---|---|

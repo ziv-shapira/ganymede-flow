@@ -7,6 +7,7 @@ budget meter will plug in later: wrap an Effects instance and you see every effe
 from __future__ import annotations
 
 import fnmatch
+import inspect
 from pathlib import Path
 import json
 import os
@@ -17,6 +18,7 @@ import time
 from contextlib import contextmanager, nullcontext
 from typing import Any, Optional
 
+from .agentsettings import settings_of
 from .budget import BudgetMeter, estimate_input_tokens, strict_limits
 from .checker import INTERP, covers_kind
 from .errors import (AmbiguousEffect, BudgetExceeded, FlowFail, HostError, ProviderError, RuntimeFlowError,
@@ -179,7 +181,11 @@ class LiveEffects(Effects):
         t0 = time.monotonic()
         text_mode = self.types.is_text(agent.ret)
         unit_mode = self.types.is_unit(agent.ret)
-        system = self._system(agent, text_mode or unit_mode)
+        cfg = settings_of(agent)                 # `with { ... }`; what it leaves out comes from [run]
+        max_tokens = cfg.max_tokens or self.max_tokens
+        max_rounds = cfg.rounds or self.max_rounds
+        max_retries = self.max_retries if cfg.retries is None else cfg.retries
+        system = self._system(agent, text_mode or unit_mode, cfg.system)
         tools = self._tool_specs(agent)
         rec, meter = self.recorder, self.meter
         saved = rec.load_checkpoint() if rec else None
@@ -190,6 +196,17 @@ class LiveEffects(Effects):
             messages = self.history(agent) + [{"role": "user", "content": self._render_prompt(agent, args)}]
             rounds, sp = 0, {}
         model, retries = self._model(agent), 0
+        options = {}                             # passed only when set, so older custom providers keep working
+        if cfg.temperature is not None:
+            options["temperature"] = cfg.temperature
+        if cfg.thinking:
+            options["thinking"] = cfg.thinking
+        for key in options:
+            if not self._provider_takes(key):
+                raise ProviderError(f"agent `{agent.name}` sets `{key}`, but the model provider in use does not "
+                                    f"accept it (its complete() has no `{key}` parameter)")
+        if (meter is None or meter.caching_allowed(model)) and self._provider_takes("cache"):
+            options["cache"] = True
         usage = Usage(sp.get("in", 0), sp.get("out", 0))
         cost_acc, ms_acc = sp.get("cost", 0), sp.get("ms", 0)
         if saved and meter:              # what the interrupted attempt already spent still counts
@@ -213,19 +230,22 @@ class LiveEffects(Effects):
                     calls, pending = pending, None
                 else:
                     rounds += 1
-                    if rounds > self.max_rounds:
-                        raise RuntimeFlowError(f"agent `{agent.name}` exceeded {self.max_rounds} model rounds")
+                    if rounds > max_rounds:
+                        raise RuntimeFlowError(f"agent `{agent.name}` exceeded {max_rounds} model rounds")
                     if meter:
-                        meter.preflight(model, estimate_input_tokens(system, messages), self.max_tokens)
+                        meter.preflight(model, estimate_input_tokens(system, messages), max_tokens)
                     t_call = time.monotonic()
                     turn = self.provider.complete(model=model, system=system, messages=messages,
-                                                  tools=tools or None, max_tokens=self.max_tokens, label=agent.name)
+                                                  tools=tools or None, max_tokens=max_tokens, label=agent.name,
+                                                  **options)
                     dt = int((time.monotonic() - t_call) * 1000)
                     usage.add(turn.usage)
                     self.tracer.add_usage(turn.usage)
                     ms_acc += dt
                     if meter:
-                        c = meter.record(model, turn.usage.input_tokens, turn.usage.output_tokens, dt)
+                        u = turn.usage
+                        c = meter.record(model, u.input_tokens, u.output_tokens, dt,
+                                         getattr(u, "cache_read", 0), getattr(u, "cache_write", 0))
                         if c is not None:
                             cost_acc += c
                             self.tracer.add_cost(c)
@@ -260,7 +280,7 @@ class LiveEffects(Effects):
                     break
                 except (ValidationError, ValueError) as e:
                     retries += 1
-                    if retries > self.max_retries:
+                    if retries > max_retries:
                         raise ValidationFailure(agent.name, str(e), turn.text) from None
                     messages.append({"role": "assistant", "content": turn.text or "(empty)"})
                     messages.append({"role": "user", "content":
@@ -276,6 +296,18 @@ class LiveEffects(Effects):
         self.remember(agent, args, value)
         return value
 
+    def _provider_takes(self, key: str) -> bool:
+        """Does the provider's complete() accept this optional keyword (by name or through **kwargs)?"""
+        takes = getattr(self, "_takes", None)
+        if takes is None:
+            try:
+                params = inspect.signature(self.provider.complete).parameters.values()
+                takes = self._takes = ({"*"} if any(p.kind is p.VAR_KEYWORD for p in params) else set()) | \
+                    {p.name for p in params}
+            except (TypeError, ValueError):
+                takes = self._takes = set()
+        return "*" in takes or key in takes
+
     def _model(self, agent) -> str:
         return resolve_model(agent, self.models, self.model_override)
 
@@ -290,9 +322,10 @@ class LiveEffects(Effects):
             return render(v)
         return INTERP.sub(sub, agent.prompt)
 
-    def _system(self, agent, plain: bool) -> str:
-        parts = [f"You are `{agent.name}`, one step in an automated workflow. "
-                 f"Do the task described in the user message."]
+    def _system(self, agent, plain: bool, own: Optional[str] = None) -> str:
+        parts = [own] if own else []             # the agent's `system`, first: the same on every call
+        parts.append(f"You are `{agent.name}`, one step in an automated workflow. "
+                     f"Do the task described in the user message.")
         if agent.tools:
             parts.append("Use the provided tools when you need to read or change things. "
                          "Never claim to have done something you have not done.")

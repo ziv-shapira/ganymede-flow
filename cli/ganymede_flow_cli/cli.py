@@ -17,7 +17,7 @@ from ganymede_flow import nodes as N
 from ganymede_flow.budget import fmt_cost
 from ganymede_flow.errors import InvalidEdit
 from ganymede_flow.doctor import (FAIL, Check, check_api_key, check_flow_file, check_host_mode, check_journal, check_lark, check_manifest,
-                     check_models, check_python, flow_files, format_checks)
+                     check_models, check_providers, check_python, flow_files, format_checks)
 from ganymede_flow.host import HostSettings, settings_for
 from .httpapi import Auth, make_server
 from ganymede_flow.estimate import EstimateConfig, Estimator, budget_diagnostics, format_estimate, missing_prices
@@ -26,7 +26,7 @@ from ganymede_flow.journal_crypto import DEFAULT_KEY_ENV, JournalKeyError, new_k
 from ganymede_flow.modules import compile_file, compile_stored
 from ganymede_flow.parser import MissingDependency, parse
 from ganymede_flow.project import LANGUAGE_DEFAULT, Manifest, ManifestError, ServeConfig, discover
-from ganymede_flow.providers import AnthropicProvider, MockProvider
+from ganymede_flow.providers import MockProvider, build_provider
 from ganymede_flow.runner import RunOptions, resume_run, start_run
 from ganymede_flow.scaffold import ScaffoldError, create_project
 from .serve import Scheduler, Service
@@ -179,6 +179,7 @@ def cmd_doctor(args) -> int:
     manifest_checks, manifest = check_manifest(start)
     checks += manifest_checks
     checks.append(check_api_key(os.environ))
+    checks += check_providers(manifest, os.environ)
     checks.append(check_models(manifest, os.environ))
     checks.append(check_host_mode(_host_settings(manifest, start.resolve())))
     root = manifest.root if manifest else start.resolve()
@@ -262,14 +263,14 @@ def _coerce_args(flow: N.FlowDecl, raw: list, tenv: TypeEnv) -> dict:
     return out
 
 
-def _provider(args):
+def _provider(args, manifest=None):
     if getattr(args, "mock", None):
         return MockProvider.from_file(args.mock)
-    key = os.environ.get("ANTHROPIC_API_KEY")
-    if not key:
+    provider = build_provider(manifest.providers if manifest else None)
+    if provider is None:
         raise SystemExit("ANTHROPIC_API_KEY is not set (or pass --mock FILE to replay a script). "
                          f"`{_prog()} doctor` shows what is missing.")
-    return AnthropicProvider(key)
+    return provider
 
 
 def _report(outcome, tracer: Tracer, journaled: bool) -> int:
@@ -331,7 +332,7 @@ def cmd_run(args) -> int:
         hint = f" Did you mean `{near[0]}`?" if near else ""
         raise SystemExit(f"no flow named `{args.flow}`.{hint} Flows in this file: {', '.join(flows) or '(none)'}")
     values = _coerce_args(flow, args.args, TypeEnv(chk.types))
-    provider = _provider(args)
+    provider = _provider(args, manifest)
 
     journal = _open_journal(args, manifest)
     tracer = Tracer(enabled=not args.quiet)
@@ -381,7 +382,7 @@ def cmd_resume(args) -> int:
     opts = _run_options(args, manifest, Path.cwd(), rerun=args.rerun, decision=decision, reason=reason, **edit)
     tracer = Tracer(enabled=not args.quiet)
     try:
-        outcome = resume_run(journal, args.run_id, loader, _provider(args), tracer, opts)
+        outcome = resume_run(journal, args.run_id, loader, _provider(args, manifest), tracer, opts)
     except InvalidEdit as e:
         raise SystemExit(f"edit refused, the run is still waiting: {e}")
     return _report(outcome, tracer, journaled=True)
@@ -544,11 +545,11 @@ def cmd_serve(args) -> int:
         mock_path = args.mock
         factory = lambda: MockProvider.from_file(mock_path)           # noqa: E731  (fresh script per run)
     else:
-        key = os.environ.get("ANTHROPIC_API_KEY")
-        if not key:
+        providers = manifest.providers if manifest else None
+        if build_provider(providers) is None:
             raise SystemExit("ANTHROPIC_API_KEY is not set (or pass --mock FILE to replay a script). "
                              f"`{_prog()} doctor` shows what is missing.")
-        factory = lambda: AnthropicProvider(key)                      # noqa: E731
+        factory = lambda: build_provider(providers)                   # noqa: E731
 
     journal = _open_journal(args, manifest)
     service = Service(root, journal, manifest, provider_factory=factory, host_settings=_host_settings(manifest, root),

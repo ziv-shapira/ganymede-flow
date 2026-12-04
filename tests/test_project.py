@@ -120,6 +120,21 @@ def test_manifest_loads_and_resolves_paths_relative_to_itself():
         assert m.host_dirs() == [Path(d) / "tools", Path(d) / "more"]
 
 
+def test_manifest_saved_with_a_byte_order_mark_loads():
+    # PowerShell 5.1's `Set-Content -Encoding utf8` and older Notepad start the file with a UTF-8 BOM
+    with tmp() as d:
+        p = Path(d) / "ganymede.toml"
+        p.write_bytes(b"\xef\xbb\xbf" + '[project]\nname = "bom"\nlanguage = "1"\n'.encode("utf-8"))
+        assert load_manifest(p).name == "bom"
+
+
+def test_a_manifest_that_is_not_utf8_is_a_manifest_error():
+    with tmp() as d:
+        p = Path(d) / "ganymede.toml"
+        p.write_bytes(b'[project]\nname = "caf\xe9"\n')                     # Latin-1, not UTF-8
+        raises(ManifestError, lambda: load_manifest(p))
+
+
 def test_manifest_is_found_from_a_subfolder_and_missing_is_none():
     with tmp() as d:
         write_manifest(d, "")

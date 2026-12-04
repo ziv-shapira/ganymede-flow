@@ -115,6 +115,16 @@ class AgentDecl:
     host: Optional[tuple] = None
     pos: Pos = NOPOS
     memory: Optional[int] = None       # `memory N`: earlier questions and answers in this run it sees, at most N
+    settings: list = field(default_factory=list)   # [Setting] from `with { ... }`, in the order written
+
+
+@dataclass
+class Setting:
+    """One `key: value` of an agent's `with { ... }`. `kind` is "number", "quantity" (`8k`) or "text"."""
+    key: str
+    text: str                          # the value as written; a text value is already unquoted
+    kind: str
+    pos: Pos = NOPOS
 
 
 @dataclass

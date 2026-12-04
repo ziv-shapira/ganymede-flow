@@ -43,12 +43,15 @@ param: NAME ":" union_type
 tool_decl: "tool" NAME "(" params ")" "->" union_type "needs" cap_spec IDEMPOTENT? host_ref
 host_ref: "=" NAME ESCAPED_STRING
 
-agent_decl: "agent" NAME "(" params ")" "->" union_type (uses_clause | tools_clause | model_clause | memory_clause | within_clause)* agent_body
+agent_decl: "agent" NAME "(" params ")" "->" union_type (uses_clause | tools_clause | model_clause | memory_clause | within_clause | settings_clause)* agent_body
 uses_clause: "uses" cap_spec
 tools_clause: "tools" "[" NAME ("," NAME)* "]"
 model_clause: "model" NAME
 memory_clause: "memory" NUMBER          // remembers its last N questions and answers in this run
 within_clause: "within" budget
+// `with { max_tokens: 800, rounds: 2, temperature: 0.0, system: "..." }`: how this agent's model calls are made
+settings_clause: "with" "{" setting ("," setting)* "}"
+setting: NAME ":" (QUANTITY | NUMBER | ESCAPED_STRING)
 agent_body: "{" ESCAPED_STRING "}" -> prompt_body
           | host_ref
 

@@ -44,7 +44,7 @@ def _parse(source: str):
     # looked up on each call, so tests can substitute `api.parse`
     return parse(source)
 from .project import Manifest, discover
-from .providers import AnthropicProvider, MockProvider
+from .providers import MockProvider, build_provider
 from .runner import RunOptions, resume_run, start_run
 from .trace import Tracer
 from .typeops import TypeEnv, ValidationError
@@ -238,10 +238,10 @@ class Project:
             return self._provider
         if self._mock is not None:
             return MockProvider(copy.deepcopy(self._mock))       # a fresh script for every run
-        key = self._api_key or os.environ.get("ANTHROPIC_API_KEY")
-        if not key:
+        provider = build_provider(self.manifest.providers if self.manifest else None, api_key=self._api_key)
+        if provider is None:
             raise GanymedeUsageError("no model access: pass api_key=, provider= or mock=, or set ANTHROPIC_API_KEY")
-        return AnthropicProvider(key)
+        return provider
 
     def _tracer(self) -> Tracer:
         if self._trace is True:

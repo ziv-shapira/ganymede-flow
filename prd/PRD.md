@@ -112,6 +112,7 @@ the tool*, not left to discipline:
 | R-LANG-7 | Agent prompts interpolate only parameters (`{name}`, `{name.field}`). | Shipped 0.8.0 |
 | R-LANG-8 | Language versioning: a project declares `language = "1"`; within a version valid programs stay valid and keep their meaning; breaking changes need a new version; the previous version stays supported for ≥1 minor release after a new one ships. | Shipped 0.8.0 |
 | R-LANG-9 | Source files are UTF-8; a UTF-8 BOM is accepted. | Shipped 0.8.2 |
+| R-LANG-25 | `ganymede.toml` is UTF-8 and may start with a UTF-8 BOM, like source files (R-LANG-9); a manifest that is not UTF-8 is a manifest error, not a crash. | Built |
 | R-LANG-10 | `and`, `or`, `not` and `try` are keywords and `Error` is a built-in type, in language version 1 (a deliberate break while there are no users; see §9). | Shipped 0.9.0 |
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
@@ -146,6 +147,7 @@ the tool*, not left to discipline:
 | R-CHK-13 | A `match` arm that binds a payload its variant lacks is E082; an arm after `_` or for a variant already matched is W005; `Record(r)` binds a record member of a union with its record type. | Shipped 0.10.0 |
 | R-CHK-14 | A prompt's `{param.field}` is checked against the parameter's record type (E018). | Shipped 0.10.0 |
 | R-CHK-15 | A tool needing a capability kind other than `fs`, `net` or `shell` that `ganymede.toml` `[capabilities]` does not map is W006, once per kind, with the line to add. | Shipped 0.12.0 |
+| R-CHK-16 | An agent's `with { ... }`: an unknown or repeated key is E086; a value of the wrong kind, out of range or in conflict is E087; `{name}` in `system` is E088. | Built |
 
 ### 5.3 Agents and models
 
@@ -156,6 +158,9 @@ the tool*, not left to discipline:
 | R-AGT-3 | Agents may call declared tools (`tools [...]`) within their `uses` authority. | Shipped 0.8.0 |
 | R-AGT-4 | Mock mode: replay a recorded model script (`--mock mock.json`) so flows run with no API key. | Shipped 0.8.0 |
 | R-AGT-5 | `memory N` on an agent: every call of it in a run continues one conversation that holds its last N questions and final answers. Resume rebuilds it from replayed steps, with no journal format change. `memory` is a keyword; N ≥ 1 (E085); a memory agent cannot be called inside `par` or `par for` (E084). | Shipped 0.11.0 |
+| R-AGT-6 | `with { max_tokens, rounds, retries, temperature, thinking, system }` on an agent sets how its model calls are made; a key left out takes the `[run]` value. Budgets' pre-call check and `gmd estimate` use the agent's own `max_tokens`, `rounds` and `retries`. `system` is sent before Ganymede's own instructions and cannot interpolate (E088). `thinking` needs `max_tokens` above it in the same `with` and excludes `temperature` (E087). A custom provider is passed `temperature`, `thinking` and `cache` only if its `complete()` accepts them; a setting it cannot take is a provider error. | Built |
+| R-AGT-7 | `[providers.NAME]` in `ganymede.toml` (`kind = "anthropic"` or `"openai"` for OpenAI-compatible chat completions, `key_env`, `base_url`) receives models written `NAME:model`; bare ids go to Anthropic. Keys come only from environment variables, read when a provider is first called; a missing one is a provider error, so the run stays resumable. `gmd doctor` reports each provider's key variable. | Built |
+| R-AGT-8 | Prompt caching: Ganymede asks the provider to cache the tools, system prompt and conversation so far, for models priced with both `cache_read` and `cache_write` in `[prices]` or with no price; a model priced with only `input` and `output` is not cached. Cached input is priced with the cache prices, else as input (never lower). The pre-call budget check and `gmd estimate` price every input token at the dearer of `input` and `cache_write`. | Built |
 
 ### 5.4 Tools and sandbox — spec: [security.md](../docs/security.md)
 
@@ -299,7 +304,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~Journal encryption at rest~~ | Shipped 0.12.0 | Moved to §5 (R-RUN-9); see the decisions below. |
 | ~~Journal key rotation~~ | Shipped 0.13.0 | Moved to §5 (R-RUN-10); see the decisions below. |
 | ~~Fixes for the 2026-12-03 security review~~ | Shipped 0.14.0 | Moved to §5 (R-TOOL-7, R-RUN-11); finding 16 was a documentation fix. |
-| P-6 Per-agent model settings, providers and prompt caching | Proposed | Sketch below. Today `max_tokens` and `max_rounds` are project-wide and only Anthropic can be configured. |
+| ~~P-6~~ Per-agent model settings, providers and prompt caching | Built | Retired; moved to §5 (R-AGT-6 to R-AGT-8, R-CHK-16); see the decisions below. |
 | P-7 Agents and flows as tools, and tool descriptions | Proposed | Sketch below. The orchestrator–worker pattern: a model delegates to a typed sub-agent or flow. |
 | P-8 Memory that lasts across runs (threads) | Proposed | Sketch below. Conversational agents need memory keyed by a thread, not one run. Likely journal format 2. |
 | P-9 Waiting for input, events and time; cancelling runs | Proposed | Sketch below. `human.ask`, `event.wait`, `time.sleep`, and `cancel` in the CLI, HTTP and Python. |
@@ -309,7 +314,8 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 ### Proposal sketches
 
 These came from asking what Ganymede lacks for an expert to write agentic flows in it rather than in Python or
-LangGraph. P-6 to P-11 cover the patterns that cannot be written today; smaller gaps (a standard library of
+LangGraph. P-6 to P-11 cover the patterns that could not be written (P-6 is built: see its decisions below);
+smaller gaps (a standard library of
 pure helpers, `Option` and `Map` types, namespaced imports, approval of single tool calls inside an agent,
 image and document inputs, MCP tools, streaming, OpenTelemetry, a Postgres journal) are left for later
 proposals. Diagnostic codes below are placeholders ("a new error"); real codes are assigned when a proposal is
@@ -319,55 +325,6 @@ Every sketch keeps the existing guarantees: the checker still proves capabilitie
 still shows a worst case, and a resumed run still replays rather than re-runs. New keywords would be a break
 in language version 1, taken while there are no users and noted in the CHANGELOG, as for `try`, `with` and
 `memory`.
-
-#### P-6 Per-agent model settings, providers and prompt caching
-
-**Problem.** Every agent shares `[run] max_tokens` (4096) and `max_rounds` (8), so a one-word classifier
-reserves as much output (and budget headroom, R-BUD-2) as a long writer. There is no temperature, thinking or
-system-prompt control, only Anthropic can be configured from `ganymede.toml`, and prompt caching, the largest
-cost lever for agents with long instructions, is not used.
-
-**Sketch.**
-
-```
-agent classify(message: Text) -> Ticket
-  model fast
-  with { max_tokens: 800, rounds: 2, temperature: 0.0,
-         system: "You are a support triage assistant for Acme." }
-  { "Classify this message:\n{message}" }
-```
-
-```toml
-[providers.openai]
-kind = "openai"                    # anthropic | openai (the OpenAI-compatible chat API, which many hosts offer)
-key_env = "OPENAI_API_KEY"
-base_url = "https://api.openai.com/v1"
-
-[models]
-fast = "anthropic:claude-haiku-5-5"
-cheap = "openai:some-model"        # provider:model; a bare id still means Anthropic
-```
-
-- `with { ... }` on an agent reuses an existing keyword, so it adds none. Keys: `max_tokens`, `rounds`,
-  `retries`, `temperature` (`Float in 0.0..1.0`), `thinking` (a token quantity, `8k`), `system` (`Text`).
-  The `[run]` values stay the defaults. An unknown key or a value of the wrong kind is a new error, like E060
-  and E064 for budgets.
-- **`system` cannot interpolate parameters**, so it is the same on every call and can be cached. Ganymede's
-  own instructions (the JSON Schema of the answer) go after it.
-- **Caching is automatic**: the runtime marks a cache point after the system prompt and tools, and after an
-  agent's `memory` (R-AGT-5), on providers that support it. `[prices]` gains optional `cache_read` and
-  `cache_write`. Budgets stay sound: preflight (R-BUD-2) assumes no cache hit, and actual cost uses the cache
-  prices. Without cache prices, cached tokens are priced as input (never guessed lower, R-BUD-4).
-- `gmd estimate` uses each agent's own `max_tokens`, `rounds` and `retries`, so worst cases become tighter.
-- Providers are trusted configuration and run in the engine, over `urllib`, keeping NFR-2 (engine depends only
-  on `lark`). Mock mode is unchanged. `gmd doctor` checks each provider's key variable.
-
-**Compatibility.** Additive in language 1 (no new keyword). Journal: cache tokens need recording to show cost
-correctly; an open question is whether that fits existing columns or needs format 2. Python API: the
-`provider=` argument stays.
-
-**Open questions.** A provider plug-in (`kind = "python", factory = "m:f"`) for providers not built in?
-Should `temperature` and `thinking` be refused on models that ignore them, or passed through?
 
 #### P-7 Agents and flows as tools, and tool descriptions
 
@@ -595,6 +552,34 @@ files travel with the sources.
 **Open questions.** Allow `{match t.urgency}{urgent}...{end}` on variants in templates, or only `Bool`s? A way
 to write a literal `{for` in a prompt (`{{`)?
 
+### Decisions taken for P-6 (retired; now R-AGT-6 to R-AGT-8, R-CHK-16)
+
+- **`with { ... }` on an agent**, reusing a keyword, so no valid program breaks. Settings are numbers,
+  token quantities and texts, written like budget values; codes E086 to E088 report them.
+- **`max_tokens` includes `thinking`**, as the Anthropic API counts it, so the budget reservation per call
+  stays `max_tokens`. `thinking` must therefore come with a `max_tokens` above it in the same `with`, rather
+  than raising the output allowance silently; and it excludes `temperature`, which thinking models refuse.
+- **`system` cannot interpolate** (E088), so it is the same on every call and can be cached. It goes before
+  Ganymede's own instructions.
+- **Caching only where its cost is known exactly.** A cache write costs more than plain input, so pricing it as
+  input (the sketch's idea) would undercount, against R-BUD-4. Instead a model is cached only when it has both
+  cache prices, or no price at all (cost then is not tracked); one priced with only `input` and `output` is not
+  cached. The sketch's "preflight assumes no cache hit" was not enough for the same reason: the pre-call check
+  and the estimate price every input token at the dearer of `input` and `cache_write`.
+- **Cache points** go after the system prompt (with the tools before it) and after the last message, the two
+  that pay off across rounds of one call and calls of a `memory` agent. OpenAI-compatible APIs cache on their
+  own; cached input they report is priced with `cache_read`, or as input.
+- **No journal format change.** Token counts already include cached input; the cost column holds the actual cost.
+- **Providers are `anthropic` and `openai` (OpenAI-compatible chat completions)**, over `urllib`, keeping NFR-2.
+  A Python plug-in kind was left out: `Project(provider=...)` already covers custom providers from Python.
+- **Bare model ids still go to Anthropic**, and `NAME:` routes only when `NAME` is a configured provider (or
+  `anthropic`), so ids that contain a colon keep working.
+- **Keys are read when a provider is first called**, not before a run, so a project can configure providers it
+  does not use on every machine; a missing key is a provider error, which leaves the run resumable.
+- **Settings a provider cannot take are refused, not ignored**: the OpenAI-compatible provider refuses
+  `thinking`, and a custom provider whose `complete()` lacks a keyword refuses an agent that sets it. `cache` is
+  only offered, never required.
+
 ### Decisions taken for P-3 (retired; now R-LANG-14 to R-LANG-16, R-CHK-7)
 
 - **A literal takes a declared record type, inferred from its fields.** Record types match by name in the
@@ -786,3 +771,5 @@ to write a literal `{for` in a prompt (`{{`)?
 | 2026-12-03 | Released 0.14.0: R-TOOL-7, R-TOOL-8, R-RUN-11 and R-SRV-8 to R-SRV-10, and the §9 row for the review's fixes, marked Shipped 0.14.0; current release updated. |
 | 2026-12-03 | NFR-7: the license changes from MIT to Apache 2.0, starting with 0.14.0. |
 | 2026-12-04 | Added proposals P-6 to P-11 (per-agent model settings and providers, agents and flows as tools, thread memory, waiting for input/events/time and cancelling, tests and evals, prompt authoring), with sketches in §9, from a review of what agentic flows need beyond Python or LangGraph. |
+| 2026-12-04 | Built P-6: R-AGT-6 to R-AGT-8 and R-CHK-16 added as Built, the P-6 sketch replaced by the decisions taken. |
+| 2026-12-04 | Added R-LANG-25 (a `ganymede.toml` with a UTF-8 BOM loads), Built. |

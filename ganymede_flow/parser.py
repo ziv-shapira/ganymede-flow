@@ -173,6 +173,12 @@ def _decl(t: Tree):
                 a.memory = int(float(str(x.children[0])))
             elif d == "within_clause":
                 a.budget = _budget(x.children[0])
+            elif d == "settings_clause":
+                for s in x.children:
+                    key, val = s.children
+                    kind = {"ESCAPED_STRING": "text", "QUANTITY": "quantity"}.get(val.type, "number")
+                    a.settings.append(N.Setting(str(key), _unquote(val) if kind == "text" else str(val), kind,
+                                                _pos(key)))
             elif d == "prompt_body":
                 a.prompt = _unquote(x.children[0])
                 a.prompt_pos = _pos(x.children[0])
