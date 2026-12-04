@@ -17,7 +17,7 @@ from .errors import (AmbiguousEffect, BudgetConfigError, BudgetExceeded, Ganymed
                      ProviderError, ReplayMismatch, Suspended, ValidationFailure)
 from .typeops import EditType, ValidationError
 from .interp import Interpreter
-from .journal import Journal, loads, new_run_id
+from .journal import Journal, ThreadError, check_thread_id, loads, new_run_id
 from .project import LANGUAGE_DEFAULT, LANGUAGE_VERSIONS
 from .trace import Tracer
 
@@ -47,6 +47,7 @@ class RunOptions:
     host: Optional[HostSettings] = None  # how tools run; None = in this process (tests, debugging)
     capabilities: Optional[dict] = None  # ganymede.toml [capabilities]: made-up kind -> the fs/net/shell grants it gets
     language: str = LANGUAGE_DEFAULT    # the source's language version (ganymede.toml [project] language)
+    thread: Optional[str] = None        # start the run in this thread (`memory N per thread`); ignored on resume
 
 
 @dataclass
@@ -63,11 +64,24 @@ class Outcome:
 
 def start_run(journal: Journal, chk, flow, args: dict, source: str, file_path, base_dirs,
               provider, tracer: Tracer, opts: RunOptions) -> Outcome:
+    require_thread(chk, flow, opts.thread)
     run_id = new_run_id()
     journal.create_run(run_id, flow.name, args, source, str(file_path) if file_path else None, base_dirs,
-                       language=opts.language)
+                       language=opts.language, thread=opts.thread)
     tracer.header(f"▷ {run_id}")
     return execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, opts)
+
+
+def require_thread(chk, flow, thread: Optional[str]) -> None:
+    """Refuse, before a run is created, a thread id that cannot be used, or a missing one when the flow may call
+    a `memory N per thread` agent: without a thread there is nowhere to keep, or find, what it remembers."""
+    check_thread_id(thread)
+    if thread is None:
+        agent = chk.memory_agent_in(flow.body, per_thread=True)
+        if agent is not None:
+            raise ThreadError(f"flow `{flow.name}` may call agent `{agent}`, which has `memory ... per thread`, so "
+                              f"it needs a thread: pass --thread ID (Python: thread=, HTTP: \"thread\"), the same "
+                              f"id for every run that should share what it remembers")
 
 
 def resume_run(journal: Journal, run_id: str, loader: Callable, provider, tracer: Tracer,
@@ -147,6 +161,8 @@ def execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, o
     interp = Interpreter(chk, fx, tracer, **({"max_parallel": opts.max_parallel} if opts.max_parallel else {}))
     fx.interp = interp
     inner.interp = interp                   # runs flows an agent calls as tools
+    run = journal.get_run(run_id) or {}
+    fx.thread = run.get("thread")
     journal.set_status(run_id, "running")
 
     def out(status, code, **kw):
@@ -154,6 +170,8 @@ def execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, o
 
     try:
         try:
+            if fx.thread is not None:       # what earlier runs of the thread left, as it was when this one started
+                inner.load_thread(journal, fx.thread, run.get("thread_upto"))
             result = interp.run_flow(flow, args)
         finally:
             inner.close()                   # tool workers never outlive the run

@@ -21,13 +21,13 @@ from ganymede_flow.doctor import (FAIL, Check, check_api_key, check_flow_file, c
 from ganymede_flow.host import HostSettings, settings_for
 from .httpapi import Auth, make_server
 from ganymede_flow.estimate import EstimateConfig, Estimator, budget_diagnostics, format_estimate, missing_prices
-from ganymede_flow.journal import Journal, JournalFormatError, loads
+from ganymede_flow.journal import Journal, JournalFormatError, ThreadError, loads
 from ganymede_flow.journal_crypto import DEFAULT_KEY_ENV, JournalKeyError, new_key
 from ganymede_flow.modules import compile_file, compile_stored
 from ganymede_flow.parser import MissingDependency, parse
 from ganymede_flow.project import LANGUAGE_DEFAULT, Manifest, ManifestError, ServeConfig, discover
 from ganymede_flow.providers import MockProvider, build_provider
-from ganymede_flow.runner import RunOptions, resume_run, start_run
+from ganymede_flow.runner import RunOptions, require_thread, resume_run, start_run
 from ganymede_flow.scaffold import ScaffoldError, create_project
 from .serve import Scheduler, Service
 from ganymede_flow.trace import Tracer
@@ -332,13 +332,17 @@ def cmd_run(args) -> int:
         hint = f" Did you mean `{near[0]}`?" if near else ""
         raise SystemExit(f"no flow named `{args.flow}`.{hint} Flows in this file: {', '.join(flows) or '(none)'}")
     values = _coerce_args(flow, args.args, TypeEnv(chk.types))
+    try:
+        require_thread(chk, flow, args.thread)
+    except ThreadError as e:
+        raise SystemExit(f"not running: {e}")
     provider = _provider(args, manifest)
 
     journal = _open_journal(args, manifest)
     tracer = Tracer(enabled=not args.quiet)
     base_dirs = (manifest.host_dirs() if manifest else []) + [path.resolve().parent, path.resolve().parent.parent,
                                                               Path.cwd()]
-    opts = _run_options(args, manifest, path.resolve().parent)
+    opts = _run_options(args, manifest, path.resolve().parent, thread=args.thread)
     outcome = start_run(journal, chk, flow, values, unit.stored, path, base_dirs, provider, tracer, opts)
     return _report(outcome, tracer, journaled=not args.no_journal)
 
@@ -395,11 +399,40 @@ def _when(ts: float) -> str:
 
 def cmd_runs(args) -> int:
     journal = _open_journal(args, _manifest(Path.cwd()), must_exist=True)
-    rows = journal.list_runs()
+    rows = journal.list_runs(thread=args.thread)
     if not rows:
-        print("no runs yet")
+        print(f"no runs in thread `{args.thread}`" if args.thread else "no runs yet")
     for r in rows:
-        print(f"{r['run_id']}  {r['status']:<11} {r['flow']:<16} {_when(r['created'])}  {r['file_path'] or ''}")
+        thread = f"  thread={r['thread']}" if r["thread"] else ""
+        print(f"{r['run_id']}  {r['status']:<11} {r['flow']:<16} {_when(r['created'])}  {r['file_path'] or ''}{thread}")
+    return 0
+
+
+# ---------------------------------------------------------------- threads
+def cmd_threads(args) -> int:
+    journal = _open_journal(args, _manifest(Path.cwd()), must_exist=True)
+    if args.action == "list":
+        rows = journal.list_threads()
+        if not rows:
+            print("no threads yet (start a run with --thread ID)")
+        for t in rows:
+            print(f"{t['thread']:<24} {_plural(t['runs'], 'run'):<8} {_plural(t['exchanges'], 'exchange'):<14} "
+                  f"{_when(t['last']) if t['last'] else '':<20} {', '.join(t['agents'])}")
+        return 0
+    if not args.thread:
+        raise SystemExit(f"`{_prog()} threads {args.action}` needs a thread id")
+    if args.action == "show":
+        rows = journal.thread_exchanges(args.thread, args.agent)
+        if not rows:
+            print(f"thread `{args.thread}` remembers nothing" + (f" for agent `{args.agent}`" if args.agent else ""))
+        for e in rows:
+            print(f"{_when(e['ts'])}  {e['agent']}  ({e['run_id']} step {e['step']})")
+            print(f"  asked:    {short(e['question'], 200)}")
+            print(f"  answered: {short(e['answer'], 200)}")
+        return 0
+    n = journal.clear_thread(args.thread, args.agent)       # clear
+    what = f"agent `{args.agent}` in thread `{args.thread}`" if args.agent else f"thread `{args.thread}`"
+    print(f"forgot {_plural(n, 'exchange')} of {what}; its runs stay in the journal")
     return 0
 
 
@@ -413,6 +446,8 @@ def cmd_show(args) -> int:
     print(f"{run['run_id']}  flow={run['flow']}  status={run['status']}  started={_when(run['created'])}")
     print(f"args:   {short(loads(run['args']), 100)}")
     print(f"engine: ganymede-flow {run['engine_version']}, language {run['language']}")
+    if run.get("thread"):
+        print(f"thread: {run['thread']}")
     if run["error"]:
         print(f"note:   {run['error']}")
     if run["result"]:
@@ -649,6 +684,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--quiet", action="store_true", help="suppress the execution trace")
     r.add_argument("--model", help="override the model for every agent")
     r.add_argument("--no-journal", action="store_true", help="do not persist this run (cannot be resumed)")
+    r.add_argument("--thread", metavar="ID",
+                   help="run in this thread: agents with `memory N per thread` remember its earlier runs")
     journal_opt(r)
     r.set_defaults(fn=cmd_run)
 
@@ -672,8 +709,17 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(fn=cmd_resume)
 
     l = sub.add_parser("runs", help="list runs")
+    l.add_argument("--thread", metavar="ID", help="only the runs of this thread")
     journal_opt(l)
     l.set_defaults(fn=cmd_runs)
+
+    t = sub.add_parser("threads", help="list threads, show what one remembers, or make it forget")
+    t.add_argument("action", nargs="?", default="list", choices=["list", "show", "clear"],
+                   help="list: every thread; show ID: what it remembers; clear ID: forget it (its runs stay)")
+    t.add_argument("thread", nargs="?", metavar="ID")
+    t.add_argument("--agent", help="only this agent's part of the thread")
+    journal_opt(t)
+    t.set_defaults(fn=cmd_threads)
 
     w = sub.add_parser("show", help="show one run and its journal")
     w.add_argument("run_id")

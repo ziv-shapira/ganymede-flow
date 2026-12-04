@@ -49,6 +49,7 @@ Opens a project folder, or a single `.gmd` file, and its journal. Use it as a co
 Runs a flow once and returns its result. Raises `RunFailed` if the run does not finish, including when it
 stops for a person and `auto_approve` is false.
 - `api_key`, `provider`, `mock`, `journal`, `model` and `trace` are passed to `Project`.
+- `thread` starts the run in a thread, as for `Project.run`.
 - Any other keyword arguments are the flow's own arguments, by name.
 
 ## `Project(path=".", *, api_key=None, provider=None, mock=None, journal=None, model=None, trace=False)`
@@ -74,10 +75,13 @@ that sets `temperature` or `thinking` fails with a provider error on a provider 
 
 | Member | Returns | Meaning |
 |---|---|---|
-| `run(flow, *args, file=None, auto_approve=False, **kwargs)` | `RunResult` | Start a run and carry it as far as it goes: a result, a failure, or a pause for a person. Arguments go by position or by name, not both. |
+| `run(flow, *args, file=None, auto_approve=False, thread=None, **kwargs)` | `RunResult` | Start a run and carry it as far as it goes: a result, a failure, or a pause for a person. Arguments go by position or by name, not both. `thread="..."` starts it in a thread, so agents with `memory N per thread` remember earlier runs of that thread; a flow that may call one needs it (`GanymedeUsageError` otherwise). |
 | `resume(run_id, *, approve=None, rerun=False, by="python", reason=None, edit=...)` | `RunResult` | Answer a pending approval or review (`approve=True` / `False`), or continue a run that errored. `reason` explains a rejection: it is recorded, and a `human.review` hands it to the flow. `edit=value` approves a pending `human.review` with a changed value (JSON-shaped: dicts, lists, str, numbers, bool, None); the flow gets `edited(value)`. An edit that does not fit the reviewed value's type raises `GanymedeUsageError` and the run keeps waiting. `rerun=True` re-runs an interrupted, non-idempotent tool call. `by` is recorded as who decided. |
 | `get(run_id)` | `RunResult` | A run's current state, without running anything. |
-| `runs(status=None, limit=50)` | `list[dict]` | Recent runs, newest first. Each dict has `run_id`, `flow`, `status`, `trigger`, `created` (Unix time). |
+| `runs(status=None, limit=50, thread=None)` | `list[dict]` | Recent runs, newest first (only one thread's, with `thread`). Each dict has `run_id`, `flow`, `status`, `trigger`, `created` (Unix time) and `thread` (or `None`). |
+| `threads()` | `list[dict]` | Every thread with runs or memory, most recently used first: `thread`, `runs`, `exchanges`, `agents`, `last` (Unix time). |
+| `thread_memory(thread, agent=None)` | `list[dict]` | What a thread remembers, oldest first (one agent's part, with `agent`): `agent`, `run_id`, `question`, `answer`, `ts`. Each agent is shown only its own last `N`. |
+| `clear_thread(thread, agent=None)` | `int` | Forget what a thread remembers (one agent's part, with `agent`); returns how many exchanges were deleted. Its runs stay. |
 | `check()` | `dict[Path, list[Diagnostic]]` | Every file's diagnostics. Empty lists mean clean. |
 | `flows()` | `list[str]` | Names of the flows in files that check cleanly. |
 | `estimate(flow, *, file=None)` | `dict` | The flow's static worst case: `calls`, `input_tokens`, `output_tokens`, `cost_usd` (`None` without prices) and `seconds`. |

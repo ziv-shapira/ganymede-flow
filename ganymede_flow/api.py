@@ -34,7 +34,7 @@ from .effects import NO_EDIT
 from .errors import GanymedeError, InvalidEdit
 from .estimate import EstimateConfig, Estimator, missing_prices
 from .host import settings_for
-from .journal import Journal, loads
+from .journal import Journal, ThreadError, loads
 from .journal_crypto import DEFAULT_KEY_ENV
 from .modules import Unit, compile_file, compile_stored
 from .parser import parse
@@ -45,7 +45,7 @@ def _parse(source: str):
     return parse(source)
 from .project import Manifest, discover
 from .providers import MockProvider, build_provider
-from .runner import RunOptions, resume_run, start_run
+from .runner import RunOptions, require_thread, resume_run, start_run
 from .trace import Tracer
 from .typeops import TypeEnv, ValidationError
 from .values import to_jsonable
@@ -264,8 +264,13 @@ class Project:
             r.awaiting = {"step": outcome.step, "asking": to_jsonable(outcome.value)}
         return r
 
-    def run(self, flow: str, *args, file: Optional[str] = None, auto_approve: bool = False, **kwargs) -> RunResult:
-        """Start a run and carry it as far as it goes: to a result, a failure, or a pause for a person."""
+    def run(self, flow: str, *args, file: Optional[str] = None, auto_approve: bool = False,
+            thread: Optional[str] = None, **kwargs) -> RunResult:
+        """Start a run and carry it as far as it goes: to a result, a failure, or a pause for a person.
+
+        `thread="..."` starts it in a thread: agents with `memory N per thread` remember what they were asked and
+        answered in earlier runs with the same thread id (a user or conversation id, say). A flow that may call
+        such an agent needs one."""
         entry, decl = self._find(flow, file)
         values = self._args(decl, entry.chk, args, kwargs)
         m = self.manifest
@@ -273,9 +278,13 @@ class Project:
         if absent:
             raise GanymedeUsageError("a budget limits `cost`, but no price is configured for: " + ", ".join(absent)
                                  + ' (add [prices."<model>"] with input and output to ganymede.toml)')
+        try:
+            require_thread(entry.chk, decl, thread)
+        except ThreadError as e:
+            raise GanymedeUsageError(str(e)) from None
         base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
         outcome = start_run(self.journal, entry.chk, decl, values, entry.stored, entry.path, base,
-                            self._provider_now(), self._tracer(), self._opts(auto_yes=auto_approve))
+                            self._provider_now(), self._tracer(), self._opts(auto_yes=auto_approve, thread=thread))
         return self._result(outcome)
 
     def resume(self, run_id: str, *, approve: Optional[bool] = None, rerun: bool = False,
@@ -320,9 +329,25 @@ class Project:
             r.awaiting = {"step": pending["step"], "asking": to_jsonable((loads(pending["input"]) or {}).get("value"))}
         return r
 
-    def runs(self, status: Optional[str] = None, limit: int = 50) -> list:
-        return [{k: r[k] for k in ("run_id", "flow", "status", "trigger", "created")}
-                for r in self.journal.list_runs(status, limit)]
+    def runs(self, status: Optional[str] = None, limit: int = 50, thread: Optional[str] = None) -> list:
+        return [{k: r[k] for k in ("run_id", "flow", "status", "trigger", "created", "thread")}
+                for r in self.journal.list_runs(status, limit, thread)]
+
+    # ---------------------------------------------------------------- threads (`memory N per thread`)
+    def threads(self) -> list:
+        """Every thread in the journal: {thread, runs, exchanges, agents, last}, most recently used first."""
+        return self.journal.list_threads()
+
+    def thread_memory(self, thread: str, agent: Optional[str] = None) -> list:
+        """What a thread remembers, oldest first: {agent, run_id, question, answer, ts} (one agent's, with
+        `agent`). Each agent is shown only its own last N."""
+        return [{k: e[k] for k in ("agent", "run_id", "question", "answer", "ts")}
+                for e in self.journal.thread_exchanges(thread, agent)]
+
+    def clear_thread(self, thread: str, agent: Optional[str] = None) -> int:
+        """Forget what a thread remembers (only `agent`'s part, if given); returns how many exchanges were
+        deleted. Its runs stay in the journal."""
+        return self.journal.clear_thread(thread, agent)
 
     def estimate(self, flow: str, *, file: Optional[str] = None) -> dict:
         """The flow's static worst case (see `gmd estimate`): calls, tokens, cost in USD (None if a model has no

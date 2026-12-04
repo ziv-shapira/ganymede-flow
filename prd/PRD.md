@@ -163,6 +163,7 @@ the tool*, not left to discipline:
 | R-AGT-8 | Prompt caching: Ganymede asks the provider to cache the tools, system prompt and conversation so far, for models priced with both `cache_read` and `cache_write` in `[prices]` or with no price; a model priced with only `input` and `output` is not cached. Cached input is priced with the cache prices, else as input (never lower). The pre-call budget check and `gmd estimate` price every input token at the dearer of `input` and `cache_write`. | Built |
 | R-AGT-9 | An agent's `tools [...]` may list agents and flows. The model sees each as a tool (input: its parameters); arguments are checked against them, limits included (a misfit goes back to the model as `invalid_arguments`); the result goes back as text or JSON. A callee's `uses` / `grants` must be within the agent's `uses`, scopes included (E031); reaching itself through `tools` is E066; a memory agent reachable from `par` this way is E084. What `try` would catch goes back to the model as a tool error; breaches, provider errors and capability violations stop the run. Callee spend counts toward the agent's and enclosing budgets, and `gmd estimate` adds `tools_per_round` calls of the dearest callee per model call. A callee flow may suspend for a person; the agent continues from its checkpoint. Callee steps are journaled under the tool call (`step.sub.n`) and replay by structure; a replayed agent step re-counts its callees' spend. No journal format change. | Built |
 | R-AGT-10 | A text after a tool's, agent's or flow's return type, or after a parameter's type, describes it to a model that may call it (the tool's `description`, the parameter's JSON Schema `description`). | Built |
+| R-AGT-11 | `memory N per thread` keeps an agent's last N questions and answers across every run started with the same thread id (printable text, 1 to 200 characters). A flow that may call such an agent, through flows and `tools` too, is refused without a thread before a run is created. A run sees the thread as it stood when it started, plus its own calls, so a resume sees the same; runs of one thread may overlap. Memory is per agent name. `per` and `thread` are keywords; E084 and E085 apply. | Built |
 
 ### 5.4 Tools and sandbox — spec: [security.md](../docs/security.md)
 
@@ -202,6 +203,7 @@ the tool*, not left to discipline:
 | R-RUN-9 | With a journal key in the environment (`GANYMEDE_JOURNAL_KEY`, or the variable `[run] journal_key_env` names), every content value the journal writes is encrypted with AES-256-GCM, bound to its run, step and column, and replay hashes are keyed. Run ids, flows, statuses and times stay readable. Runs written before stay readable; `gmd journal encrypt` encrypts them; `gmd journal keygen` makes a key. A missing, short or wrong key, or a missing `cryptography` package (`ganymede-flow[encrypt]`), is a clear error. No journal format change. | Shipped 0.12.0 |
 | R-RUN-10 | `gmd journal rekey` re-encrypts a whole journal under the key in `GANYMEDE_JOURNAL_KEY`, opening it with the one in `GANYMEDE_JOURNAL_KEY_OLD` (the configured variable plus `_OLD`), and rebuilds the keyed replay hashes, in one transaction: a value neither key opens changes nothing. Plain runs are encrypted on the way; the same key twice is refused. `encrypt` and `rekey` then `VACUUM` the file so old contents do not stay in its free pages. | Shipped 0.13.0 |
 | R-RUN-11 | With a journal key, a run is resumed (or approved) only when every content value in it is sealed and every replay hash keyed, so a value put into the file by someone without the key is never replayed; a run from before the key was set resumes after `gmd journal encrypt`. Security review of 2026-12-03, finding 14. | Shipped 0.14.0 |
+| R-RUN-12 | Journal format 2 keeps thread memory (R-AGT-11): each run's `thread` and `thread_upto`, and a `thread_memory` table with one row per finished call of a `per thread` agent, added once per step (replay adds a row only if it is missing). With a key, questions and answers are sealed and bound to their thread, run and step; a plain row is refused rather than given to a model; `encrypt` and `rekey` cover the table. Clearing a thread deletes its rows and `VACUUM`s the file. Format 1 files migrate forward with their runs (tested on a real format 1 file). | Built |
 
 ### 5.7 Command line (`gmd`)
 
@@ -211,6 +213,7 @@ the tool*, not left to discipline:
 | R-CLI-2 | `gmd doctor` reports what is set up, what is missing and how to fix it (Python, API key, models, journal, every `.gmd` file and its tools). | Shipped 0.8.0 |
 | R-CLI-3 | `python -m ganymede_flow_cli` works as an alternative to `gmd`. | Shipped 0.8.0 |
 | R-CLI-4 | `gmd journal keygen` prints a new journal key; `gmd journal encrypt` encrypts the runs a journal still holds in plain text (R-RUN-9). | Shipped 0.12.0 |
+| R-CLI-5 | `gmd run --thread ID` starts a run in a thread; `gmd runs --thread ID` lists a thread's runs; `gmd threads` lists threads, `gmd threads show ID` shows what one remembers, `gmd threads clear ID [--agent NAME]` forgets it (R-AGT-11). | Built |
 
 ### 5.8 HTTP server (`gmd serve`) — spec: [http-api.md](../docs/http-api.md)
 
@@ -226,6 +229,7 @@ the tool*, not left to discipline:
 | R-SRV-8 | The approver token sees a run only while it waits for an approval, and then only its id, flow, status, times and `awaiting` (never arguments, result, error, file or steps); to it any other run, in `GET` and `approve` alike, is the same `404 unknown_run` as one that does not exist. Narrows R-SRV-2. HTTP API stays version 1 (no users yet). | Shipped 0.14.0 |
 | R-SRV-9 | A `signature = "body"` hook uses its signature as the idempotency key, with no time limit, so a body is run once whatever unsigned delivery id comes with it; senders that mean to send one body twice use `timestamped`. Replaces the delivery-id keys of R-SRV-3's body-only mode. | Shipped 0.14.0 |
 | R-SRV-10 | When no admin token is set, `gmd serve` writes the one it generates to `.ganymede/admin-token` (0600 on POSIX), removed on shutdown, and never prints it. | Shipped 0.14.0 |
+| R-SRV-11 | `POST /runs` takes an optional `thread` (`400 bad_thread` when it is invalid, or missing for a flow that needs one); run summaries and `GET /runs?thread=` carry it. Admin-only `GET /threads`, `GET /threads/{id}` and `DELETE /threads/{id}` (with `?agent=`) list, show and clear threads. `gmd serve` refuses to start with a hook or schedule on a flow that needs a thread. Additive: HTTP API stays version 1. | Built |
 
 ### 5.9 Python API — spec: [python-api.md](../docs/python-api.md)
 
@@ -236,6 +240,7 @@ the tool*, not left to discipline:
 | R-PY-3 | The engine package depends only on `lark` and never imports the CLI (enforced by test). | Shipped 0.8.0 |
 | R-PY-4 | The public API is exactly `ganymede_flow.__all__`; everything else is internal. | Shipped 0.8.0 |
 | R-PY-5 | `Project.resume(..., reason=None)` passes a rejection's reason. | Shipped 0.9.0 |
+| R-PY-6 | `Project.run(..., thread=None)` starts a run in a thread (`GanymedeUsageError` when it is invalid or missing but needed); `runs(thread=)`, `threads()`, `thread_memory(thread, agent=None)` and `clear_thread(thread, agent=None)` (R-AGT-11). | Built |
 
 ### 5.10 Editor support
 
@@ -308,7 +313,9 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~Fixes for the 2026-12-03 security review~~ | Shipped 0.14.0 | Moved to §5 (R-TOOL-7, R-RUN-11); finding 16 was a documentation fix. |
 | ~~P-6~~ Per-agent model settings, providers and prompt caching | Built | Retired; moved to §5 (R-AGT-6 to R-AGT-8, R-CHK-16); see the decisions below. |
 | ~~P-7~~ Agents and flows as tools, and tool descriptions | Built | Retired; moved to §5 (R-AGT-9, R-AGT-10); see the decisions below. |
-| P-8 Memory that lasts across runs (threads) | Proposed | Sketch below. Conversational agents need memory keyed by a thread, not one run. Likely journal format 2. |
+| ~~P-8~~ Memory that lasts across runs (threads) | Built | Retired; moved to §5 (R-AGT-11, R-RUN-12, R-CLI-5, R-SRV-11, R-PY-6); see the decisions below. Journal format 2. |
+| Forget idle threads after a time (`[run] thread_ttl`) | Proposed | Left out of P-8: threads are cleared on demand. Threads hold personal data, so expiry is worth adding. |
+| Typed key-value state per thread | Proposed | Beyond conversation memory: facts a flow reads and writes for a thread. A possible follow-up to P-8. |
 | P-9 Waiting for input, events and time; cancelling runs | Proposed | Sketch below. `human.ask`, `event.wait`, `time.sleep`, and `cancel` in the CLI, HTTP and Python. |
 | P-10 Tests, input-matched mocks and evals | Proposed | Sketch below. Typed `test` declarations checked like flows; `gmd test`; `gmd eval` over a dataset. |
 | P-11 Prompt authoring: multiline text, prompt files and templates | Proposed | Sketch below. Real prompts are long; today they are one string with `\n` escapes. |
@@ -316,7 +323,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 ### Proposal sketches
 
 These came from asking what Ganymede lacks for an expert to write agentic flows in it rather than in Python or
-LangGraph. P-6 to P-11 cover the patterns that could not be written (P-6 and P-7 are built: see their
+LangGraph. P-6 to P-11 cover the patterns that could not be written (P-6, P-7 and P-8 are built: see their
 decisions below);
 smaller gaps (a standard library of
 pure helpers, `Option` and `Map` types, namespaced imports, approval of single tool calls inside an agent,
@@ -328,44 +335,6 @@ Every sketch keeps the existing guarantees: the checker still proves capabilitie
 still shows a worst case, and a resumed run still replays rather than re-runs. New keywords would be a break
 in language version 1, taken while there are no users and noted in the CHANGELOG, as for `try`, `with` and
 `memory`.
-
-#### P-8 Memory that lasts across runs (threads)
-
-**Problem.** `memory N` lasts for one run (R-AGT-5). A support assistant, a chat agent or anything that talks
-to the same person over days must rebuild context in host code and pass it in as text.
-
-**Sketch.**
-
-```
-agent assistant(message: Text) -> Text
-  memory 30 per thread
-  { "{message}" }
-```
-
-```
-gmd run src/main.gmd chat "Where is my order?" --thread customer-1842
-POST /runs  {"flow": "chat", "args": {...}, "thread": "customer-1842"}
-project.run("chat", "Where is my order?", thread="customer-1842")
-```
-
-- `per thread` keeps the agent's last N exchanges across every run started with the same thread id. Without
-  it, `memory N` keeps its meaning. A run that calls a `per thread` agent without a thread id fails before it
-  starts. `per` becomes a keyword.
-- Exchanges are stored in the journal by (thread, agent), encrypted like other content when a key is set
-  (R-RUN-9). A run records which exchanges it started from, so a resumed run rebuilds exactly the memory it
-  had, even if the thread moved on.
-- Two runs on one thread at the same time would race. The second waits until the first finishes or
-  suspends (HTTP `409 thread_busy` if asked not to wait).
-- `gmd thread list | show | clear`, and `[run] thread_ttl` to forget idle threads, since threads are personal
-  data that outlive runs.
-- `gmd estimate` already counts N exchanges per call (R-AGT-5); nothing changes there.
-
-**Compatibility.** Additive syntax, but `per` becomes a keyword (a v1 break). Journal format 2 (a new table),
-migrated forward as R-RUN-5 requires. HTTP and Python gain an optional `thread`.
-
-**Open questions.** Should a suspended run hold the thread? This sketch says no, so a person can keep chatting
-while an approval waits; the cost is that a resumed run's later turns may land after newer ones. A typed
-key-value store per thread (beyond conversation) is a possible follow-up.
 
 #### P-9 Waiting for input, events and time; cancelling runs
 
@@ -501,6 +470,32 @@ files travel with the sources.
 
 **Open questions.** Allow `{match t.urgency}{urgent}...{end}` on variants in templates, or only `Bool`s? A way
 to write a literal `{for` in a prompt (`{{`)?
+
+### Decisions taken for P-8 (retired; now R-AGT-11, R-RUN-12, R-CLI-5, R-SRV-11, R-PY-6)
+
+- **`memory N per thread`, as sketched.** `per thread` is a clause on `memory`, so `memory N` keeps its meaning.
+  Both `per` and `thread` became keywords (a v1 break, noted in the CHANGELOG), which keeps the grammar plain.
+  A thread id is printable text of 1 to 200 characters chosen by the caller.
+- **A thread is needed before a run exists.** The checker's reachability (the one E084 uses, through flows and
+  agents' `tools`) says whether a flow may call a `per thread` agent; if so, a run with no thread is refused
+  before it is created: a usage error in Python, `400 bad_thread` over HTTP, and `gmd serve` will not start
+  with a hook or schedule on such a flow, since those carry no thread.
+- **No locking; a run sees a snapshot.** The sketch had a second run wait for the first (`409 thread_busy`).
+  Instead, a run records the thread's last sequence number when it starts (`thread_upto`) and is shown only
+  exchanges up to it, plus its own calls, which are rebuilt from its steps on resume. That settles the open
+  question: a suspended run does not hold the thread, a person can keep talking while an approval waits, and
+  a resumed run still sees exactly what it saw. The cost, as the sketch said, is that a resumed run's later
+  exchanges land after newer ones in the thread. Overlapping runs each add their exchanges as calls finish.
+- **Stored per step, once.** Each finished call of a `per thread` agent adds a row keyed by (run, step), in one
+  statement that takes the next sequence number, so two processes cannot collide and a replay adds nothing
+  (or adds the row an earlier session stopped before writing). All rows are kept, not just the last N: an
+  agent's N may differ between source versions, and pruning would change what a waiting run is shown.
+- **Encrypted like the rest of the journal**, bound to thread, run and step, so a row moved to another thread
+  fails to open. With a key, a plain row is refused rather than shown to a model, in line with R-RUN-11.
+- **Clearing is explicit.** `gmd threads clear`, `clear_thread()` and `DELETE /threads/{id}` delete a thread's
+  memory (or one agent's) and `VACUUM` the file; the runs stay. `[run] thread_ttl` was left for later (§9).
+- **Memory is per agent name**, across the flows of a project: two flows calling one agent in a thread share it.
+- **Nothing changes for estimates**: `gmd estimate` already counts N exchanges per call.
 
 ### Decisions taken for P-7 (retired; now R-AGT-9, R-AGT-10)
 
@@ -745,3 +740,4 @@ to write a literal `{for` in a prompt (`{{`)?
 | 2026-12-04 | Built P-6: R-AGT-6 to R-AGT-8 and R-CHK-16 added as Built, the P-6 sketch replaced by the decisions taken. |
 | 2026-12-04 | Added R-LANG-25 (a `ganymede.toml` with a UTF-8 BOM loads), Built. |
 | 2026-12-04 | Built P-7: R-AGT-9 and R-AGT-10 added as Built, the P-7 sketch replaced by the decisions taken. |
+| 2026-12-04 | Built P-8: R-AGT-11, R-RUN-12, R-CLI-5, R-SRV-11 and R-PY-6 added as Built, the P-8 sketch replaced by the decisions taken (no thread locking: runs see a snapshot). Thread expiry and per-thread state added to §9 as proposals. |

@@ -119,6 +119,7 @@ class AgentDecl:
     memory: Optional[int] = None       # `memory N`: earlier questions and answers in this run it sees, at most N
     settings: list = field(default_factory=list)   # [Setting] from `with { ... }`, in the order written
     doc: Optional[str] = None          # what a model that may call this agent (`tools [...]`) is told it does
+    per_thread: bool = False           # `memory N per thread`: the N are kept across the runs of one thread
 
 
 @dataclass

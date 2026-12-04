@@ -39,7 +39,8 @@ flow triage(message: Text) -> Text
 - **Precise types.** Limits such as `Text max 280`, `Int in 1..5` or `Text matching "^[A-Z]+$"`, and
   descriptions on fields, go to the model with the schema and are checked at run time.
 - **Agents that remember.** `memory 10` lets an agent see its last 10 questions and answers in a run;
-  without it, every call starts fresh.
+  `memory 30 per thread` keeps them across every run of a conversation (`--thread ID`). Without it, every call
+  starts fresh.
 - **Agents that delegate.** `tools [researcher, deep_dive]` lets a model hand work to other agents and flows,
   with their authority checked to be narrower, their spend inside the caller's budget, and their steps journaled.
 - **Tuned per agent, any provider.** `with { max_tokens: 800, temperature: 0.0, system: "..." }` sets how each
@@ -123,6 +124,7 @@ If the run stops at `human.approve`, answer at the console, or later with `gmd r
 | `gmd estimate` | Show a flow's worst case before running it. |
 | `gmd run` / `gmd resume` | Start a run; continue one that paused or stopped. |
 | `gmd runs` / `gmd show` | List runs; show one step by step. |
+| `gmd threads` | List threads; show what one remembers (`show ID`); forget it (`clear ID`). |
 | `gmd journal keygen` / `encrypt` / `rekey` | Make a key for encrypting the journal (`GANYMEDE_JOURNAL_KEY`); encrypt runs written before it was set; change the key. |
 | `gmd serve` | Serve a project over HTTP. |
 | `gmd lsp` | Run the language server (used by editors). |

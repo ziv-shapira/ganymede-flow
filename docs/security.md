@@ -61,11 +61,12 @@ what it says. But each is a place where a stronger guarantee could be wrongly as
    delivery id comes with it. The price is that two identical bodies are one run; a sender that means to send
    the same body twice should use the default `timestamped` mode. Someone who captures a delivery can still
    read it, so use this mode behind TLS.
-6. **The journal holds everything a run handled**: arguments, results, model conversations and tool inputs.
-   Unless you set a journal key, that is plain text, created with your default file permissions. With
-   `GANYMEDE_JOURNAL_KEY` set it is encrypted ([journal.md § Encryption](journal.md#encryption)). Still
-   readable: run ids, flow names, statuses and times, step names and kinds (so tool and agent names), file
-   paths, token counts and costs. The key protects a journal file that is copied or stolen, not one read by a
+6. **The journal holds everything a run handled**: arguments, results, model conversations and tool inputs,
+   and what `memory N per thread` agents remember across runs, which stays until it is cleared
+   (`gmd threads clear`). Unless you set a journal key, that is plain text, created with your default file
+   permissions. With `GANYMEDE_JOURNAL_KEY` set it is encrypted ([journal.md § Encryption](journal.md#encryption)).
+   Still readable: run ids, thread ids, flow names, statuses and times, step names and kinds (so tool and agent
+   names), file paths, token counts and costs. The key protects a journal file that is copied or stolen, not one read by a
    process that has the key. Someone who can write the file but has no key can still delete runs, though no
    longer slip in values a resume would replay. Either way, treat `.ganymede/` as sensitive.
 7. **The approver token sees the value it is asked to approve.** Since 0.14.0 that is all it sees: a run

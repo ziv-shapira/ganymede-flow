@@ -1,7 +1,9 @@
 """Journal of a run, stored in SQLite (stdlib, zero setup).
 
-Two tables:
-  runs     one row per run: pinned source, arguments, status, result
+Tables:
+  runs     one row per run: pinned source, arguments, status, result; its thread, if it was started in one
+  thread_memory  the questions and answers of `memory N per thread` agents, kept across a thread's runs
+  triggers idempotency keys
   journal  one row per effect.
            `step` is a path string naming a top-level effect by its position in the program:
                "0", "1", "2"      sequential effects, in execution order
@@ -18,7 +20,7 @@ Encryption (journal_crypto.py): given a key, the content columns (RUN_CONTENT, S
 are written and opened as they are read, so everything above this class sees plain values either way.
 
 Format versions (docs/journal.md): the file's format number is SQLite's `PRAGMA user_version`. Format 1 is
-the first. Opening a journal brings an older format up to JOURNAL_FORMAT, after copying the file to
+the first; format 2 added thread memory. Opening a journal brings an older format up to JOURNAL_FORMAT, after copying the file to
 `<name>.format<N>.bak`; a newer format, or an SQLite file with no format number, is refused without touching
 the file. Each run also records the engine version and the language version it was started with.
 """
@@ -38,16 +40,28 @@ from .errors import GanymedeError
 from .journal_crypto import DEFAULT_KEY_ENV, HMAC_PREFIX, JournalKeyError, Sealer, is_sealed, no_key_error
 from .values import decode, encode
 
-JOURNAL_FORMAT = 1                     # bump with a new entry in MIGRATIONS whenever SCHEMA or replay changes
+JOURNAL_FORMAT = 2                     # bump with a new entry in MIGRATIONS whenever SCHEMA or replay changes
 RUN_CONTENT = ("args", "source", "result", "error")                 # sealed when the journal has a key
 STEP_CONTENT = ("input", "output", "error", "convo", "result")
+THREAD_CONTENT = ("question", "answer")
+MAX_THREAD_ID = 200
+
+# Format 2 added `thread_memory` and the runs' `thread` and `thread_upto` columns (`memory N per thread`).
+THREAD_SCHEMA = """
+CREATE TABLE IF NOT EXISTS thread_memory (
+    thread TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL, run_id TEXT NOT NULL, step TEXT NOT NULL,
+    question TEXT NOT NULL, answer TEXT NOT NULL, ts REAL NOT NULL,
+    PRIMARY KEY (thread, seq), UNIQUE (run_id, step)
+);
+CREATE INDEX IF NOT EXISTS thread_memory_agent ON thread_memory (thread, agent, seq)
+"""
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     run_id TEXT PRIMARY KEY, flow TEXT NOT NULL, args TEXT NOT NULL,
     source TEXT NOT NULL, source_hash TEXT NOT NULL, file_path TEXT, base_dirs TEXT NOT NULL,
     status TEXT NOT NULL, result TEXT, error TEXT, created REAL NOT NULL, updated REAL NOT NULL,
-    trigger TEXT, engine_version TEXT, language TEXT
+    trigger TEXT, engine_version TEXT, language TEXT, thread TEXT, thread_upto INTEGER
 );
 CREATE TABLE IF NOT EXISTS triggers (
     key TEXT PRIMARY KEY, run_id TEXT NOT NULL, created REAL NOT NULL
@@ -60,20 +74,44 @@ CREATE TABLE IF NOT EXISTS journal (
     convo TEXT, call_id TEXT, result TEXT, cost INTEGER DEFAULT 0,
     PRIMARY KEY (run_id, step, sub)
 );
-"""
+""" + ";" + THREAD_SCHEMA
+
 
 class JournalFormatError(GanymedeError):
     """The journal file uses a format this version of ganymede-flow cannot read."""
+
+
+class ThreadError(GanymedeError):
+    """A thread id that cannot be used, or a run that needs one and was not given one."""
+
+
+def check_thread_id(thread: Optional[str]) -> Optional[str]:
+    """A thread id is printable text of 1 to MAX_THREAD_ID characters, chosen by the caller (a user or
+    conversation id, say). It is stored readable, like a run id, even when the journal is encrypted."""
+    if thread is None:
+        return None
+    if not isinstance(thread, str) or not thread.strip() or len(thread) > MAX_THREAD_ID \
+            or not thread.isprintable():
+        raise ThreadError(f"a thread id must be printable text of 1 to {MAX_THREAD_ID} characters, not {thread!r}")
+    return thread
 
 
 def _statements(script: str) -> list:
     return [s.strip() for s in script.split(";") if s.strip()]
 
 
+def _to_format_2(db) -> None:
+    """Format 2: memory kept across the runs of a thread. Older runs have no thread; nothing is lost."""
+    db.execute("ALTER TABLE runs ADD COLUMN thread TEXT")
+    db.execute("ALTER TABLE runs ADD COLUMN thread_upto INTEGER")
+    for s in _statements(THREAD_SCHEMA):
+        db.execute(s)
+
+
 # MIGRATIONS[n] takes a format n-1 journal to format n, given the open connection, inside the upgrade's
-# transaction. Format 1 is the first released format, so there are none yet. When SCHEMA or replay changes:
-# bump JOURNAL_FORMAT, add MIGRATIONS[JOURNAL_FORMAT], and keep every entry (a journal may skip versions).
-MIGRATIONS: dict = {}
+# transaction. When SCHEMA or replay changes: bump JOURNAL_FORMAT, add MIGRATIONS[JOURNAL_FORMAT], and keep
+# every entry (a journal may skip versions).
+MIGRATIONS: dict = {2: _to_format_2}
 assert sorted(MIGRATIONS) == list(range(2, JOURNAL_FORMAT + 1)), "every format after 1 needs a migration"
 
 
@@ -131,6 +169,11 @@ def _run_at(run_id, column) -> str:
 
 def _step_at(run_id, step, sub, column) -> str:
     return f"run {run_id}|{step}|{sub}|{column}"
+
+
+def _thread_at(thread, run_id, step, column) -> str:
+    """Bound to the thread too: an exchange moved to another thread fails to open."""
+    return f"run {run_id}|{step}|thread {thread}|{column}"
 
 
 class Journal:
@@ -280,6 +323,9 @@ class Journal:
                 "SELECT run_id FROM runs WHERE " + " OR ".join(f"{c} LIKE 'gmd-enc1:%'" for c in RUN_CONTENT))}
             ids |= {r[0] for r in self.db.execute(
                 "SELECT run_id FROM journal WHERE " + " OR ".join(f"{c} LIKE 'gmd-enc1:%'" for c in STEP_CONTENT))}
+            ids |= {r[0] for r in self.db.execute(
+                "SELECT run_id FROM thread_memory WHERE " + " OR ".join(
+                    f"{c} LIKE 'gmd-enc1:%'" for c in THREAD_CONTENT))}
         return len(ids)
 
     def encrypt_all(self) -> int:
@@ -349,6 +395,11 @@ class Journal:
                 self.db.execute(f"UPDATE journal SET {', '.join(f'{c}=?' for c in STEP_CONTENT)}, input_hash=? "
                                 f"WHERE run_id=? AND step=? AND sub=?",
                                 (*(v for _, v in out.values()), h, r["run_id"], r["step"], r["sub"]))
+            for r in self.db.execute("SELECT * FROM thread_memory").fetchall():
+                r = dict(r)
+                out = {c: fresh(r[c], _thread_at(r["thread"], r["run_id"], r["step"], c)) for c in THREAD_CONTENT}
+                self.db.execute("UPDATE thread_memory SET question=?, answer=? WHERE thread=? AND seq=?",
+                                (out["question"][1], out["answer"][1], r["thread"], r["seq"]))
         with self._lock:
             self.db.execute("VACUUM")
         return tuple(counts)
@@ -363,18 +414,28 @@ class Journal:
 
     # ---------------- runs ----------------
     def create_run(self, run_id, flow, args, source, file_path, base_dirs, trigger: str = "cli",
-                   language: str = "1") -> None:
+                   language: str = "1", thread: Optional[str] = None) -> None:
         """`trigger` records what started the run: cli, api, hook:<name>, schedule:<name>, recovery.
-        The engine version and the source's language version are recorded so a later resume can check them."""
+        The engine version and the source's language version are recorded so a later resume can check them.
+        A run in a `thread` also records how far that thread's memory went when it started (`thread_upto`): what
+        it remembers from earlier runs stays the same when it is resumed, whatever other runs add meanwhile."""
         from . import __version__
+        check_thread_id(thread)
         now = time.time()
-        self._exec("INSERT INTO runs (run_id, flow, args, source, source_hash, file_path, base_dirs, status, result,"
-                   " error, created, updated, trigger, engine_version, language) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                   (run_id, flow, self._seal(dumps(args), _run_at(run_id, "args")),
-                    self._seal(source, _run_at(run_id, "source")),
-                    self._key_hash_source(hashlib.sha256(source.encode("utf-8")).hexdigest()),
-                    file_path, json.dumps([str(d) for d in base_dirs]), "running", None, None, now, now, trigger,
-                    __version__, language))
+        with self._lock, self.db:
+            upto = None
+            if thread is not None:
+                upto = self.db.execute("SELECT COALESCE(MAX(seq), 0) FROM thread_memory WHERE thread=?",
+                                       (thread,)).fetchone()[0]
+            self.db.execute(
+                "INSERT INTO runs (run_id, flow, args, source, source_hash, file_path, base_dirs, status, result,"
+                " error, created, updated, trigger, engine_version, language, thread, thread_upto)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (run_id, flow, self._seal(dumps(args), _run_at(run_id, "args")),
+                 self._seal(source, _run_at(run_id, "source")),
+                 self._key_hash_source(hashlib.sha256(source.encode("utf-8")).hexdigest()),
+                 file_path, json.dumps([str(d) for d in base_dirs]), "running", None, None, now, now, trigger,
+                 __version__, language, thread, upto))
 
     def get_run(self, run_id) -> Optional[dict]:
         return self._one("SELECT * FROM runs WHERE run_id=?", (run_id,))
@@ -384,12 +445,14 @@ class Journal:
                    (status, self._seal(None if result is None else dumps(result), _run_at(run_id, "result")),
                     self._seal(error, _run_at(run_id, "error")), time.time(), run_id))
 
-    def list_runs(self, status: Optional[str] = None, limit: Optional[int] = None) -> list:
-        sql = "SELECT run_id, flow, status, created, updated, file_path, trigger FROM runs"
+    def list_runs(self, status: Optional[str] = None, limit: Optional[int] = None,
+                  thread: Optional[str] = None) -> list:
+        sql = "SELECT run_id, flow, status, created, updated, file_path, trigger, thread FROM runs"
         params: list = []
-        if status:
-            sql += " WHERE status=?"
-            params.append(status)
+        where = [(c, v) for c, v in (("status", status), ("thread", thread)) if v]
+        if where:
+            sql += " WHERE " + " AND ".join(f"{c}=?" for c, _ in where)
+            params += [v for _, v in where]
         sql += " ORDER BY created DESC"
         if limit:
             sql += " LIMIT ?"
@@ -529,3 +592,82 @@ class Journal:
                     self._seal(None if ok else text, _step_at(run_id, step, sub, "error")),
                     self._seal(json.dumps(block, ensure_ascii=False), _step_at(run_id, step, sub, "result")),
                     duration_ms, time.time(), run_id, str(step), sub))
+
+    # ---------------- thread memory (`memory N per thread`) ----------------
+    def add_exchange(self, thread, agent, run_id, step, question: str, answer: str) -> None:
+        """Keep a finished call's question and answer in its thread. Once per step: a replay of the same step (a
+        resumed run) adds nothing, and one whose earlier session stopped before this was written adds it now."""
+        # One statement, so two processes adding to the same thread cannot take the same `seq`.
+        self._exec("INSERT OR IGNORE INTO thread_memory (thread, agent, seq, run_id, step, question, answer, ts)"
+                   " SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ? FROM thread_memory WHERE thread=?",
+                   (thread, agent, run_id, str(step),
+                    self._seal(question, _thread_at(thread, run_id, step, "question")),
+                    self._seal(answer, _thread_at(thread, run_id, step, "answer")), time.time(), thread))
+
+    def _open_exchange(self, r: dict) -> dict:
+        """With a key, a plain exchange is refused rather than shown to a model: nobody can vouch for it."""
+        for c in THREAD_CONTENT:
+            if is_sealed(r[c]):
+                if self.sealer is None:
+                    raise no_key_error(r["run_id"], self.key_env)
+                r[c] = self.sealer.open(r[c], _thread_at(r["thread"], r["run_id"], r["step"], c))
+            elif self.sealer is not None:
+                raise JournalKeyError(
+                    f"thread `{r['thread']}` holds memory that is not encrypted, so it is not given to a model: a "
+                    f"plain value cannot show whether the journal file was changed. If it was written before the "
+                    f"journal key was set, run `gmd journal encrypt`.")
+        return r
+
+    def thread_history(self, thread, agent, upto: Optional[int], n: int) -> list:
+        """The last `n` (question, answer) pairs of `agent` in `thread`, oldest first, among those written before
+        `upto` (the run's starting point; None for all)."""
+        sql, params = "SELECT * FROM thread_memory WHERE thread=? AND agent=?", [thread, agent]
+        if upto is not None:
+            sql += " AND seq<=?"
+            params.append(upto)
+        with self._lock:
+            rows = [dict(r) for r in self.db.execute(sql + " ORDER BY seq DESC LIMIT ?", (*params, int(n)))]
+        return [(r["question"], r["answer"]) for r in map(self._open_exchange, reversed(rows))]
+
+    def thread_exchanges(self, thread, agent: Optional[str] = None) -> list:
+        """Everything a thread remembers, oldest first: {agent, seq, run_id, step, question, answer, ts}."""
+        sql, params = "SELECT * FROM thread_memory WHERE thread=?", [thread]
+        if agent:
+            sql += " AND agent=?"
+            params.append(agent)
+        with self._lock:
+            rows = [dict(r) for r in self.db.execute(sql + " ORDER BY seq", params)]
+        return [self._open_exchange(r) for r in rows]
+
+    def list_threads(self) -> list:
+        """Every thread that has runs or memory: {thread, runs, exchanges, agents, last}, most recent first.
+        Needs no key: thread ids, counts and times are not encrypted."""
+        out: dict = {}
+        with self._lock:
+            for t, runs, last in self.db.execute(
+                    "SELECT thread, COUNT(*), MAX(updated) FROM runs WHERE thread IS NOT NULL GROUP BY thread"):
+                out[t] = {"thread": t, "runs": runs, "exchanges": 0, "agents": [], "last": last}
+            for t, agent, n, last in self.db.execute(
+                    "SELECT thread, agent, COUNT(*), MAX(ts) FROM thread_memory GROUP BY thread, agent"):
+                e = out.setdefault(t, {"thread": t, "runs": 0, "exchanges": 0, "agents": [], "last": last})
+                e["exchanges"] += n
+                e["agents"].append(agent)
+                e["last"] = max(e["last"] or 0, last)
+        for e in out.values():
+            e["agents"].sort()
+        return sorted(out.values(), key=lambda e: -(e["last"] or 0))
+
+    def clear_thread(self, thread, agent: Optional[str] = None) -> int:
+        """Forget what a thread remembers (one agent's part, with `agent`): returns how many exchanges were
+        deleted. Runs keep their record, steps included; only the memory later runs would see goes. The file is
+        rebuilt (VACUUM) so the deleted text does not stay in its free space."""
+        sql, params = "DELETE FROM thread_memory WHERE thread=?", [thread]
+        if agent:
+            sql += " AND agent=?"
+            params.append(agent)
+        with self._lock, self.db:
+            n = self.db.execute(sql, params).rowcount
+        if n:
+            with self._lock:
+                self.db.execute("VACUUM")
+        return n

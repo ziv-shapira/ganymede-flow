@@ -16,8 +16,11 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 ## 0.15.0 - unreleased
 
 New in language version 1, with nothing removed: a program that checked clean before still does and means the
-same. The journal format (1) and the HTTP API (1) are unchanged. In the Python API, a custom `provider=` keeps
-working; it is offered new optional keywords only if its `complete()` accepts them.
+same, except that `per` and `thread` are now keywords, so a `.gmd` file that uses either as a name must rename it.
+**The journal format is now 2**: a format 1 journal is upgraded the first time this version opens it, after a
+copy is saved as `journal.db.format1.bak`, and an older `gmd` cannot open it afterwards. Runs started before
+resume as they were. The HTTP API (1) is unchanged; its additions are optional. In the Python API, a custom
+`provider=` keeps working; it is offered new optional keywords only if its `complete()` accepts them.
 
 - **Settings for each agent**: `with { max_tokens: 800, rounds: 2, retries: 0, temperature: 0.0, thinking: 8k,
   system: "..." }` on an agent sets how its model calls are made. Before, every agent shared `[run] max_tokens`
@@ -48,6 +51,14 @@ working; it is offered new optional keywords only if its `complete()` accepts th
   parameter's type, is what the model is told it does:
   `tool fs.read(path: Text "A path in the project") -> Text "Reads a text file." needs [...] = ...`. Before,
   every tool was described to the model only as "Host tool `name`".
+- **Memory that lasts across runs**: `memory 30 per thread` on an agent keeps its last 30 questions and answers
+  across every run started with the same thread id: `gmd run --thread ID`, `app.run(..., thread="ID")` in
+  Python, or `"thread"` in `POST /runs`. Use a user or conversation id, and a chat assistant picks up where the
+  last run left off. A flow that may call such an agent needs a thread, and a run sees the thread as it was when
+  it started, so a resumed run remembers the same things. The memory is kept in the journal (encrypted with it)
+  until you clear it: `gmd threads`, `gmd threads show ID` and `gmd threads clear ID`, with the same in Python
+  (`threads()`, `thread_memory()`, `clear_thread()`) and over HTTP (`GET /threads`, `GET` and `DELETE
+  /threads/{id}`). `gmd runs --thread ID` lists a thread's runs.
 - **Windows**: a `ganymede.toml` saved with a UTF-8 byte-order mark (as PowerShell 5.1's
   `Set-Content -Encoding utf8` and older Notepad write it) no longer fails with "invalid TOML" on line 1. A
   manifest that is not UTF-8 at all now gets a clear message instead of a Python error.

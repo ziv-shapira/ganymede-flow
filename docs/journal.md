@@ -8,8 +8,13 @@ journal must keep working across upgrades. This page says what is promised.
 ## Format numbers
 
 - The journal's format is a whole number stored in the file itself (SQLite's `PRAGMA user_version`). The
-  current format is **1**, the first. `gmd doctor` shows it, e.g.
-  `journal .ganymede/journal.db (format 1): 3 run(s)`.
+  current format is **2**. `gmd doctor` shows it, e.g.
+  `journal .ganymede/journal.db (format 2): 3 run(s)`.
+
+| Format | First written by | What changed |
+|---|---|---|
+| 1 | 0.8.0 | The first. |
+| 2 | 0.15.0 | Thread memory (`memory N per thread`): a `thread_memory` table, and each run's `thread` and `thread_upto`. A format 1 file is upgraded on first open; its runs have no thread and resume as before. |
 - An SQLite file with no format number (format 0) is not a ganymede-flow journal and is never opened as one.
 
 ## What happens when a journal is opened
@@ -59,6 +64,19 @@ this structure, as `par` branches do. This is not a format change either: such s
 source lists an agent or flow in `tools [...]`, which a `gmd` older than 0.15.0 rejects (E001), so it never
 resumes such a run.
 
+## Thread memory
+
+A run started in a thread (`--thread ID`) records the thread id in `thread`, and in `thread_upto` how far the
+thread's memory went when it started. Each finished call of a `memory N per thread` agent adds a row to
+`thread_memory`: the thread, the agent, a sequence number within the thread, the run and step it came from, and
+the question and answer. A run is shown only rows up to its `thread_upto`, plus its own calls (rebuilt from its
+steps when it resumes), so what it remembers does not depend on when it is resumed. A row is added once per
+step: replaying a step adds nothing, unless the earlier session stopped before adding it.
+
+Rows stay until `gmd threads clear` deletes them; that also rebuilds the file (`VACUUM`), so the deleted text
+does not linger in it. With a key, the question and answer are encrypted and bound to their thread, run and
+step, a plain row is refused rather than shown to a model, and `encrypt` and `rekey` cover the table.
+
 ## Encryption
 
 The journal holds everything a run handled. To keep that unreadable to anyone who gets the file, set a key:
@@ -72,11 +90,12 @@ $env:GANYMEDE_JOURNAL_KEY = "..."     # export GANYMEDE_JOURNAL_KEY=... in a POS
 With the key set, `gmd`, `gmd serve` and the Python API encrypt every run from then on. To read the key from
 another variable, name it in `ganymede.toml`: `[run] journal_key_env = "MY_JOURNAL_KEY"`.
 
-- **What is encrypted:** a run's arguments, source, result and error, and each step's input, output, error,
-  conversation checkpoint and tool result, with AES-256-GCM. Each value is bound to its run, step and column, so
+- **What is encrypted:** a run's arguments, source, result and error, each step's input, output, error,
+  conversation checkpoint and tool result, and each question and answer a thread remembers, with AES-256-GCM. Each value is bound to its run, step and column, so
   it cannot be copied to another place in the journal without failing to decrypt.
-- **What is not:** run ids, flow names, statuses, times, file paths, step names and kinds, token counts and
-  costs. `gmd runs` works without the key, but `gmd show`, `gmd resume` and anything that reads a run's
+- **What is not:** run ids, thread ids, flow and agent names, statuses, times, file paths, step names and
+  kinds, token counts and costs. Choose thread ids that reveal nothing by themselves (an opaque user id rather
+  than an email address). `gmd runs` works without the key, but `gmd show`, `gmd resume` and anything that reads a run's
   contents need it. The hashes kept to check a replay (`input_hash`, `source_hash`) are keyed too
   (`hmac-sha256:`), so short values cannot be guessed by hashing candidates.
 - **Runs written before the key was set stay readable**, but with the key set they are resumed (or approved)
@@ -115,5 +134,6 @@ For whoever changes `ganymede_flow/journal.py`:
    letting them replay wrongly.
 3. **Test the upgrade from a real old file.** When you add format `n`, add a test to
    `tests/test_journal_format.py` that builds a format `n-1` journal from that format's schema, with runs in it,
-   and checks they survive the upgrade. (Until then, the upgrade machinery is tested with a stand-in format 2.)
+   and checks they survive the upgrade (format 1 to 2 is tested this way). The upgrade machinery itself is
+   also tested with a stand-in for the format after the current one.
 4. **Mention format changes in the release notes**, since an upgraded file cannot be opened by an older `gmd`.

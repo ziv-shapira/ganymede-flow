@@ -32,10 +32,10 @@ from ganymede_flow.doctor import flow_files
 from ganymede_flow.effects import NO_EDIT
 from ganymede_flow.errors import InvalidEdit
 from ganymede_flow.estimate import missing_prices
-from ganymede_flow.journal import Journal, loads, new_run_id
+from ganymede_flow.journal import Journal, ThreadError, loads, new_run_id
 from ganymede_flow.modules import Unit, compile_file, compile_stored
 from ganymede_flow.project import Manifest, ServeConfig
-from ganymede_flow.runner import RunOptions, check_edit, execute_run, resume_run
+from ganymede_flow.runner import RunOptions, check_edit, execute_run, require_thread, resume_run
 from ganymede_flow.trace import Tracer
 from ganymede_flow.typeops import TypeEnv, ValidationError
 from ganymede_flow.values import to_jsonable
@@ -181,9 +181,13 @@ class Service:
 
     # ---------------------------------------------------------------- starting runs
     def start(self, flow_name: str, args, *, file: Optional[str] = None, trigger: str = "api",
-              idempotency_key: Optional[str] = None) -> dict:
+              idempotency_key: Optional[str] = None, thread: Optional[str] = None) -> dict:
         entry, flow = self._find(flow_name, file)
         values = self.coerce_args(flow, entry.chk, args)
+        try:
+            require_thread(entry.chk, flow, thread)
+        except ThreadError as e:
+            raise ServiceError(400, "bad_thread", str(e)) from None
         m = self.manifest
         absent = missing_prices(entry.chk, m.prices if m else {}, m.models if m else None)
         if absent:
@@ -197,7 +201,7 @@ class Service:
             run_id = new_run_id()
             base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
             self.journal.create_run(run_id, flow.name, values, entry.unit.stored, str(entry.path), base, trigger=trigger,
-                                    language=m.language if m else "1")
+                                    language=m.language if m else "1", thread=thread)
             self.journal.set_status(run_id, "queued")
             if idempotency_key:
                 self.journal.claim_key(idempotency_key, run_id)
@@ -254,7 +258,7 @@ class Service:
                "file": run["file_path"], "created": _iso(run["created"]), "updated": _iso(run["updated"]),
                "args": to_jsonable(loads(run["args"])),
                "result": to_jsonable(loads(run["result"])) if run["result"] else None,
-               "error": run["error"]}
+               "error": run["error"], "thread": run.get("thread")}
         if run["status"] == "suspended":
             pending = self.journal.pending_step(run_id)
             if pending:
@@ -287,10 +291,24 @@ class Service:
                         for r in self.journal.steps(run_id)]
         return out
 
-    def list_runs(self, status: Optional[str] = None, limit: int = 50) -> list:
+    def list_runs(self, status: Optional[str] = None, limit: int = 50, thread: Optional[str] = None) -> list:
         return [{"run_id": r["run_id"], "flow": r["flow"], "status": r["status"], "trigger": r["trigger"],
-                 "created": _iso(r["created"]), "updated": _iso(r["updated"])}
-                for r in self.journal.list_runs(status, max(1, min(int(limit), 500)))]
+                 "created": _iso(r["created"]), "updated": _iso(r["updated"]), "thread": r["thread"]}
+                for r in self.journal.list_runs(status, max(1, min(int(limit), 500)), thread)]
+
+    # ---------------------------------------------------------------- threads (`memory N per thread`)
+    def threads(self) -> list:
+        return [{**t, "last": _iso(t["last"]) if t["last"] else None} for t in self.journal.list_threads()]
+
+    def thread(self, thread: str, agent: Optional[str] = None) -> dict:
+        rows = self.journal.thread_exchanges(thread, agent)
+        if not rows and not self.journal.list_runs(limit=1, thread=thread):
+            raise ServiceError(404, "unknown_thread", f"no thread `{thread}`")
+        return {"thread": thread, "memory": [{"agent": e["agent"], "run_id": e["run_id"], "question": e["question"],
+                                              "answer": e["answer"], "at": _iso(e["ts"])} for e in rows]}
+
+    def clear_thread(self, thread: str, agent: Optional[str] = None) -> dict:
+        return {"thread": thread, "forgotten": self.journal.clear_thread(thread, agent)}
 
     # ---------------------------------------------------------------- approvals and resumes
     def approve(self, run_id: str, approved: bool, who: str, reason: Optional[str] = None, edit=NO_EDIT) -> dict:
@@ -399,15 +417,21 @@ class Service:
             if not os.environ.get(h.secret_env):
                 problems.append(f"hook `{h.name}`: environment variable {h.secret_env} (its signing secret) is not set")
             try:
-                self._find(h.flow, h.file)
+                entry, flow = self._find(h.flow, h.file)
+                require_thread(entry.chk, flow, None)
             except ServiceError as e:
                 problems.append(f"hook `{h.name}`: {e.message}")
+            except ThreadError as e:
+                problems.append(f"hook `{h.name}`: hooks start runs without a thread; {e}")
         for sc in self.cfg.schedules:
             try:
                 entry, flow = self._find(sc.flow, sc.file)
                 self.coerce_args(flow, entry.chk, sc.args)
+                require_thread(entry.chk, flow, None)
             except ServiceError as e:
                 problems.append(f"schedule `{sc.name}`: {e.message}")
+            except ThreadError as e:
+                problems.append(f"schedule `{sc.name}`: schedules start runs without a thread; {e}")
         return problems
 
     def recover(self) -> list:

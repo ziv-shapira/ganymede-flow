@@ -140,16 +140,28 @@ class LiveEffects(Effects):
             out += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
         return out
 
+    def exchange(self, agent, args: dict, value: Any) -> tuple:
+        """A finished call as it is remembered: (the question as sent, the answer as text)."""
+        answer = "(done)" if value is None else value if isinstance(value, str) else render(value)
+        return self._render_prompt(agent, args), answer
+
     def remember(self, agent, args: dict, value: Any) -> None:
         """Keep a finished call's question and answer. Called for live calls and for calls replayed from the
         journal alike, so a resumed run rebuilds the same memory. Both are derived from the step's input and
-        output, which is why the journal needs nothing more."""
+        output, which is why the journal needs nothing more within a run. (`memory N per thread`: what earlier
+        runs of the thread left is loaded first, by `load_thread`.)"""
         if not getattr(agent, "memory", None):
             return
-        answer = "(done)" if value is None else value if isinstance(value, str) else render(value)
         pairs = self.memory.setdefault(agent.name, [])
-        pairs.append((self._render_prompt(agent, args), answer))
+        pairs.append(self.exchange(agent, args, value))
         del pairs[:-agent.memory]
+
+    def load_thread(self, journal, thread: str, upto: Optional[int]) -> None:
+        """Start every `memory N per thread` agent from its last N exchanges in `thread`, as they stood when the
+        run started (`upto`), so a resumed run sees the same."""
+        for d in self.chk.callables.values():
+            if isinstance(d, N.AgentDecl) and d.memory and d.per_thread:
+                self.memory[d.name] = journal.thread_history(thread, d.name, upto, d.memory)
 
     # ------------------------------------------------------------------ budgets
     def budget_scope(self, label: str, budget):

@@ -48,6 +48,7 @@ class JournaledEffects(Effects):
         self.edit = edit                    # a reviewer's changed value (JSON) from resume, already checked...
         self.edit_step = edit_step          # ...for this pending review step (other pending steps just get `decision`)
         self.interp = None                  # set by the runner; used to label steps with their flow
+        self.thread: Optional[str] = None   # set by the runner for a run started in a thread
         self.replayed = 0
         self._tl = threading.local()        # per-thread step counter and current step (par branches)
         self._lock = threading.RLock()
@@ -213,8 +214,13 @@ class JournaledEffects(Effects):
         if p["done"]:
             value = self._replay(p)
             self.inner.remember(agent, args, value)      # `memory N`: rebuilt exactly as the live call kept it
-            return value
-        return self._run(p, lambda: self.inner.call_agent(agent, args))
+        else:
+            value = self._run(p, lambda: self.inner.call_agent(agent, args))
+        if self.thread is not None and agent.per_thread and agent.memory:
+            # kept for the thread's later runs; a replayed step adds it only if an earlier session did not
+            question, answer = self.inner.exchange(agent, args, value)
+            self.j.add_exchange(self.thread, agent.name, self.run_id, p["step"], question, answer)
+        return value
 
     def call_tool(self, tool, args: dict, held=None, holder: str = "flow") -> Any:
         p = self._prepare("tool", tool.name, args)

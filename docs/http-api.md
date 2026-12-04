@@ -59,6 +59,9 @@ token:
 | `GET /runs/{run_id}` | admin, approver | `200` |
 | `POST /runs/{run_id}/approve` | admin, approver | `202` |
 | `POST /runs/{run_id}/resume` | admin | `202` |
+| `GET /threads` | admin | `200` |
+| `GET /threads/{thread}` | admin | `200` |
+| `DELETE /threads/{thread}` | admin | `200` |
 | `POST /hooks/{name}` | [signature](#webhooks) | `202` (a repeated delivery also gets `202`, with `"duplicate": true`) |
 
 `{run_id}` looks like `run_` followed by 8 hex digits. Request bodies are JSON objects with
@@ -92,23 +95,27 @@ The flows in files that check cleanly, and the files that do not.
 - `budget` is `null` when the flow has none. Its values are the budget's text as written in the source.
 - `errors` holds the message of each error (run `gmd check` for codes and locations).
 
-### `GET /runs?status=&limit=`
+### `GET /runs?status=&limit=&thread=`
 
-Most recent first. `status` filters by run status; `limit` defaults to 50 and is clamped to 1–500.
+Most recent first. `status` filters by run status, `thread` by [thread](#threads); `limit` defaults to 50 and
+is clamped to 1–500.
 
 ```json
 {"runs": [{"run_id": "run_1a2b3c4d", "flow": "triage", "status": "done", "trigger": "api",
-           "created": "2026-11-30T21:28:49+00:00", "updated": "2026-11-30T21:28:50+00:00"}]}
+           "created": "2026-11-30T21:28:49+00:00", "updated": "2026-11-30T21:28:50+00:00", "thread": null}]}
 ```
 
 ### `POST /runs`
 
 ```json
-{"flow": "triage", "args": ["I was charged twice!"], "file": "src/main.gmd"}
+{"flow": "triage", "args": ["I was charged twice!"], "file": "src/main.gmd", "thread": "customer-1093"}
 ```
 
 - `flow` is required. `args` is a list in parameter order or an object keyed by parameter name, and
   defaults to `[]`. `file` is needed only when two files define a flow with the same name.
+- `thread` starts the run in a [thread](#threads). It is required when the flow may call an agent with
+  `memory N per thread`; without it, or with one that is not printable text of 1 to 200 characters, the
+  answer is `400 bad_thread` and no run starts.
 - An `Idempotency-Key` header makes retries safe: a key already used returns that run with `200` and
   `"duplicate": true` instead of starting another.
 - The response is a [run summary](#run-summary) with status `queued`. The run continues in the background;
@@ -168,7 +175,7 @@ The body of `POST /runs`, `approve`, `resume`, hooks, and the top of `GET /runs/
   "file": "/srv/app/src/main.gmd",
   "created": "2026-11-30T21:28:49+00:00", "updated": "2026-11-30T21:28:50+00:00",
   "args": {"message": "I was charged twice!"},
-  "result": null, "error": null,
+  "result": null, "error": null, "thread": null,
   "awaiting": {"step": "1", "kind": "approval", "asking": {"category": "billing", "urgency": "urgent"}}
 }
 ```
@@ -178,9 +185,37 @@ The body of `POST /runs`, `approve`, `resume`, hooks, and the top of `GET /runs/
 - `trigger` says what started it: `api`, `hook:<name>`, `schedule:<name>`, `cli`, or `recovery`.
 - `file` is the absolute path of the `.gmd` file on the server.
 - `result` is the flow's return value once `done`. `error` explains a run that stopped without one.
+- `thread` is the [thread](#threads) the run was started in, or `null`.
 - `awaiting` is present only while `suspended`. `asking` is the value passed to `human.approve`, or to
   `human.review`, in which case `kind` is `"review"` (otherwise `"approval"`).
 - Times are ISO 8601 in UTC, to the second.
+
+### Threads
+
+Agents declared with `memory N per thread` remember their questions and answers across every run started
+with the same `thread` (see the [language reference](language.md#agent)). These endpoints show and clear what
+threads hold. In the path, the thread id is URL-encoded (`customer%201093`).
+
+`GET /threads` lists every thread that has runs or memory, most recently used first:
+
+```json
+{"threads": [{"thread": "customer-1093", "runs": 4, "exchanges": 7, "agents": ["assistant"],
+              "last": "2026-12-04T09:12:03+00:00"}]}
+```
+
+`GET /threads/{thread}?agent=` shows what the thread remembers, oldest first (only one agent's part, with
+`agent`). Each agent is shown only its own last `N` of these. A thread with no runs and no memory is
+`404 unknown_thread`.
+
+```json
+{"thread": "customer-1093",
+ "memory": [{"agent": "assistant", "run_id": "run_1a2b3c4d", "question": "You are a support assistant...",
+             "answer": "Sorry about that! ...", "at": "2026-12-04T09:12:03+00:00"}]}
+```
+
+`DELETE /threads/{thread}?agent=` forgets what the thread remembers (only one agent's part, with `agent`) and
+says how much it forgot: `{"thread": "customer-1093", "forgotten": 7}`. Its runs and their steps stay. Later
+runs of the thread start from nothing.
 
 ### Approver view
 
@@ -258,6 +293,7 @@ Every error is JSON with a stable `code`:
 | 400 | `bad_length` | `Content-Length` is missing or invalid. |
 | 400 | `bad_query` | A query parameter is malformed (e.g. `limit`). |
 | 400 | `bad_args` | The flow's arguments do not match its parameters or types. |
+| 400 | `bad_thread` | `thread` is not a string of 1 to 200 printable characters, or is missing for a flow that may call a `memory N per thread` agent. |
 | 400 | `bad_file` | `file` is outside the project folder. |
 | 400 | `bad_body` | A webhook body is not UTF-8, or not the JSON object the flow needs. |
 | 401 | `unauthorized` | No valid bearer token. |
@@ -269,6 +305,7 @@ Every error is JSON with a stable `code`:
 | 404 | `unknown_flow` | No served flow has that name. |
 | 404 | `unknown_run` | No run has that id. |
 | 404 | `unknown_hook` | No hook has that name. |
+| 404 | `unknown_thread` | No run and no memory has that thread id. |
 | 405 | `method_not_allowed` | The path exists, but not with this method. |
 | 409 | `ambiguous_flow` | Several files define that flow; pass `file`. |
 | 409 | `run_busy` | The run is being worked on right now; retry shortly. |

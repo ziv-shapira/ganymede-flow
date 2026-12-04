@@ -61,7 +61,7 @@ What a version promises:
   (`30s`, `5min`, `60k`).
 - **Keywords**: `import type caps tool agent flow needs idempotent uses tools model within grants let mut if else
   match loop for in max par on_exceed return fail break await effect true false and or not try with
-  matching min memory`. Keywords cannot be
+  matching min memory per thread`. Keywords cannot be
   used as names.
 
 ## Declarations
@@ -174,7 +174,8 @@ agent coder(plan: Plan) -> Diff
   - `tools [a, b]`: what the model may call: tools, and also agents and flows (see
     [Agents and flows as tools](#agents-and-flows-as-tools)).
   - `model NAME`: a model alias (`fast`, `large`, `default`, or any alias in `[models]`) or a model id.
-  - `memory N`: the agent remembers its last `N` questions and answers in this run (see below).
+  - `memory N`: the agent remembers its last `N` questions and answers in this run; `memory N per thread`, in
+    every run of the same thread (see below).
   - `within { ... }`: a budget.
   - `with { ... }`: how its model calls are made (see [Agent settings](#agent-settings)).
 - `= python "module:function"` in place of the prompt is reserved for agents written in host code, which
@@ -194,6 +195,31 @@ agent coder(plan: Plan) -> Diff
     memory 10
     { "Answer the student's question: {question}" }
   ```
+
+- **Memory across runs.** `memory N per thread` keeps the same memory across runs: every run started with the
+  same thread id (`gmd run --thread ID`, `run(..., thread="ID")` in Python, `"thread"` over HTTP) continues the
+  agent's conversation where the last run of that thread left it, still showing only the last `N` exchanges. A
+  thread id is any printable text up to 200 characters that you choose, such as a user or conversation id.
+  Runs of different threads, and runs without one, share nothing.
+
+  ```
+  agent assistant(message: Text) -> Text
+    memory 30 per thread
+    { "You are a support assistant. Reply to: {message}" }
+  ```
+
+  - A flow that may call such an agent, directly or through flows and agents' `tools`, needs a thread: a run
+    started without one is refused before it begins, and `gmd serve` will not start with a hook or schedule on
+    such a flow, since those start runs without one.
+  - A run sees the thread as it stood when the run started. Exchanges that other runs of the thread add while
+    it runs, or while it waits for a person, are not shown to it, so a resumed run sees what it saw before.
+    Its own exchanges join the thread as each call finishes.
+  - Runs of one thread may run at the same time; each adds its exchanges in the order they finish.
+  - What a thread remembers is kept in the journal, encrypted with it when a key is set, and stays until it is
+    cleared: `gmd threads` lists threads, `gmd threads show ID` shows what one remembers, and
+    `gmd threads clear ID` (optionally `--agent NAME`) forgets it. The runs themselves stay. Python and HTTP
+    have the same (see their docs).
+  - Memory is kept per agent name. Two flows that call the same agent in one thread share its memory.
 
 #### Agents and flows as tools
 
@@ -693,7 +719,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E082 | A `match` arm binds a payload (`low(x)`, `_(x)`) that the variant does not have. |
 | E083 | A type name that does not start with a capital letter. |
 | E084 | An agent with `memory` called inside `par` or `par for`, directly or through a flow or another agent's `tools`. |
-| E085 | `memory 0`: an agent must remember at least 1 exchange. |
+| E085 | `memory 0` (or `memory 0 per thread`): an agent must remember at least 1 exchange. |
 | E086 | An agent's `with { ... }` has a key that is not a setting, or gives a key twice. |
 | E087 | An agent setting with a value of the wrong kind or out of range, or settings that conflict: `thinking` without `max_tokens` above it in the same `with`, or `thinking` with `temperature`. |
 | E088 | An agent's `system` text inserts `{name}`; a system prompt is the same on every call. |

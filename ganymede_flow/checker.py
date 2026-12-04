@@ -745,8 +745,9 @@ class Checker:
         elif isinstance(node, N.Within):
             self._calls_in([node.body, node.on_exceed or []], out)
 
-    def memory_agent_in(self, node) -> Optional[str]:
-        """A memory agent that `node` may call, directly or through the flows it calls, or None."""
+    def memory_agent_in(self, node, per_thread: bool = False) -> Optional[str]:
+        """A memory agent (with `per_thread`, a `memory N per thread` one) that `node` may call, directly or through
+        the flows and agents it calls, or None."""
         todo, seen = set(), set()
         self._calls_in(node, todo)
         while todo:
@@ -755,7 +756,7 @@ class Checker:
                 continue
             seen.add(name)
             d = self.callables.get(name)
-            if isinstance(d, N.AgentDecl) and d.memory:
+            if isinstance(d, N.AgentDecl) and d.memory and (d.per_thread or not per_thread):
                 return name
             if isinstance(d, N.FlowDecl):
                 self._calls_in(d.body, todo)

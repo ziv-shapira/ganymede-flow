@@ -49,7 +49,8 @@ agent_decl: "agent" NAME "(" params ")" "->" union_type ESCAPED_STRING? (uses_cl
 uses_clause: "uses" cap_spec
 tools_clause: "tools" "[" NAME ("," NAME)* "]"
 model_clause: "model" NAME
-memory_clause: "memory" NUMBER          // remembers its last N questions and answers in this run
+memory_clause: "memory" NUMBER per_thread?   // remembers its last N questions and answers in this run...
+per_thread: "per" "thread"                    // ...or in every run started with the same thread id
 within_clause: "within" budget
 // `with { max_tokens: 800, rounds: 2, temperature: 0.0, system: "..." }`: how this agent's model calls are made
 settings_clause: "with" "{" setting ("," setting)* "}"

@@ -181,6 +181,7 @@ def _decl(t: Tree):
                 a.model = str(x.children[0])
             elif d == "memory_clause":
                 a.memory = int(float(str(x.children[0])))
+                a.per_thread = len(x.children) > 1
             elif d == "within_clause":
                 a.budget = _budget(x.children[0])
             elif d == "settings_clause":

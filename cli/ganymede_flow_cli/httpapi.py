@@ -2,9 +2,13 @@
 
     GET  /health                    no auth   {"status": "ok", "api": "1", "version": "<gmd version>"}
     GET  /flows                     admin
-    GET  /runs?status=&limit=       admin
-    POST /runs                      admin     {"flow": "triage", "args": [...] | {...}, "file": "src/x.gmd"?}
+    GET  /runs?status=&limit=&thread=   admin
+    POST /runs                      admin     {"flow": "triage", "args": [...] | {...}, "file": "src/x.gmd"?,
+                                               "thread": "user-42"?}
                                               header Idempotency-Key: dedupes client retries
+    GET  /threads                   admin     threads and what they hold
+    GET  /threads/{id}?agent=       admin     what a thread remembers
+    DELETE /threads/{id}?agent=     admin     forget it (its runs stay)
     GET  /runs/{id}                 admin or approver   (admin: with the journal's steps; approver: see approver_view)
     POST /runs/{id}/approve         admin or approver   {"approved": true | false, "reason": "..." (optional),
                                                          "value": <a changed value for a human.review> (optional)}
@@ -29,7 +33,7 @@ import traceback
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from ganymede_flow.effects import NO_EDIT
 from ganymede_flow.journal_crypto import JournalKeyError
@@ -79,6 +83,9 @@ ROUTES = [
     ("GET", re.compile(rf"^/runs/{_RUN_ID}$"), {ADMIN, APPROVER}),
     ("POST", re.compile(rf"^/runs/{_RUN_ID}/approve$"), {ADMIN, APPROVER}),
     ("POST", re.compile(rf"^/runs/{_RUN_ID}/resume$"), {ADMIN}),
+    ("GET", re.compile(r"^/threads$"), {ADMIN}),
+    ("GET", re.compile(r"^/threads/([^/]+)$"), {ADMIN}),
+    ("DELETE", re.compile(r"^/threads/([^/]+)$"), {ADMIN}),
     ("POST", re.compile(r"^/hooks/([A-Za-z0-9_-]+)$"), "hook"),
 ]
 
@@ -234,18 +241,29 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
                     limit = int(q.get("limit", ["50"])[0])
                 except ValueError:
                     raise ServiceError(400, "bad_query", "`limit` must be a whole number") from None
-                return 200, {"runs": service.list_runs(q.get("status", [None])[0], limit)}
+                return 200, {"runs": service.list_runs(q.get("status", [None])[0], limit,
+                                                       q.get("thread", [None])[0])}
             if path == "/runs":
                 body = self._json_body()
                 name = body.get("flow")
                 if not isinstance(name, str):
                     raise ServiceError(400, "bad_request", "`flow` (the flow's name) is required")
-                file = body.get("file")
+                file, thread = body.get("file"), body.get("thread")
                 if file is not None and not isinstance(file, str):
                     raise ServiceError(400, "bad_request", "`file` must be a string")
+                if thread is not None and not isinstance(thread, str):
+                    raise ServiceError(400, "bad_thread", "`thread` must be a string")
                 run = service.start(name, body.get("args", []), file=file, trigger="api",
-                                    idempotency_key=self.headers.get("Idempotency-Key"))
+                                    idempotency_key=self.headers.get("Idempotency-Key"), thread=thread)
                 return (200 if run.get("duplicate") else 202), run
+            if path == "/threads":
+                return 200, {"threads": service.threads()}
+            if path.startswith("/threads/"):
+                thread = unquote(match.group(1))
+                agent = parse_qs(url.query).get("agent", [None])[0]
+                if method == "DELETE":
+                    return 200, service.clear_thread(thread, agent)
+                return 200, service.thread(thread, agent)
             if path.startswith("/hooks/"):
                 return 202, service.trigger_hook(match.group(1), self._read_body(),
                                                  {k.lower(): v for k, v in self.headers.items()})
