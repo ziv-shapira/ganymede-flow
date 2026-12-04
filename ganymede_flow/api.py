@@ -390,26 +390,37 @@ class Project:
         ..., "human.approve": True}`), for pytest. Nothing is journaled and no model is called."""
         return FlowTester(self, mocks)
 
-    def eval(self, flow: str, cases, *, score: str, file: Optional[str] = None, budget: Union[None, float, str] = None,
-             baseline: Union[None, str, os.PathLike] = None) -> "EvalResult":
-        """Run `flow` once per case and score each result with the flow `score` (it returns Float in 0.0..1.0 and
-        gets its parameters by name from the case, plus `result`). `cases` is the path of a JSONL file (one JSON
-        object per line) or a list of dicts; each case's keys name the flow's parameters. Every run is journaled
-        and uses this project's model access (mock= for a scripted one). `budget` (USD) refuses to start if the
-        worst case of all the runs could cost more; `baseline` is an earlier result saved with `EvalResult.save`,
-        to compare against (`changes()`). GanymedeUsageError if the eval cannot start."""
+    def eval(self, flow: str, cases, *, score: Union[str, list], file: Optional[str] = None,
+             budget: Union[None, float, str] = None, baseline: Union[None, str, os.PathLike] = None,
+             repeat: int = 1) -> "EvalResult":
+        """Run `flow` on every case and score each result with the flow `score`, or with each flow of a list of
+        them (each returns Float in 0.0..1.0 and gets its parameters by name from the case, plus `result`).
+        `cases` is the path of a JSONL file (one JSON object per line) or a list of dicts; each case's keys name
+        the flow's parameters. `repeat` runs each case that many times, to see how much its score varies. Every
+        run is journaled and uses this project's model access (mock= for a scripted one). `budget` (USD) refuses
+        to start if the worst case of all the runs could cost more; `baseline` is an earlier result saved with
+        `EvalResult.save`, to compare against (`changes()`). GanymedeUsageError if the eval cannot start."""
         from .evals import EvalError
         try:
-            return self._eval(flow, cases, score, file, budget, baseline)
+            return self._eval(flow, cases, score, file, budget, baseline, repeat)
         except EvalError as e:
             raise GanymedeUsageError(str(e)) from None
 
-    def _eval(self, flow, cases, score, file, budget, baseline):
-        from .evals import EvalError, check_budget, load_baseline, load_cases, parse_usd, run_eval
+    def _eval(self, flow, cases, score, file, budget, baseline, repeat):
+        from .evals import (EvalError, check_budget, check_repeat, check_scorers, load_baseline, load_cases,
+                            parse_usd, run_eval)
         entry, decl = self._find(flow, file)
-        scorer = entry.chk.callables.get(score)
-        if not isinstance(scorer, N.FlowDecl):
-            raise EvalError(f"no flow named `{score}` in {entry.path.name} to score with")
+        names = [score] if isinstance(score, str) else list(score) if isinstance(score, (list, tuple)) else None
+        if names is None or not all(isinstance(n, str) for n in names):
+            raise EvalError("score is the name of a scorer flow, or a list of them")
+        scorers = []
+        for name in names:
+            scorer = entry.chk.callables.get(name)
+            if not isinstance(scorer, N.FlowDecl):
+                raise EvalError(f"no flow named `{name}` in {entry.path.name} to score with")
+            scorers.append(scorer)
+        check_scorers(scorers)
+        check_repeat(repeat)
         if isinstance(cases, (str, os.PathLike)):
             rows = load_cases(cases)
         else:
@@ -419,11 +430,11 @@ class Project:
         m = self.manifest
         cfg = EstimateConfig(**({**m.run_limits, **m.estimate} if m else {}))
         check_budget(Estimator(entry.chk, cfg, prices=m.prices if m else None, models=m.models if m else None,
-                               model_override=self._model), decl, scorer, len(rows),
-                     None if budget is None else parse_usd(budget))
+                               model_override=self._model), decl, scorers, len(rows),
+                     None if budget is None else parse_usd(budget), repeat)
         base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
-        return run_eval(self.journal, entry.chk, decl, scorer, rows, source=entry.stored, file_path=entry.path,
-                        base_dirs=base, provider=self._provider_now, opts=self._opts(),
+        return run_eval(self.journal, entry.chk, decl, scorers, rows, source=entry.stored, file_path=entry.path,
+                        base_dirs=base, provider=self._provider_now, opts=self._opts(), repeat=repeat,
                         baseline=None if baseline is None else load_baseline(baseline))
 
     def _shown(self, path: Path) -> str:

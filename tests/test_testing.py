@@ -411,6 +411,95 @@ def test_eval_files_baseline_and_cli():
         assert r.changes() == [(1, 1.0, 0.0), (2, 1.0, 0.0)]
 
     (d / "bad.jsonl").write_text('{"m": "x", "expected": "y"}\n[1]\n', encoding="utf-8")
+    code, _, err = gmd("eval", d / "main.gmd", "triage", "--cases", d / "cases.jsonl", "--score", "exact",
+                       "--repeat", "0", "--mock", d / "mock.json", "--journal", d / "j.db")
+    assert code == 1 and "repeat" in err
     code, _, err = gmd("eval", d / "main.gmd", "triage", "--cases", d / "bad.jsonl", "--score", "exact",
                        "--mock", d / "mock.json", "--journal", d / "j.db")
     assert code == 1 and "line 2" in err
+
+
+# ---------------------------------------------------------------- several scorers, repeated runs
+SCORERS = EVAL + """
+flow polite(result: Text) -> Float {
+  if result == "Nope" { return 0.0 }
+  return 1.0
+}
+flow broken(result: Text) -> Float {
+  fail "cannot score"
+}
+"""
+ONE = {"category": "bug", "urgency": "routine", "summary": "C"}
+
+
+def test_every_run_is_scored_by_every_scorer():
+    with api.Project(project(SCORERS), mock=SCRIPT, journal=":memory:") as p:
+        r = p.eval("triage", CASES, score=["exact", "polite"])
+    assert r.scorers == ["exact", "polite"] and r.repeat == 1
+    assert [c.scores for c in r.cases] == [{"exact": 1.0, "polite": 1.0}, {"exact": 1.0, "polite": 1.0},
+                                           {"exact": 0.0, "polite": 1.0}]
+    assert [c.score for c in r.cases] == [1.0, 1.0, 0.5]               # the mean over the scorers
+    assert r.means == {"exact": 2 / 3, "polite": 1.0} and abs(r.mean - 5 / 6) < 1e-9
+    assert r.spread == {"exact": 0.0, "polite": 0.0}
+
+
+def test_a_failing_scorer_fails_the_run_for_every_scorer():
+    with api.Project(project(SCORERS), mock=SCRIPT, journal=":memory:") as p:
+        r = p.eval("triage", CASES[:1], score=["exact", "broken"])
+    c = r.cases[0]
+    assert c.status == "failed" and c.scores == {"exact": 0.0, "broken": 0.0} and r.failures == 1
+    assert "the scorer `broken` failed" in c.message
+
+
+def test_repeated_runs_measure_how_much_a_score_varies():
+    provider = MockProvider({"classify": [ONE] * 4, "draft_reply": ["We are on it", "Nope", "We are on it",
+                                                                     "We are on it"]})
+    with api.Project(project(SCORERS), provider=provider, journal=":memory:") as p:
+        r = p.eval("triage", CASES[:2], score=["exact", "polite"], repeat=2)
+    first, second = r.cases
+    assert [run.result for run in first.runs] == ["We are on it", "Nope"] and len({x.run_id for x in first.runs}) == 2
+    assert first.scores == {"exact": 0.5, "polite": 0.5} and first.spread == 0.5
+    assert second.scores == {"exact": 0.0, "polite": 1.0} and second.spread == 0.0
+    assert r.spread == {"exact": 0.25, "polite": 0.25}
+    saved = r.to_json()
+    assert saved["repeat"] == 2 and len(saved["cases"][0]["runs"]) == 2 and saved["means"]["polite"] == 0.75
+
+
+def test_several_scorers_and_repeat_are_checked_before_running():
+    with api.Project(project(SCORERS), mock=SCRIPT, journal=":memory:") as p:
+        for kwargs, why in (({"score": ["exact", "exact"]}, "more than once"), ({"score": []}, "at least one"),
+                            ({"score": 3}, "list of them"), ({"score": "exact", "repeat": 0}, "repeat"),
+                            ({"score": "exact", "repeat": True}, "repeat"),
+                            ({"score": ["exact", "nosuch"]}, "no flow named `nosuch`")):
+            with pytest.raises(api.GanymedeUsageError, match=why):
+                p.eval("triage", CASES, **kwargs)
+        assert p.runs() == []
+
+
+def test_the_budget_counts_every_scorer_and_run():
+    d = project(SCORERS)
+    (d / "ganymede.toml").write_text('[project]\nname = "t"\n[models]\ndefault = "m1"\n'
+                                     '[prices."m1"]\ninput = 3.0\noutput = 15.0\n', encoding="utf-8")
+    with api.Project(d, mock=SCRIPT, journal=":memory:") as p:
+        once = p.eval("triage", CASES, score="exact", budget=100)
+        with pytest.raises(api.GanymedeUsageError, match=r"3 cases × 50 runs"):
+            p.eval("triage", CASES, score="exact", repeat=50, budget=0.01)
+        assert once.cost_usd is not None
+
+
+def test_cli_several_scorers_repeat_and_baseline():
+    d = project(SCORERS)
+    (d / "cases.jsonl").write_text("\n".join(json.dumps(c) for c in CASES) + "\n", encoding="utf-8")
+    (d / "mock.json").write_text(json.dumps(SCRIPT), encoding="utf-8")
+    code, out, err = gmd("eval", d / "main.gmd", "triage", "--cases", d / "cases.jsonl", "--score", "exact",
+                         "--score", "polite", "--repeat", "2", "--mock", d / "mock.json", "--out", d / "base.json",
+                         "--journal", d / "j.db")
+    assert code == 0, out + err
+    assert "× 2 runs, scored by exact, polite" in err and "mean score 0.833 over 3 cases (2 runs each)" in out
+    assert "exact 0.00 · polite 1.00" in out and "spread ±0.000" in out
+    worse = {"classify": [ONE], "draft_reply": ["Nope"]}
+    (d / "worse.json").write_text(json.dumps(worse), encoding="utf-8")
+    code, out, _ = gmd("eval", d / "main.gmd", "triage", "--cases", d / "cases.jsonl", "--score", "exact",
+                       "--score", "polite", "--mock", d / "worse.json", "--baseline", d / "base.json",
+                       "--journal", d / "j.db")
+    assert code == 1 and "polite           1.000 → 0.000 (-1.000)" in out

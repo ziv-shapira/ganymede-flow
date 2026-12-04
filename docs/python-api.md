@@ -91,7 +91,7 @@ that sets `temperature` or `thinking` fails with a provider error on a provider 
 | `estimate(flow, *, file=None)` | `dict` | The flow's static worst case: `calls`, `input_tokens`, `output_tokens`, `cost_usd` (`None` without prices) and `seconds`. |
 | `test(name=None, *, file=None)` | `list[TestResult]` | Run the project's [`test` declarations](language.md#tests): only those whose name contains `name` (any case), and only `file`'s, if given. Tests use only their own mocks, so they need no model access and journal nothing. A file that declares tests but does not check raises `GanymedeCheckError`. |
 | `tester(mocks=None)` | `FlowTester` | Test flows from Python: run them with mocks written in Python (a dict of name to answer), as a `test` declaration does with its `mock`s. See [`FlowTester`](#flowtester). |
-| `eval(flow, cases, *, score, file=None, budget=None, baseline=None)` | `EvalResult` | Run `flow` once per case and score each result with the flow named `score`, as `gmd eval` does. `cases` is the path of a JSONL file or a list of dicts. `budget` (USD, a number or `"$5"`) refuses to start if the worst case could cost more. `baseline` is the path of an earlier `EvalResult.save()`. Every run is journaled and uses this project's model access. `GanymedeUsageError` if the eval cannot start. |
+| `eval(flow, cases, *, score, file=None, budget=None, baseline=None, repeat=1)` | `EvalResult` | Run `flow` on every case and score each result with the flow named `score`, or with each flow of a list of names, as `gmd eval` does. `repeat` runs each case that many times (1 to 100), each run scored by every scorer, to see how much a score varies. `cases` is the path of a JSONL file or a list of dicts. `budget` (USD, a number or `"$5"`) refuses to start if the worst case could cost more. `baseline` is the path of an earlier `EvalResult.save()`. Every run is journaled and uses this project's model access. `GanymedeUsageError` if the eval cannot start. |
 | `close()` | | Release the journal. Also called when a `with` block ends. |
 | `root` | `Path` | The project folder. |
 
@@ -174,12 +174,15 @@ A rejection the flow does not handle fails the run, so `run` raises `FlowFailed`
 
 | Member | Meaning |
 |---|---|
-| `flow`, `scorer` | The flow evaluated and the flow that scored it. |
-| `cases` | One entry per case, in order: `index` (its line in the cases file, or its position in the list, from 1), `input`, `status` (`done` or `failed`), `score`, `result`, `message`, `run_id` and `cost_usd`. |
-| `mean` | The mean score; a case that failed counts as 0.0. |
-| `failures` | How many cases did not finish (the flow or the scorer failed, or a run stopped to wait). |
+| `flow`, `scorers`, `repeat` | The flow evaluated, the names of the flows that scored it (in the order given), and the runs per case. |
+| `cases` | One entry per case, in order: `index` (its line in the cases file, or its position in the list, from 1), `input`, `runs`, and from those `status` (`failed` if any run failed), `score` (the mean over the runs of each run's mean over the scorers), `scores` (each scorer's mean over the runs), `spread` (the standard deviation of the runs' scores; 0.0 for one run), `result`, `run_id` and `message` (the first run's, or its first failure's) and `cost_usd`. Each of `runs` has `status`, `scores` (scorer to score), `score`, `result`, `message`, `run_id` and `cost_usd`. A run whose flow or one of whose scorers did not finish scores 0.0 with every scorer. |
+| `mean` | The mean of the cases' scores. |
+| `means` | Each scorer's mean over all cases: `{"exact": 0.67, "tone": 0.9}`. |
+| `spread` | For each scorer, how much its score of a case varies between runs: the mean over the cases of the standard deviation of their runs' scores. All 0.0 when `repeat` is 1. |
+| `failures` | How many runs did not finish (the flow or a scorer failed, or a run stopped to wait). |
 | `cost_usd` | What the runs cost, or `None` if no call was priced. |
 | `changes()` | With a `baseline`: `(index, before, after)` for each case whose score changed. |
+| `to_json()` | What `save` writes: the fields above, each case with its runs. |
 | `save(path)` | Write the results as JSON, to compare with later (`baseline=`, `gmd eval --baseline`). |
 
 ## Errors

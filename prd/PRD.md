@@ -229,6 +229,7 @@ the tool*, not left to discipline:
 | R-CLI-7 | `gmd test [FILES] [-k NAME] [--quiet]` runs the `test` declarations of the project's `.gmd` files (or the files given), prints each result and why a failure failed, and exits 1 if a test fails or a file with tests does not check (0 when there are none). `gmd eval FILE FLOW --cases F.jsonl --score FLOW [--budget USD] [--baseline F] [--out F] [--mock F] [--model M]` runs the flow once per case (a JSON object whose keys name its parameters), journaled, scores each result with a flow returning `Float` that gets its parameters by name from the case plus `result`, and reports each case, the mean (a failed case scores 0.0), failures and cost. It refuses to start if the worst case of the flow and scorer times the cases exceeds `--budget`, or cannot be priced when a budget is given; a run that stops to wait is cancelled; `--out` saves the scores and `--baseline` compares per case, exiting 1 if the mean drops. | Built |
 | R-CLI-8 | `gmd run`, `resume` and `signal` take `--prompts` to print each agent's prompt as sent; `gmd show RUN --prompts` renders each agent step's prompt from the run's stored source and the step's input. | Built |
 | R-CLI-9 | `gmd threads expire [--idle TIME] [--dry-run]` forgets every thread idle longer than `--idle`, else `[run] thread_ttl` (refused with neither), and lists them; `--dry-run` only lists. | Built |
+| R-CLI-10 | `gmd eval` takes `--score` more than once, and every run is scored by each scorer (each refused before anything runs if it is not a flow returning `Float`, is given twice, or needs a key a case lacks); a run whose flow or one scorer does not finish scores 0.0 with all of them. `--repeat N` (1 to 100) runs each case N times. It reports per case the mean over runs and scorers, each scorer's mean and, with `--repeat`, the spread (standard deviation over the runs); overall the mean, each scorer's mean and its spread. `--budget` covers the flow and every scorer times cases times runs; `--baseline` also compares each scorer's mean, and still exits 1 only when the overall mean drops. Extends R-CLI-7. | Built |
 
 ### 5.8 HTTP server (`gmd serve`) — spec: [http-api.md](../docs/http-api.md)
 
@@ -262,6 +263,7 @@ the tool*, not left to discipline:
 | R-PY-8 | `Project.test(name=None, *, file=None)` → `list[TestResult]` (`GanymedeCheckError` for a file with tests that does not check); `Project.eval(flow, cases, *, score, file=None, budget=None, baseline=None)` → `EvalResult` (`mean`, `failures`, `cost_usd`, `cases`, `changes()`, `save()`), as `gmd eval`; `GanymedeUsageError` when it cannot start. `TestResult` and `EvalResult` are public. | Built |
 | R-PY-9 | `Project.expire_threads(idle=None, *, dry_run=False)` → the thread ids forgotten (or that would be), `idle` a time like `"30d"` or seconds, default `[run] thread_ttl`; `GanymedeUsageError` with neither or a bad value. | Built |
 | R-PY-10 | `Project.tester(mocks)` → `FlowTester`: runs flows as a `test` declaration does (no model, person, network or journal; budgets apply; tools only when `real(...)`), with mocks as Python callables of the call's arguments, one answer for every call, or several taken in turn; `run()` returns the result as plain data, `calls(name)` the arguments of each call in the last run. Answers for people and events are `True` / `False`, a variant's name, or `{"variant", "value"}`. Raises `FlowFailed` (`kind`) and `MockError`, both public. | Built |
+| R-PY-11 | `Project.eval(..., score=NAME or [NAMES], repeat=1)`, as R-CLI-10. `EvalResult` has `scorers` (replacing `scorer`), `repeat`, `means`, `spread`, `to_json()`; each case `runs` (each with `status`, `scores`, `score`, `result`, `message`, `run_id`, `cost_usd`), `scores` and `spread`, its other fields taken from its runs; `failures` counts runs. Extends R-PY-8. | Built |
 
 ### 5.10 Editor support
 
@@ -342,7 +344,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~Webhooks that send events to runs~~ | Built | Moved to §5 (R-SRV-13); see the decisions below. |
 | ~~P-10~~ Tests, input-matched mocks and evals | Built | Retired; moved to §5 (R-LANG-27, R-CHK-18, R-AGT-12, R-CLI-7, R-PY-8); see the decisions below. |
 | ~~A Python testing helper for pytest~~ | Built | Moved to §5 (R-PY-10); see the decisions below. |
-| Scorers and judges beyond one flow | Proposed | Left out of P-10: an eval takes one scorer flow (which may call a judge agent). Several named scores per case, and repeated runs per case to measure variance, would follow. |
+| ~~Scorers and judges beyond one flow~~ | Built | Moved to §5 (R-CLI-10, R-PY-11); see the decisions below. |
 | ~~P-11~~ Prompt authoring: multiline text, prompt files and templates | Built | Retired; moved to §5 (R-LANG-28, R-CHK-19, R-CLI-8); see the decisions below. |
 | ~~Matching on variants in prompt templates~~ | Built | Moved to §5 (R-LANG-29, R-CHK-20); see the decisions below. |
 
@@ -355,6 +357,21 @@ of single tool calls inside an agent, image and document inputs, MCP tools, stre
 Postgres journal) are left for later proposals. A new sketch keeps the existing guarantees: the checker still
 proves capabilities only shrink, `gmd estimate` still shows a worst case, and a resumed run still replays rather
 than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
+
+### Decisions taken for several scorers and repeated runs (now R-CLI-10, R-PY-11)
+
+- **Scores are named by their scorer**: each `--score FLOW` is one named score, so a case's scores are
+  `{"exact": 1.0, "tone": 0.5}`. A scorer returning a record of several scores was the alternative, but it would
+  need a new rule for which fields are scores; several flows need none, and a judge agent can still be shared.
+- **One number to gate on**: the overall mean, the mean of each run's mean over the scorers, is what
+  `--baseline` exits 1 on, as before. Weights per scorer were left out: repeating a scorer is refused, and
+  `means` is there for a caller who wants its own rule.
+- **Variance as a spread per case**: with `--repeat N`, each case's score is its mean over the runs, and its
+  spread the population standard deviation of those runs' scores. The eval's spread per scorer is the mean of
+  the cases' spreads: how much one case's score moves between runs, not how cases differ from each other.
+- **A failed run fails every score**: as a failed case scored 0.0 before. A scorer that fails is a bug to fix,
+  not a low score, so it is reported as a failure, never averaged in silently.
+- **Old baselines still load**: a saved eval without per-scorer means compares on the overall mean and per case.
 
 ### Decisions taken for the Python testing helper (now R-PY-10)
 
@@ -776,3 +793,4 @@ than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
 | 2026-12-04 | Built webhooks that send events: R-SRV-13 added as Built, the §9 row retired with the decisions taken (`event` on a hook; the body names the run; `flow` narrows it). |
 | 2026-12-04 | Built matching on variants in prompt templates: R-LANG-29 and R-CHK-20 added as Built, the §9 row retired with the decisions taken (`{if x == v}` and `{else if}` rather than `{match}`; E098 is an error). |
 | 2026-12-04 | Built the Python testing helper: R-PY-10 added as Built, the §9 row retired with the decisions taken (`app.tester()`; mocks checked when called). |
+| 2026-12-04 | Built several scorers and repeated runs for evals: R-CLI-10 and R-PY-11 added as Built, the §9 row retired with the decisions taken (scores named by scorer; spread per case; old baselines load). |

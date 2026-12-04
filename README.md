@@ -129,7 +129,7 @@ If the run stops at `human.approve`, answer at the console, or later with `gmd r
 | `gmd check` | Type- and capability-check `.gmd` files, like a compiler. |
 | `gmd estimate` | Show a flow's worst case before running it. |
 | `gmd test` | Run the `test` declarations of `.gmd` files, with mocked agents, tools and people (`-k NAME` picks some). |
-| `gmd eval` | Run a flow over a JSONL file of cases, score each result with a scorer flow, and compare with an earlier eval. |
+| `gmd eval` | Run a flow over a JSONL file of cases, score each result with one or more scorer flows (optionally over repeated runs), and compare with an earlier eval. |
 | `gmd run` / `gmd resume` | Start a run; continue one that paused or stopped (`--approve`, `--answer VALUE`, ...). |
 | `gmd signal` / `gmd cancel` | Send an event to a run waiting in `event.wait`; cancel a run for good. |
 | `gmd runs` / `gmd show` | List runs; show one step by step. |
@@ -162,6 +162,7 @@ fields and `result` by name:
 ```sh
 gmd eval src/main.gmd triage --cases cases.jsonl --score exact --budget '$2' --out today.json
 gmd eval src/main.gmd triage --cases cases.jsonl --score exact --baseline today.json   # exit 1 if the mean drops
+gmd eval src/main.gmd triage --cases cases.jsonl --score exact --score tone --repeat 5  # several scores, 5 runs each
 ```
 
 It refuses to start if the worst case could cost more than `--budget`, journals every run, and reports the

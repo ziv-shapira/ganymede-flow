@@ -25,6 +25,13 @@ Runs started before resume as they were. The HTTP API (1) is unchanged; its addi
 `provider=` keeps working; it is offered new optional keywords only if its `complete()` accepts them. The Python
 API adds `Project.test()`, `Project.eval()`, `TestResult` and `EvalResult`.
 
+- **Evals with several scores and repeated runs**: `gmd eval ... --score exact --score tone` scores every
+  result with each scorer flow and reports each one's mean as well as the overall mean (`score=["exact",
+  "tone"]` in Python). `--repeat 5` runs each case five times and reports how much each score varies between
+  runs (the spread), since a model does not answer the same way twice. `--budget` counts every scorer and run,
+  and `--baseline` compares each scorer's mean too. `EvalResult` now has `scorers` (it had `scorer`),
+  `repeat`, `means`, `spread` and each case's `runs` and `scores`, and `failures` counts runs. Files saved
+  with `--out` before this still work as a baseline.
 - **Testing flows from Python**: `app.tester({...})` runs a project's flows with mocks written in Python, so
   they can be tested with pytest: `{"classify": lambda m: {...}, "draft_reply": "Hi", "human.approve": True}`.
   A mock is a function of the call's arguments, an answer for every call, or several answers taken in
