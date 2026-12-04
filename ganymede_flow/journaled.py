@@ -379,7 +379,18 @@ class JournaledEffects(Effects):
         self._finish_wait(p, {"written": True})
         self.tracer.note(f"thread.{name} = {short(value, 60)}")
 
-    def _decide(self, name: str, value: Any, edit=None) -> tuple:
+    def decide_call(self, value: Any) -> tuple:
+        """An agent's call of a tool marked `approval`, decided by a person: a `human.approve` step (the current
+        step ids are under the call; see `nested`) whose rejection goes back to the model rather than failing
+        the run. A person rejecting at the console is asked why."""
+        return self._decide("human.approve", value, ask_reason=True)
+
+    def call_approved(self, sub: int) -> bool:
+        """Was the current agent step's tool call `sub` approved (so it may have started running)?"""
+        row = self.j.get_step(self.run_id, f"{self._cur()}.{sub}.0")
+        return row is not None and row["status"] == "ok" and bool((loads(row["output"]) or {}).get("approved"))
+
+    def _decide(self, name: str, value: Any, edit=None, ask_reason: bool = False) -> tuple:
         """A person's decision on `value`: (approved, reason, edited), journaled, replayed, or waited for.
         `edited` is NO_EDIT unless a `human.review` reviewer sent back a changed value (checked against
         `edit`). The step's input keeps the type an edit must fit, so `gmd resume --edit` and the APIs can
@@ -409,7 +420,8 @@ class JournaledEffects(Effects):
             if inner.interactive:
                 with self._prompt_lock:     # one question at a time, even from parallel branches
                     try:
-                        answer = inner.ask_person(value, ask_reason=review, edit=edit if review else None)
+                        answer = inner.ask_person(value, ask_reason=review or ask_reason,
+                                                  edit=edit if review else None)
                     except NoOneThere:      # stdin claimed a console but gave no answer (e.g. NUL on Windows)
                         inner.interactive = False
             if answer is None:              # nobody to ask: wait for a decision from resume / the API
@@ -444,7 +456,8 @@ class JournaledEffects(Effects):
         if row is None:
             return None
         import json
-        return {"status": row["status"], "block": json.loads(row["result"]) if row.get("result") else None}
+        return {"status": row["status"], "sub": row["sub"],
+                "block": json.loads(row["result"]) if row.get("result") else None}
 
     def tool_started(self, name: str, call_id: str, args: dict) -> int:
         existing = self.j.find_sub(self.run_id, self._cur(), call_id)

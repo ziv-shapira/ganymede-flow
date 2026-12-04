@@ -171,10 +171,14 @@ def _decl(t: Tree):
     if k == "tool_decl":
         doc, rest = _split_doc(c[3:])
         host = rest[-1]
-        idem = any(isinstance(x, Token) and x.type == "IDEMPOTENT" for x in rest[1:-1])
+        flags = [x.type for x in rest[1:-1] if isinstance(x, Token)]
+        if len(set(flags)) < len(flags):
+            word = next(f for f in flags if flags.count(f) > 1).lower()
+            raise GanymedeSyntaxError(Diagnostic("error", "E000", f"`{word}` is written twice on tool `{c[0]}`",
+                                                 _pos(c[0]), len(str(c[0]))))
         return N.ToolDecl(str(c[0]), _params(c[1]), _union(c[2]), _capspec(rest[0]),
                           str(host.children[0]), _unquote(host.children[1]), _pos(c[0]),
-                          idempotent=idem, doc=doc)
+                          idempotent="IDEMPOTENT" in flags, approval="APPROVAL" in flags, doc=doc)
     if k == "agent_decl":
         doc, rest = _split_doc(c[3:])
         a = N.AgentDecl(str(c[0]), _params(c[1]), _union(c[2]), pos=_pos(c[0]), doc=doc)

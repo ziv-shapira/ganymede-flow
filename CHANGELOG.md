@@ -16,7 +16,7 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 ## 0.15.0 - unreleased
 
 New in language version 1, with nothing removed: a program that checked clean before still does and means the
-same, except that `per`, `thread`, `event`, `state`, `test`, `mock`, `real` and `expect` are now keywords, so a `.gmd`
+same, except that `per`, `thread`, `event`, `state`, `approval`, `test`, `mock`, `real` and `expect` are now keywords, so a `.gmd`
 file that uses any of them as a name must rename it, and a prompt that contains `{{` or a template tag
 (`{end}`, `{else}`, `{for x in y}`, `{if x}`) as plain text now reads it differently (see prompts below). **The journal format is now 4**: an older journal is upgraded the first time this version
 opens it, after a copy is saved as `journal.db.format<N>.bak`, and an older `gmd` cannot open it afterwards.
@@ -25,6 +25,11 @@ Runs started before resume as they were. The HTTP API (1) is unchanged; its addi
 `provider=` keeps working; it is offered new optional keywords only if its `complete()` accepts them. The Python
 API adds `Project.test()`, `Project.eval()`, `TestResult` and `EvalResult`.
 
+- **Approve an agent's risky tool calls**: mark a tool `approval` (`needs [net] approval = python
+  "billing:refund"`) and each call an agent's model makes to it waits for a person, who sees the agent, the
+  tool and the arguments, and approves or rejects as for `human.approve` (at the terminal, `gmd resume
+  --approve/--reject`, Python or `POST /runs/{id}/approve`). A rejected call does not run: the agent is told,
+  with your reason, and carries on. Flows that call the tool directly are not asked.
 - **Built-in helpers for text, lists and numbers**, so everyday computing no longer needs a tool:
   `text.lower`, `text.trim`, `text.split`, `text.join`, `text.replace`, `text.slice`, `text.contains` and more;
   `list.sort`, `list.unique`, `list.concat`, `list.slice`, `list.sum`, `list.max(xs, fallback)`;

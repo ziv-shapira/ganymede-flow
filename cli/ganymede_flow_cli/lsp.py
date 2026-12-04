@@ -33,7 +33,7 @@ from ganymede_flow.parser import GanymedeSyntaxError, MissingDependency  # noqa:
 KEYWORDS = ["import", "type", "caps", "tool", "agent", "flow", "needs", "uses", "tools", "model", "within", "grants",
             "idempotent", "let", "mut", "if", "else", "match", "loop", "for", "in", "max", "par", "on_exceed",
             "return", "fail", "await", "effect", "true", "false", "python", "ts",
-            "and", "or", "not", "try", "with", "break", "matching", "min", "memory", "per", "thread", "event", "state",
+            "and", "or", "not", "try", "with", "break", "matching", "min", "memory", "per", "thread", "event", "state", "approval",
             "test", "mock", "real", "expect"]
 BUILTINS = ["human.approve", "human.review", "human.ask", "event.wait", "time.sleep",
             "list.len", "list.append", "list.contains", "text.of", "calls", *sorted(HELPERS)]
@@ -187,7 +187,7 @@ def describe(decl) -> str:
         extra = [f"grants {_fmt_caps(decl.grants)}" if decl.grants else "grants nothing", _fmt_budget(decl.budget)]
     elif isinstance(decl, N.ToolDecl):
         sig = f"tool {decl.name}({_fmt_params(decl.params)}) -> {_fmt_type(decl.ret)}"
-        extra = [f"needs {_fmt_caps(decl.needs)}" + (" idempotent" if decl.idempotent else ""),
+        extra = [f"needs {_fmt_caps(decl.needs)}" + (" idempotent" if decl.idempotent else "") + (" approval" if decl.approval else ""),
                  f'= {decl.host_lang} "{decl.host_target}"']
     elif isinstance(decl, N.TypeDecl):
         if decl.fields is not None:

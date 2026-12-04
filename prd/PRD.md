@@ -119,6 +119,7 @@ the tool*, not left to discipline:
 | R-LANG-29 | Prompt templates match variants: `{if path == variant}` and `{if path != variant}` include a section when a value is (or is not) that variant, matched by name, payload or not; `{else if COND}` chains another condition (any `{if}` form) before an optional `{else}`, and one `{end}` closes the chain. | Built |
 | R-LANG-30 | `state NAME: T per thread = DEFAULT` declares typed state a thread keeps across runs (`state` is a keyword). `thread.NAME` reads the thread's value when it is read (live), or the default if none was written; `thread.NAME = e` replaces it whole. Reads and writes are journaled steps; only flows use state (agents get it as arguments). `test` declarations start every state at its default and keep writes for that test. | Built |
 | R-LANG-31 | Pure built-in helpers, not journaled or mockable, that never fail for well-typed arguments (except an `Int` result outside 64 bits): `text.len/lower/upper/trim/contains/starts_with/ends_with/replace/split/join/slice/to_int/to_float`, `list.concat/slice/reverse/unique/sort/sum/min/max`, `math.min/max/abs/round/floor/ceil/to_float`. `text.to_int`/`to_float` return `number(T) \| not_a_number`; `list.min`/`max` take a fallback for an empty list; slices clamp. | Built |
+| R-LANG-32 | `approval` on a tool declaration (`needs [...] approval`, with `idempotent` in either order; `approval` is a keyword) marks a tool whose calls by an agent's model wait for a person's approval. | Built |
 | R-LANG-10 | `and`, `or`, `not` and `try` are keywords and `Error` is a built-in type, in language version 1 (a deliberate break while there are no users; see §9). | Shipped 0.9.0 |
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
@@ -177,6 +178,7 @@ the tool*, not left to discipline:
 | R-AGT-10 | A text after a tool's, agent's or flow's return type, or after a parameter's type, describes it to a model that may call it (the tool's `description`, the parameter's JSON Schema `description`). | Built |
 | R-AGT-11 | `memory N per thread` keeps an agent's last N questions and answers across every run started with the same thread id (printable text, 1 to 200 characters). A flow that may call such an agent, through flows and `tools` too, is refused without a thread before a run is created. A run sees the thread as it stood when it started, plus its own calls, so a resume sees the same; runs of one thread may overlap. Memory is per agent name. `per` and `thread` are keywords; E084 and E085 apply. | Built |
 | R-AGT-12 | A mock script entry `{"when": {param: value, ...}, "answer": ...}` answers every call of that agent whose arguments match (a record matches on the fields `when` gives), first match first, and is not used up; calls nothing matches take the ordered entries, as before. A `when` answer cannot be tool calls. A resumed run skips only the ordered answers its replayed steps used. A custom provider is passed the agent's arguments (`arguments=`) only if its `complete()` names that parameter. | Built |
+| R-AGT-13 | An agent's call of an `approval` tool is a `human.approve` step under the agent's step, showing `{agent, tool, arguments}`: decided at the terminal, by `--yes`, or with the run suspended until `resume --approve/--reject`, `app.resume(approve=)` or `POST /runs/{id}/approve`. Approved, the call runs; rejected, it does not, and the model gets an error result with the reason (asked for at the terminal) and continues; the run does not fail. Resumes replay the decision and continue from the agent's checkpoint; a call approved but interrupted before its result is recorded needs `--rerun` (unless `idempotent`). Flows calling the tool directly are not asked. | Built |
 
 ### 5.4 Tools and sandbox — spec: [security.md](../docs/security.md)
 
@@ -339,6 +341,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~Run-time enforcement for capability kinds beyond `fs`, `net`, `shell`~~ | Shipped 0.12.0 | Moved to §5 (R-TOOL-5, R-CHK-15); see the decisions below. Security review finding 8. |
 | ~~Network scoping for TypeScript tools~~ | Shipped 0.13.0 | Moved to §5 (R-TOOL-6); see the decisions below. Security review finding 9. |
 | Publish the VS Code extension to the Marketplace | Proposed | Currently only attached to GitHub releases. |
+| ~~Approval of single tool calls inside an agent~~ | Built | Moved to §5 (R-LANG-32, R-AGT-13); see the decisions below. |
 | ~~A standard library of pure helpers~~ | Built | Moved to §5 (R-LANG-31, R-CHK-22); see the decisions below. |
 | Host-code agents (E067) | Proposed | Reserved in language 1; would need a design and likely a new language version. |
 | ~~Journal encryption at rest~~ | Shipped 0.12.0 | Moved to §5 (R-RUN-9); see the decisions below. |
@@ -361,11 +364,33 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 
 P-6 to P-11 came from asking what Ganymede lacks for an expert to write agentic flows in it rather than in
 Python or LangGraph, and covered the patterns that could not be written. All six are built: see their decisions
-below. P-12 followed P-8 and is built too. Smaller gaps (`Option` and `Map` types, namespaced imports, approval
-of single tool calls inside an agent, image and document inputs, MCP tools, streaming, OpenTelemetry, a
+below. P-12 followed P-8 and is built too. Smaller gaps (`Option` and `Map` types, namespaced imports, image and document inputs, MCP tools, streaming, OpenTelemetry, a
 Postgres journal) are left for later proposals. A new sketch keeps the existing guarantees: the checker still
 proves capabilities only shrink, `gmd estimate` still shows a worst case, and a resumed run still replays rather
 than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
+
+### Decisions taken for approving single tool calls (now R-LANG-32, R-AGT-13)
+
+Settled with the owner (2026-12-04):
+
+- **Marked on the tool**: `needs [net] approval`, like `idempotent`, so every agent that may call a risky tool
+  asks, and the tool's declaration says so where its authority is declared.
+- **A rejection goes back to the model**: the call does not run, and the agent gets an error result saying a
+  person declined it (with the reason, if given), so it can try another way or answer without it. Failing the
+  run was the alternative; `human.approve` in the flow still does that.
+- **Agents only**: a flow's direct call is written in the code, where `human.approve` can go before it; the
+  risk this answers is a model choosing a call and its arguments. Tests are unaffected, since they mock agents
+  whole.
+
+Taken while building:
+
+- **A `human.approve` step under the call** (step `AGENT.CALL.0`), so waiting, `resume --approve/--reject`, the
+  approver token, `gmd serve` and replay all work as for any approval, with no new HTTP or Python surface. The
+  value shown is `{agent, tool, arguments}`.
+- **The capability check comes first**: a call its agent may not make is refused without asking anyone.
+- **Crash safety as before**: a call waiting for its decision, or refused, never ran, so a resume enters it
+  again freely; one approved but interrupted before its result was recorded needs `--rerun` unless the tool is
+  `idempotent`.
 
 ### Decisions taken for pure helpers (now R-LANG-31, R-CHK-22)
 
@@ -846,3 +871,4 @@ than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
 | 2026-12-04 | Added the P-12 sketch (typed state per thread), replacing the §9 row for typed key-value state per thread. Four open questions. |
 | 2026-12-04 | Built P-12: R-LANG-30, R-CHK-21, R-RUN-15, R-CLI-11, R-SRV-14 and R-PY-12 added as Built, the P-12 sketch replaced by the decisions taken (live journaled reads; whole-value writes; a value that no longer fits stops the run; set from outside, checked; journal format 4). |
 | 2026-12-04 | Built a standard library of pure helpers: R-LANG-31 and R-CHK-22 added as Built, the §9 gap retired with the decisions taken (parsing returns `number(T) \| not_a_number`; `list.min`/`max` take a fallback; helpers are total). |
+| 2026-12-04 | Built approval of single tool calls: R-LANG-32 and R-AGT-13 added as Built, the §9 gap retired with the decisions taken (`approval` on the tool; a rejection goes back to the model; agents only). |

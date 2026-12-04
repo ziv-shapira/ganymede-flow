@@ -100,6 +100,7 @@ class ToolDecl:
     host_target: str = ""
     pos: Pos = NOPOS
     idempotent: bool = False           # safe to re-run if interrupted mid-call (reads, pure lookups)
+    approval: bool = False             # an agent's call waits for a person's approval before it runs
     doc: Optional[str] = None          # the text after its return type: what a model is told it does
 
 

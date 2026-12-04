@@ -64,7 +64,7 @@ What a version promises:
 - **Numbers** are `12` or `1.5`. **Quantities**, used in budgets, are `$0.50` or a number with a unit
   (`30s`, `5min`, `60k`). A **duration** (`30s`, `5min`, `2h`, `7d`) is also the length of a wait; see
   [Waiting](#waiting-for-people-events-and-time).
-- **Keywords**: `import type caps tool agent flow needs idempotent uses tools model within grants let mut if else
+- **Keywords**: `import type caps tool agent flow needs idempotent approval uses tools model within grants let mut if else
   match loop for in max par on_exceed return fail break await effect true false and or not try with
   matching min memory per thread event state test mock real expect`. Keywords cannot be used as names.
 
@@ -201,6 +201,8 @@ tool http.get(url: Text) -> Text
 - `idempotent` says the tool is safe to run twice. If a crash interrupts a tool call, so nobody knows whether
   it ran, resuming re-runs it only if the tool is `idempotent`; otherwise `resume` refuses until you inspect the
   run and pass `--rerun`.
+- `approval` makes an **agent's call wait for a person**: see [Approving an agent's tool calls](#approving-an-agents-tool-calls).
+  `idempotent` and `approval` may both be given, in either order.
 - `= python "module:function"` or `= ts "module:function"` names the host code. Python modules are found on the
   `[host] paths` from `ganymede.toml`; TypeScript needs Node 22.6 or newer.
 - **Descriptions.** A text after a tool's, agent's or flow's return type says what it does, and a text after a
@@ -796,6 +798,30 @@ flow order(item: Text) -> Text {
   stays suspended.
 - Without a journal (`--no-journal`) a run cannot suspend, so `event.wait` and `time.sleep` fail the run, and
   `human.ask` works only at a terminal.
+- <a id="approving-an-agents-tool-calls"></a>**Approving an agent's tool calls.** A tool marked `approval`
+  runs, when an agent's model calls it, only once a person approves that call:
+
+  ```
+  tool refund(order: Text, amount: Int) -> Text "Refunds an order."
+    needs [net] approval = python "billing:refund"
+
+  agent support(message: Text) -> Text
+    tools [lookup_order, refund]
+    { "Help the customer: {message}" }
+  ```
+
+  The person sees the agent, the tool and the arguments the model chose
+  (`{"agent": "support", "tool": "refund", "arguments": {"order": "A-17", "amount": 40}}`) and decides as for
+  `human.approve`: at a terminal, or with the run suspended until `gmd resume RUN --approve` / `--reject`,
+  `app.resume(run_id, approve=...)` or `POST /runs/RUN/approve`. It is a `human.approve` step under the
+  agent's step, so a resumed run replays the decision and the agent's conversation continues from its
+  checkpoint; the model is not asked again. An approved call runs as usual. A **rejected call does not run**:
+  the model gets an error result saying a person declined it, with the reason if one was given (`--reject "why"`,
+  the HTTP API's `reason`, or what was typed at the terminal), and the agent goes on: it may try another way or
+  answer without it. The run does not fail. Each call is asked about on its own, including a second call with
+  the same arguments. `--yes` approves them all. Without a journal the call is asked at the terminal, and
+  with nobody there the run fails. A flow calling the tool directly is not asked: put `human.approve` before
+  the call in the flow if it needs one. Tests mock agents whole, so their tool calls are never made.
 - **Cancelling.** `gmd cancel RUN`, `app.cancel(run_id)` or `POST /runs/RUN/cancel` ends a run for good,
   whether it is waiting or running. A running run stops at its next step, and the tool workers it runs in the
   same process are stopped at once. A cancelled run cannot be resumed, and `try` cannot catch a cancel.

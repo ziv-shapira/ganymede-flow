@@ -54,7 +54,7 @@ cap_spec: cap_list
 params: (param ("," param)*)?
 param: NAME ":" union_type ESCAPED_STRING?
 
-tool_decl: "tool" NAME "(" params ")" "->" union_type ESCAPED_STRING? "needs" cap_spec IDEMPOTENT? host_ref
+tool_decl: "tool" NAME "(" params ")" "->" union_type ESCAPED_STRING? "needs" cap_spec (IDEMPOTENT | APPROVAL)* host_ref
 host_ref: "=" NAME ESCAPED_STRING
 
 agent_decl: "agent" NAME "(" params ")" "->" union_type ESCAPED_STRING? (uses_clause | tools_clause | model_clause | memory_clause | within_clause | settings_clause)* agent_body
@@ -160,6 +160,7 @@ ident: NAME
 // ---------- terminals ----------
 MUT: "mut"
 IDEMPOTENT: "idempotent"
+APPROVAL: "approval"
 NAME: /[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*/
 NUMBER: /[0-9]+(\.[0-9]+)?/
 QUANTITY.2: /\$[0-9]+(\.[0-9]+)?|[0-9]+(\.[0-9]+)?[a-z]+/

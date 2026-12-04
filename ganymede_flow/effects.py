@@ -439,11 +439,13 @@ class LiveEffects(Effects):
         name = tool.name if tool else tc.name.replace("__", ".")
         callee = isinstance(tool, (N.AgentDecl, N.FlowDecl))
         rec = self.recorder
+        asks = isinstance(tool, N.ToolDecl) and tool.approval and tool.name in agent.tools
         if rec:
             prior = rec.lookup_tool(tc.id)
             if prior is not None and prior["block"] is not None:
                 return prior["block"]              # already ran before the interruption: never run twice
-            if prior is not None and not callee:   # started, but we never saw it finish
+            # started, but we never saw it finish. A call still waiting for (or refused) its approval never ran.
+            if prior is not None and not callee and (not asks or rec.call_approved(prior["sub"])):
                 rec.confirm_rerun(name)            # raises unless idempotent or --rerun
             # (an agent or flow called as a tool is safe to enter again: its own steps replay from the journal)
         sub = rec.tool_started(name, tc.id, tc.input) if rec else None
@@ -481,6 +483,16 @@ class LiveEffects(Effects):
             if tool is None or tool.name not in agent.tools or callee:
                 raise PermissionError(f"tool `{tc.name}` is not available to `{agent.name}`")
             self._enforce(self.chk.resolve(agent.uses), f"agent `{agent.name}`", tool, tc.input)
+            if asks:
+                approved, reason = self._approve_call(agent, tool, tc.input, sub)
+                if not approved:
+                    why = f"a person declined this call{': ' + reason if reason else ''}. It did not run."
+                    self.tracer.tool(name, False, why)
+                    block = {"type": "tool_result", "tool_use_id": tc.id, "content": f"Error (declined): {why}",
+                             "is_error": True}
+                    if rec:
+                        rec.tool_finished(sub, False, block, ms())
+                    return block
             result = self._exec(tool, tc.input, self.chk.resolve(agent.uses))
             content = render(result) or "(ok)"
             self.tracer.tool(name, True, short(tc.input, 48))
@@ -494,6 +506,25 @@ class LiveEffects(Effects):
             if rec:
                 rec.tool_finished(sub, False, block, ms())
             return block
+
+    def _approve_call(self, agent, tool, args: dict, sub) -> tuple:
+        """A person's decision on an agent's call of a tool marked `approval`: (approved, reason). With the
+        journal it is a `human.approve` step under the call, so the run waits for it like any approval and a
+        resume replays it. Without one, it is asked at the console (or approved by --yes)."""
+        value = {"agent": agent.name, "tool": tool.name, "arguments": to_jsonable(args)}
+        if self.recorder:
+            with self.recorder.nested(sub):
+                approved, reason, _ = self.recorder.decide_call(value)
+            return approved, reason
+        if self.auto_yes:
+            self.tracer.note(f"{tool.name} â†’ auto-approved (--yes)")
+            return True, None
+        if not self.interactive:
+            raise FlowFail(f"agent `{agent.name}` called `{tool.name}`, which needs a person's approval, but stdin is "
+                           f"not interactive (rerun with --yes, or with the journal on so the run can wait)",
+                           catchable=False)
+        approved, reason, _ = self._ask_or_fail(value, True, "approval")
+        return approved, reason
 
     def _enforce(self, held: list, holder: str, tool, args: dict) -> None:
         """Runtime capability check (defence in depth on top of the static checker).
