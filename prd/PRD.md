@@ -261,6 +261,7 @@ the tool*, not left to discipline:
 | R-PY-7 | `Project.resume(..., answer=value)` answers a `human.ask` (`GanymedeUsageError` if it does not fit; the run keeps waiting); `signal(run_id, event, value=None)` sends an event and continues the run if it waits for it; `cancel(run_id)` cancels a run. `RunResult.awaiting` carries `kind` and, for timed waits, `until`; `status` may be `cancelled`. | Built |
 | R-PY-8 | `Project.test(name=None, *, file=None)` → `list[TestResult]` (`GanymedeCheckError` for a file with tests that does not check); `Project.eval(flow, cases, *, score, file=None, budget=None, baseline=None)` → `EvalResult` (`mean`, `failures`, `cost_usd`, `cases`, `changes()`, `save()`), as `gmd eval`; `GanymedeUsageError` when it cannot start. `TestResult` and `EvalResult` are public. | Built |
 | R-PY-9 | `Project.expire_threads(idle=None, *, dry_run=False)` → the thread ids forgotten (or that would be), `idle` a time like `"30d"` or seconds, default `[run] thread_ttl`; `GanymedeUsageError` with neither or a bad value. | Built |
+| R-PY-10 | `Project.tester(mocks)` → `FlowTester`: runs flows as a `test` declaration does (no model, person, network or journal; budgets apply; tools only when `real(...)`), with mocks as Python callables of the call's arguments, one answer for every call, or several taken in turn; `run()` returns the result as plain data, `calls(name)` the arguments of each call in the last run. Answers for people and events are `True` / `False`, a variant's name, or `{"variant", "value"}`. Raises `FlowFailed` (`kind`) and `MockError`, both public. | Built |
 
 ### 5.10 Editor support
 
@@ -340,7 +341,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~P-9~~ Waiting for input, events and time; cancelling runs | Built | Retired; moved to §5 (R-LANG-26, R-CHK-17, R-RUN-13, R-CLI-6, R-SRV-12, R-PY-7); see the decisions below. Journal format 3. |
 | ~~Webhooks that send events to runs~~ | Built | Moved to §5 (R-SRV-13); see the decisions below. |
 | ~~P-10~~ Tests, input-matched mocks and evals | Built | Retired; moved to §5 (R-LANG-27, R-CHK-18, R-AGT-12, R-CLI-7, R-PY-8); see the decisions below. |
-| A Python testing helper for pytest | Proposed | Left out of P-10, which keeps tests in the language: `ganymede_flow.testing` with mocks given as Python functions, for application developers. |
+| ~~A Python testing helper for pytest~~ | Built | Moved to §5 (R-PY-10); see the decisions below. |
 | Scorers and judges beyond one flow | Proposed | Left out of P-10: an eval takes one scorer flow (which may call a judge agent). Several named scores per case, and repeated runs per case to measure variance, would follow. |
 | ~~P-11~~ Prompt authoring: multiline text, prompt files and templates | Built | Retired; moved to §5 (R-LANG-28, R-CHK-19, R-CLI-8); see the decisions below. |
 | ~~Matching on variants in prompt templates~~ | Built | Moved to §5 (R-LANG-29, R-CHK-20); see the decisions below. |
@@ -354,6 +355,18 @@ of single tool calls inside an agent, image and document inputs, MCP tools, stre
 Postgres journal) are left for later proposals. A new sketch keeps the existing guarantees: the checker still
 proves capabilities only shrink, `gmd estimate` still shows a worst case, and a resumed run still replays rather
 than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
+
+### Decisions taken for the Python testing helper (now R-PY-10)
+
+- **A method, not a module**: `app.tester()` rather than `ganymede_flow.testing`, which stays internal like every
+  submodule. It finds flows, checks arguments and runs real tools exactly as the project does.
+- **The same engine as `test`**: a `FlowTester` run is a `test` declaration's run with Python answering the
+  mocks, so budgets, `real` tools and answer checking behave the same in both.
+- **Checked when called, not before**: a `test` declaration must mock all it may reach (E093). From Python, a
+  call that is not mocked is a `MockError` when it happens, so a test mocks only the path it takes.
+- **Plain data in and out**: arguments reach mocks, and results and `calls()` come back, as JSON-shaped Python
+  data (variants as their names, or `{"variant", "value"}` with a payload), the shape `RunResult.result` has.
+- **Flows are not mocked**: flows run as they are, as in `test`; mock what they call.
 
 ### Decisions taken for matching on variants in templates (now R-LANG-29, R-CHK-20)
 
@@ -762,3 +775,4 @@ than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
 | 2026-12-04 | Built thread expiry: R-RUN-14, R-CLI-9 and R-PY-9 added as Built, the §9 row retired with the decisions taken (whole threads go when idle; waiting runs keep them). |
 | 2026-12-04 | Built webhooks that send events: R-SRV-13 added as Built, the §9 row retired with the decisions taken (`event` on a hook; the body names the run; `flow` narrows it). |
 | 2026-12-04 | Built matching on variants in prompt templates: R-LANG-29 and R-CHK-20 added as Built, the §9 row retired with the decisions taken (`{if x == v}` and `{else if}` rather than `{match}`; E098 is an error). |
+| 2026-12-04 | Built the Python testing helper: R-PY-10 added as Built, the §9 row retired with the decisions taken (`app.tester()`; mocks checked when called). |

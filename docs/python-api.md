@@ -18,8 +18,8 @@ with ganymede_flow.load("my-app") as app:
 
 **The public API is exactly the names in `ganymede_flow.__all__`**, with the members listed on this page:
 
-`load`, `run`, `Project`, `RunResult`, `TestResult`, `EvalResult`, `GanymedeError`, `GanymedeCheckError`,
-`GanymedeUsageError`, `RunFailed`, `__version__`
+`load`, `run`, `Project`, `RunResult`, `TestResult`, `EvalResult`, `FlowTester`, `GanymedeError`,
+`GanymedeCheckError`, `GanymedeUsageError`, `RunFailed`, `FlowFailed`, `MockError`, `__version__`
 
 Everything else is internal and can change in any release, including:
 - every submodule (`ganymede_flow.parser`, `.checker`, `.journal`, `.runner`, ...)
@@ -90,6 +90,7 @@ that sets `temperature` or `thinking` fails with a provider error on a provider 
 | `flows()` | `list[str]` | Names of the flows in files that check cleanly. |
 | `estimate(flow, *, file=None)` | `dict` | The flow's static worst case: `calls`, `input_tokens`, `output_tokens`, `cost_usd` (`None` without prices) and `seconds`. |
 | `test(name=None, *, file=None)` | `list[TestResult]` | Run the project's [`test` declarations](language.md#tests): only those whose name contains `name` (any case), and only `file`'s, if given. Tests use only their own mocks, so they need no model access and journal nothing. A file that declares tests but does not check raises `GanymedeCheckError`. |
+| `tester(mocks=None)` | `FlowTester` | Test flows from Python: run them with mocks written in Python (a dict of name to answer), as a `test` declaration does with its `mock`s. See [`FlowTester`](#flowtester). |
 | `eval(flow, cases, *, score, file=None, budget=None, baseline=None)` | `EvalResult` | Run `flow` once per case and score each result with the flow named `score`, as `gmd eval` does. `cases` is the path of a JSONL file or a list of dicts. `budget` (USD, a number or `"$5"`) refuses to start if the worst case could cost more. `baseline` is the path of an earlier `EvalResult.save()`. Every run is journaled and uses this project's model access. `GanymedeUsageError` if the eval cannot start. |
 | `close()` | | Release the journal. Also called when a `with` block ends. |
 | `root` | `Path` | The project folder. |
@@ -125,6 +126,50 @@ A `Diagnostic` from `check()` has these public fields:
 | `message` | Why it failed: the `expect` that was false and what each side was, the failure nothing caught, or the mock answer that did not fit. Empty when it passed. |
 | `ms` | How long it took. |
 
+## `FlowTester`
+
+Made by `Project.tester(mocks)`. It runs flows the way a [`test` declaration](language.md#tests) does, but with
+mocks written in Python, for pytest and other Python test runners. No model is called, no person is asked,
+nothing is journaled, and tools run only when marked `real`.
+
+```python
+import ganymede_flow
+import pytest
+
+@pytest.fixture
+def app():
+    with ganymede_flow.load(".") as project:
+        yield project
+
+def test_urgent_tickets_are_approved_first(app):
+    t = app.tester({
+        "classify": lambda m: {"category": "billing", "urgency": "urgent", "summary": "Charged twice"},
+        "draft_reply": lambda t, m: "Sorry: " + t["summary"],
+        "human.approve": True,
+    })
+    assert t.run("triage", "I was charged twice!") == "Sorry: Charged twice"
+    assert len(t.calls("human.approve")) == 1
+```
+
+| Member | Returns | Meaning |
+|---|---|---|
+| `mock(name, *answers)` | `FlowTester` | Answer every call of agent or tool `name`, or of `human.approve`, `human.review`, `human.ask` or `event.wait`. With one answer, a callable is called with the call's arguments (an agent's or tool's by parameter name, a person's or event's by position: the value, the question, the event's name) and returns the answer; anything else answers every call. With several answers, each call takes the next, and one call too many is a `MockError`. Replaces an earlier mock of `name`. |
+| `real(*names)` | `FlowTester` | Run these tools for real, sandboxed as in a run, instead of mocking them. |
+| `run(flow, *args, file=None, **kwargs)` | the result | Run `flow` with these arguments (by position or by name, as for `Project.run`) and return its result as plain Python data. Raises `FlowFailed` if it fails, `MockError` if it calls something not mocked or a mock's answer does not fit, and `GanymedeUsageError` for an unknown flow or bad arguments. Budgets apply, each mocked agent call counting as one call that costs nothing. |
+| `calls(name)` | `list[dict]` | The arguments, by name and as plain Python data, of every call of `name` in the last `run`. `name` may be an agent, a tool (mocked or real), a flow (the one run included), `human.approve` and `human.review` (`value`), `human.ask` (`question`) or `event.wait` (`event`). |
+
+**Answers** are plain Python data, checked against the call's declared type as a model's answer would be: a
+dict for a record, a str for `Text` or for a variant without a payload (`"urgent"`), and
+`{"variant": "name", "value": ...}` for a variant with one, the form results come back in. For people and
+events:
+- `human.approve`: `True` or `"approved"` approves. `False` rejects, and so does
+  `{"variant": "rejected", "value": "why"}`, which also gives the reason.
+- `human.review`: the same, plus `{"variant": "edited", "value": new_value}`.
+- `human.ask`: the answer itself.
+- `event.wait`: `{"variant": "received", "value": v}` or `"timed_out"`.
+
+A rejection the flow does not handle fails the run, so `run` raises `FlowFailed` with `kind` `declined`.
+
 ## `EvalResult`
 
 | Member | Meaning |
@@ -147,6 +192,8 @@ catches it all. Of its subclasses, these are public:
 | `GanymedeCheckError` | A `.gmd` file does not parse or check. `str()` shows the problems like `gmd check`. | `path`, `source`, `diagnostics` |
 | `GanymedeUsageError` | The call itself is wrong: an unknown flow, wrong arguments, no model access, a missing price. | |
 | `RunFailed` | `run()` or `RunResult.value()` on a run that did not finish. | `result` (the `RunResult`) |
+| `FlowFailed` | `FlowTester.run()` on a flow that failed: a `fail` nothing caught, or a mocked rejection. | `message`, `kind` (`flow_failed` or `declined`) |
+| `MockError` | `FlowTester.run()` on a flow that calls something not mocked, or gets an answer that does not fit; also a mock that names no agent or tool, or a flow. | |
 
 Other subclasses can be raised, for example for an invalid `ganymede.toml` or a journal written by a newer
 version. Their class names are internal, so catch them as `GanymedeError`. `load()` also raises

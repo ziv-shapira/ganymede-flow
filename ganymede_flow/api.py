@@ -45,7 +45,8 @@ def _parse(source: str):
     return parse(source)
 from .project import Manifest, discover
 from .providers import MockProvider, build_provider
-from .testing import TestResult  # noqa: F401  (public: ganymede_flow.TestResult)
+from .testing import FlowFailed, FlowTester, TestResult  # noqa: F401  (public: ganymede_flow.TestResult, ...)
+from .errors import MockError  # noqa: F401  (public: ganymede_flow.MockError)
 from .evals import EvalResult  # noqa: F401  (public: ganymede_flow.EvalResult)
 from .runner import (RunOptions, awaiting, cancel_run, deliver_event, require_thread, resume_run,
                      start_run)
@@ -383,6 +384,11 @@ class Project:
                 continue
             out += run_unit(unit, name=name, file=self._shown(p), **self._test_options(unit))
         return out
+
+    def tester(self, mocks: Optional[dict] = None) -> FlowTester:
+        """A FlowTester: runs this project's flows with mocks written in Python (`{"classify": lambda message:
+        ..., "human.approve": True}`), for pytest. Nothing is journaled and no model is called."""
+        return FlowTester(self, mocks)
 
     def eval(self, flow: str, cases, *, score: str, file: Optional[str] = None, budget: Union[None, float, str] = None,
              baseline: Union[None, str, os.PathLike] = None) -> "EvalResult":

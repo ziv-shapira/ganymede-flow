@@ -707,7 +707,8 @@ flow order(item: Text) -> Text {
 
 A `test` declaration checks what flows do, with every model, tool, person and event wait answered by the
 test itself. `gmd test` runs the tests of every `.gmd` file in the project (or of the files it is given);
-`gmd run` and `gmd serve` ignore them.
+`gmd run` and `gmd serve` ignore them. To test flows from Python instead, with mocks written as Python
+functions (for pytest), see [`FlowTester`](python-api.md#flowtester).
 
 ```
 test "urgent tickets wait for approval" {

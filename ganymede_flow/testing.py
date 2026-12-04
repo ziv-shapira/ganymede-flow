@@ -11,10 +11,12 @@ import threading
 import time
 from collections import Counter
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 from . import nodes as N
 from .budget import BudgetMeter
+from .checker import MOCKABLE
 from .effects import NO_EVENT, LiveEffects, declined_message
 from .host import HostSettings, make_bridge
 from .errors import BudgetExceeded, ExpectFailed, FlowFail, GanymedeError, MockError
@@ -190,6 +192,175 @@ def run_test(chk, test: N.TestDecl, *, file: str = "", tracer: Optional[Tracer] 
     finally:
         fx.close()
     return done(True)
+
+
+# ====================================================================== testing flows from Python (pytest)
+class FlowFailed(GanymedeError):
+    """`FlowTester.run` ran a flow that failed: a `fail "..."` nothing caught, or a person's mocked `rejected`.
+    `kind` is `flow_failed` or `declined`, as `try` would report it."""
+
+    def __init__(self, message: str, kind: str = "flow_failed"):
+        super().__init__(message)
+        self.message, self.kind = message, kind
+
+
+_PEOPLE = ("human.approve", "human.review", "human.ask", "event.wait")
+
+
+def _as_variant(got: Any, name: str) -> Any:
+    """A Python mock's answer for a person or an event as the variant the language expects: `True` is
+    `approved`, `False` is `rejected("")`, and a variant may be written as its name (`"timed_out"`) or as
+    `{"variant": "received", "value": 4}`, the form results come back in."""
+    if isinstance(got, Variant):
+        return got
+    if got is True and name in ("human.approve", "human.review"):
+        return Variant("approved")
+    if got is False and name in ("human.approve", "human.review"):
+        return Variant("rejected", "")
+    if isinstance(got, str) and name != "human.ask":
+        return Variant(got)
+    if isinstance(got, dict) and set(got) == {"variant", "value"} and isinstance(got["variant"], str):
+        return Variant(got["variant"], got["value"])
+    return got
+
+
+class _PyMockEffects(TestEffects):
+    """TestEffects whose mocks are Python callables or values, and which records every call's arguments."""
+    __test__ = False
+
+    def __init__(self, chk, tester: "FlowTester", tracer: Tracer, **kw):
+        shell = SimpleNamespace(mocks=[], real=[], flow=SimpleNamespace(name="<python>"))
+        super().__init__(chk, shell, tracer, **kw)
+        self.tester = tester
+        self.real = set(tester._real)
+
+    def _record(self, name: str, args: dict) -> None:
+        with self._count_lock:
+            self.tester._calls.setdefault(name, []).append({k: to_jsonable(v) for k, v in args.items()})
+
+    def _mock(self, name: str, args: list) -> Any:
+        if name in _PEOPLE:
+            named = {MOCKABLE[name]: args[0]}
+        else:
+            named = dict(zip([p.name for p in self.chk.callables[name].params], args))
+        self._record(name, named)
+        got = self.tester._answer(name, named)
+        return _as_variant(got, name) if name in _PEOPLE else got
+
+    def call_tool(self, tool, args: dict, held=None, holder: str = "flow") -> Any:
+        if tool.name in self.real:
+            self._record(tool.name, args)
+        return super().call_tool(tool, args, held, holder)
+
+
+class _PyInterpreter(TestInterpreter):
+    __test__ = False
+
+    def run_flow(self, flow, args: dict) -> Any:
+        if self.chk.callables.get(flow.name) is flow:
+            self.fx._record(flow.name, args)
+        return super().run_flow(flow, args)
+
+
+class FlowTester:
+    """Run a project's flows with mocks written in Python, for pytest and other Python test runners. Made by
+    `Project.tester()`. No model, network, journal or person is used; tools run only when marked `real`.
+
+        t = app.tester({"classify": lambda message: {"category": "billing", "urgency": "urgent", "summary": "s"},
+                        "draft_reply": "Hi", "human.approve": True})
+        assert t.run("triage", "I was charged twice") == "Hi"
+        assert t.calls("classify") == [{"message": "I was charged twice"}]
+    """
+    __test__ = False
+
+    def __init__(self, project, mocks: Optional[dict] = None):
+        self._project = project
+        self._mocks: dict = {}                # name -> (answers, several)
+        self._used: Counter = Counter()        # answers taken in the current run
+        self._real: set = set()
+        self._calls: dict = {}
+        self._project_chk = None
+        self._lock = threading.Lock()           # `par` branches may call mocks at the same time
+        for name, answer in (mocks or {}).items():
+            self.mock(name, answer)
+
+    def mock(self, name: str, *answers) -> "FlowTester":
+        """Answer every call of agent or tool `name` (or `human.approve`, `human.review`, `human.ask`,
+        `event.wait`). One answer: a callable is called with the call's arguments by name (a person's or an
+        event's by position) and returns the answer; anything else is the answer to every call. Several answers:
+        each call takes the next, and a call after the last is a MockError. Replaces an earlier mock of `name`."""
+        if not answers:
+            raise TypeError(f"mock({name!r}) needs an answer")
+        self._real.discard(name)
+        self._mocks[name] = (list(answers), len(answers) > 1)
+        return self
+
+    def real(self, *names: str) -> "FlowTester":
+        """Run these tools for real, in their sandbox, instead of mocking them."""
+        for name in names:
+            self._mocks.pop(name, None)
+            self._real.add(name)
+        return self
+
+    def calls(self, name: str) -> list:
+        """The arguments (plain Python data, by name) of every call of `name` in the last `run`: an agent, a tool,
+        a flow (the one run included), or `human.approve` (`value`), `human.review` (`value`), `human.ask`
+        (`question`), `event.wait` (`event`)."""
+        return [dict(c) for c in self._calls.get(name, [])]
+
+    def _answer(self, name: str, args: dict) -> Any:
+        entry = self._mocks.get(name)
+        if entry is None:
+            raise MockError(f"`{name}` was called, but it is not mocked: tester.mock({name!r}, ...)"
+                            + (f" or tester.real({name!r})" if isinstance(self._project_chk.callables.get(name),
+                                                                         N.ToolDecl) else ""))
+        answers, several = entry
+        with self._lock:
+            used = self._used[name]
+            self._used[name] += 1
+        if several:
+            if used >= len(answers):
+                raise MockError(f"`{name}` was called {used + 1} times, but its mock has {len(answers)} answers")
+            return answers[used]
+        if callable(answers[0]):
+            return answers[0](*args.values()) if name in _PEOPLE else answers[0](**args)
+        return answers[0]
+
+    def _check(self, chk) -> None:
+        for name in self._mocks:
+            d = chk.callables.get(name)
+            if name in MOCKABLE or isinstance(d, (N.AgentDecl, N.ToolDecl)):
+                continue
+            raise MockError(f"cannot mock `{name}`: " + ("flows run as they are; mock what they call"
+                                                          if isinstance(d, N.FlowDecl) else "no agent or tool has that name"))
+        for name in self._real:
+            if not isinstance(chk.callables.get(name), N.ToolDecl):
+                raise MockError(f"real({name!r}): `{name}` is not a tool")
+
+    def run(self, flow: str, *args, file: Optional[str] = None, **kwargs) -> Any:
+        """Run `flow` with these arguments (as for `Project.run`) and return its result as plain Python data.
+        FlowFailed if it fails, MockError if it calls something not mocked or a mock's answer does not fit,
+        GanymedeUsageError for bad arguments. `calls()` then says what it called."""
+        app = self._project
+        entry, decl = app._find(flow, file)
+        values = app._args(decl, entry.chk, args, kwargs)
+        self._check(entry.chk)
+        self._project_chk = entry.chk
+        self._calls, self._used = {}, Counter()
+        opts = app._test_options(entry)
+        max_parallel = opts.pop("max_parallel")
+        tracer = app._tracer()
+        fx = _PyMockEffects(entry.chk, self, tracer, prices=opts["prices"],
+                            host=make_bridge(opts["host"], opts["base_dirs"]), base_dirs=opts["base_dirs"],
+                            capabilities=opts["capabilities"])
+        interp = _PyInterpreter(entry.chk, fx, tracer, **({"max_parallel": max_parallel} if max_parallel else {}))
+        fx.interp = interp
+        try:
+            return to_jsonable(interp.run_flow(decl, values))
+        except FlowFail as e:
+            raise FlowFailed(e.message, e.kind) from None
+        finally:
+            fx.close()
 
 
 def tests_of(unit, name: Optional[str] = None) -> list:

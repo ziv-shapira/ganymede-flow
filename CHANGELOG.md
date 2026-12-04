@@ -25,6 +25,12 @@ Runs started before resume as they were. The HTTP API (1) is unchanged; its addi
 `provider=` keeps working; it is offered new optional keywords only if its `complete()` accepts them. The Python
 API adds `Project.test()`, `Project.eval()`, `TestResult` and `EvalResult`.
 
+- **Testing flows from Python**: `app.tester({...})` runs a project's flows with mocks written in Python, so
+  they can be tested with pytest: `{"classify": lambda m: {...}, "draft_reply": "Hi", "human.approve": True}`.
+  A mock is a function of the call's arguments, an answer for every call, or several answers taken in
+  turn. `.real("tool")` runs a tool for real, `.run(flow, ...)` returns the result as plain Python data, and
+  `.calls(name)` lists the arguments of every call. Nothing is journaled and no model is called. New public
+  names: `FlowTester`, `FlowFailed` and `MockError`. See [docs/python-api.md](docs/python-api.md#flowtester).
 - **Prompt templates match variants**: `{if t.urgency == high}...{end}` includes a section when a value is
   that variant, and `{if t.urgency != low}` when it is not. `{else if ...}` chains conditions, closed by one
   `{end}`. A comparison with a variant the value cannot be, or with a value that is not a variant, is the
