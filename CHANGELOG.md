@@ -15,66 +15,43 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 
 ## 0.15.0 - 2026-12-04
 
-New in language version 1, with nothing removed: a program that checked clean before still does and means the
-same, except that `per`, `thread`, `event`, `state`, `approval`, `test`, `mock`, `real`, `expect` and `as` are now keywords, so a `.gmd`
-file that uses any of them as a name must rename it, and a prompt that contains `{{` or a template tag
-(`{end}`, `{else}`, `{for x in y}`, `{if x}`) as plain text now reads it differently (see prompts below). **The journal format is now 4**: an older journal is upgraded the first time this version
-opens it, after a copy is saved as `journal.db.format<N>.bak`, and an older `gmd` cannot open it afterwards.
-Runs started before resume as they were. The HTTP API (1) is unchanged; its additions are optional, and a run's
-`status` may now also be `cancelled`. In the Python API, a custom
-`provider=` keeps working; it is offered new optional keywords only if its `complete()` accepts them. The Python
-API adds `Project.test()`, `Project.eval()`, `Project.stream()`, `on_event=` on `run()` and `resume()`,
-`TestResult` and `EvalResult`.
+Ganymede's biggest release so far: memory and state that last across runs, flows that wait for answers, events
+and time, tests and evals, agents that use other agents, MCP tools, images and documents, streaming,
+OpenTelemetry traces and a journal in PostgreSQL.
 
-- **Import a file under a name**: `import "lib/github.gmd" as gh` keeps that file's names apart from yours:
-  you write `gh.search(q)`, `gh.Issue`, `tools [gh.search]`, so two libraries can both have a `search`. A plain
-  `import` works as before.
-- **Show agents images and documents**: give an agent a parameter of the new built-in type `Image` or
-  `Document` (or a list of them) and the model sees the picture or the PDF, not a file name. Make one with
-  `image.file("photos/cat.png")`, `image.url(...)`, `document.file(...)` and so on, or pass
-  `{"path": "..."}` as input. Reading a file needs `fs.read` in the agent's `uses`. `Image`, `Document`,
-  `image.` and `document.` are new built-in names.
-- **Watch a run as it happens**: `gmd run ... --stream` prints the run's events as JSON lines (each agent call,
-  the model's words as it writes them, each tool call, and how the run ended). `gmd serve` streams them as
-  server-sent events from `GET /runs/{id}/stream`, or from `POST /runs` with `"stream": true`, and Python has
-  `for event in app.stream(flow, ...)`. See [docs/streaming.md](docs/streaming.md).
-- **OpenTelemetry traces**: set `OTEL_EXPORTER_OTLP_ENDPOINT` and every run is sent to your collector (Jaeger,
-  Tempo, Honeycomb, ...) as a trace with a span per agent and tool call, token counts included. Nothing to
-  install, and no prompts or answers are sent. See [docs/observability.md](docs/observability.md).
-- **Keep the journal in PostgreSQL**: `pip install "ganymede-flow[postgres]"`, then set
-  `GANYMEDE_JOURNAL=postgresql://...` (or `journal = "postgresql://..."` in `ganymede.toml`, or `--journal`).
-  Several `gmd serve` processes, on several machines, can share it. Everything works as with the SQLite file,
-  encryption included; `gmd doctor` checks the connection. A password in the URL is never shown. See
-  [docs/journal.md](docs/journal.md#a-journal-in-postgresql).
-- `GANYMEDE_JOURNAL` names the journal (a file or a URL) ahead of `ganymede.toml`.
-- Fixed: with `--yes`, the trace line of an agent's tool call that needs approval showed `â†’` instead of an arrow.
-- **Approve an agent's risky tool calls**: mark a tool `approval` (`needs [net] approval = python
-  "billing:refund"`) and each call an agent's model makes to it waits for a person, who sees the agent, the
-  tool and the arguments, and approves or rejects as for `human.approve` (at the terminal, `gmd resume
-  --approve/--reject`, Python or `POST /runs/{id}/approve`). A rejected call does not run: the agent is told,
-  with your reason, and carries on. Flows that call the tool directly are not asked.
-- **Optional values and maps**: `Text?` is a `Text` or `none` (`null` in JSON), so a record can have fields an
-  agent may leave out (`phone: Text?`), and `match x { none => ...  some(p) => ... }` takes the value out.
-  `[Text: Int]` is a map, written `["a": 1]` or `[:]`, used with `map.get`, `map.get_or`, `map.set`,
-  `map.remove`, `map.has`, `map.keys`, `map.values` and `map.len`.
-- **Breaking: simpler JSON for unions.** A `Text`, number, `Bool` or list in a union is now written as itself,
+### Before you upgrade
+
+Still language version 1, and a program that checked clean before still means the same, with these exceptions:
+
+- **New keywords**: `per`, `thread`, `event`, `state`, `approval`, `test`, `mock`, `real`, `expect` and `as`.
+  A `.gmd` file that uses one of them as a name must rename it.
+- **New built-in names**: `none`, `some`, `Image`, `Document`, and the `text.`, `list.`, `math.`, `map.`,
+  `image.` and `document.` helpers. A tool, agent or flow you declared with one of these names must be renamed.
+- **Prompts are templates now**: a prompt that contains `{{` or a template tag (`{end}`, `{else}`,
+  `{for x in y}`, `{if x}`) as plain text reads it differently. Write `{{` for the `{` of those.
+- **Simpler JSON for unions.** A `Text`, number, `Bool` or list in a union is now written as itself,
   not as `{"variant": "Text", "value": ...}`, and so is a record when nothing else in the union is a record or
   a variant (as in `Contact?`). `none` is `null`. The old tagged form is still accepted as input. `none`,
   `some` and the `map.` helpers are new built-in names.
-- **MCP tools**: declare a server in `ganymede.toml` (`[mcp.github]` with `command = [...]` for a local one, or
-  `url` and `headers` for a remote one) and use its tools like any other: `tool search(q: Text) -> [Issue]
-  needs [net] = mcp "github:search_issues"`. Agents and flows call them with the usual capability checks,
-  journaling, `idempotent`, `approval` and tests. A server starts with the run and stops when it ends. MCP
-  servers run outside Ganymede's sandbox, so `gmd check` warns about each one (W008); `gmd doctor` starts them
-  and compares your declarations with what they list.
-- Fixed: a tool argument holding a variant (such as an enum value) or `none` is now sent to the tool correctly.
-- **Built-in helpers for text, lists and numbers**, so everyday computing no longer needs a tool:
-  `text.lower`, `text.trim`, `text.split`, `text.join`, `text.replace`, `text.slice`, `text.contains` and more;
-  `list.sort`, `list.unique`, `list.concat`, `list.slice`, `list.sum`, `list.max(xs, fallback)`;
-  `math.round`, `math.min`, `math.abs`, `math.to_float`. `text.to_int(t)` returns `number(n)` or
-  `not_a_number` for you to `match`. They are checked like any call and never fail on valid input. A tool,
-  agent or flow you declared with one of these names must be renamed. See "Built-in helpers" in the language
-  reference.
+- **The journal format is now 4**: an older journal is upgraded the first time this version opens it, after a
+  copy is saved as `journal.db.format<N>.bak`, and an older `gmd` cannot open it afterwards. Runs started
+  before resume as they were.
+- **HTTP API**: still version 1. Its additions are optional, and a run's `status` may now also be `cancelled`.
+- **Python API**: a custom `provider=` keeps working; it is offered new optional keywords only if its
+  `complete()` accepts them. New: `Project.test()`, `Project.eval()`, `Project.tester()`, `Project.stream()`,
+  `on_event=` on `run()` and `resume()`, and the public `TestResult`, `EvalResult`, `FlowTester`,
+  `FlowFailed` and `MockError`. `EvalResult.scorer` is now `scorers` (see evals below).
+
+### Threads, waiting and memory
+
+- **Memory that lasts across runs**: `memory 30 per thread` on an agent keeps its last 30 questions and answers
+  across every run started with the same thread id: `gmd run --thread ID`, `app.run(..., thread="ID")` in
+  Python, or `"thread"` in `POST /runs`. Use a user or conversation id, and a chat assistant picks up where the
+  last run left off. A flow that may call such an agent needs a thread, and a run sees the thread as it was when
+  it started, so a resumed run remembers the same things. The memory is kept in the journal (encrypted with it)
+  until you clear it: `gmd threads`, `gmd threads show ID` and `gmd threads clear ID`, with the same in Python
+  (`threads()`, `thread_memory()`, `clear_thread()`) and over HTTP (`GET /threads`, `GET` and `DELETE
+  /threads/{id}`). `gmd runs --thread ID` lists a thread's runs.
 - **State per thread**: declare facts a conversation keeps across runs, with a type and a default
   (`state profile: Profile per thread = { plan: free, visits: 0 }`), read them with `thread.profile` and
   replace them with `thread.profile = ...`. Reads see the thread's current value and are journaled, so a resumed
@@ -85,34 +62,46 @@ API adds `Project.test()`, `Project.eval()`, `Project.stream()`, `on_event=` on 
   `DELETE /threads/{id}`, which now forget state as well as memory. In tests, state starts at its defaults and
   `expect thread.profile.visits == 1` works; `FlowTester.run(..., state={...})` sets starting values. This is
   journal format 4.
-- **Evals with several scores and repeated runs**: `gmd eval ... --score exact --score tone` scores every
-  result with each scorer flow and reports each one's mean as well as the overall mean (`score=["exact",
-  "tone"]` in Python). `--repeat 5` runs each case five times and reports how much each score varies between
-  runs (the spread), since a model does not answer the same way twice. `--budget` counts every scorer and run,
-  and `--baseline` compares each scorer's mean too. `EvalResult` now has `scorers` (it had `scorer`),
-  `repeat`, `means`, `spread` and each case's `runs` and `scores`, and `failures` counts runs. Files saved
-  with `--out` before this still work as a baseline.
-- **Testing flows from Python**: `app.tester({...})` runs a project's flows with mocks written in Python, so
-  they can be tested with pytest: `{"classify": lambda m: {...}, "draft_reply": "Hi", "human.approve": True}`.
-  A mock is a function of the call's arguments, an answer for every call, or several answers taken in
-  turn. `.real("tool")` runs a tool for real, `.run(flow, ...)` returns the result as plain Python data, and
-  `.calls(name)` lists the arguments of every call. Nothing is journaled and no model is called. New public
-  names: `FlowTester`, `FlowFailed` and `MockError`. See [docs/python-api.md](docs/python-api.md#flowtester).
-- **Prompt templates match variants**: `{if t.urgency == high}...{end}` includes a section when a value is
-  that variant, and `{if t.urgency != low}` when it is not. `{else if ...}` chains conditions, closed by one
-  `{end}`. A comparison with a variant the value cannot be, or with a value that is not a variant, is the
-  new check E098. Before, a flow had to turn the variant into a `Bool` for the prompt.
-- **Webhooks can send events**: a `[[serve.hooks]]` entry with `event = "paid"` and `run_field =
-  "metadata.run_id"` sends event `paid` to the run its JSON body names, so a payment provider or CI system
-  can wake the run waiting for it with `event.wait`, with nothing in between. `value_field` picks the event's
-  value out of the body (the whole body without it), and `flow` limits it to runs of one flow. It is signed
-  like any hook, and a resent delivery is sent once. A `[[serve.hooks]]` entry with a key Ganymede does not
-  know is now refused instead of ignored. See [docs/http-api.md](docs/http-api.md#hooks-that-send-an-event).
 - **Idle threads are forgotten**: `thread_ttl = "30d"` under `[run]` in `ganymede.toml` forgets what a thread
   remembers once it has been idle that long (nothing added, no run started or changed, and no run of it still
   waiting). A run that starts in such a thread starts fresh, and `gmd serve` sweeps every 10 minutes.
   `gmd threads expire` does it at once (`--idle 30d` without the setting, `--dry-run` to list them), and so does
   `app.expire_threads()` in Python. The runs themselves stay in the journal.
+- **Flows can wait for answers, events and time**, for as long as it takes, without holding a process:
+  - `let qty: Int in 1..100 = await human.ask("How many?")` asks a person for a typed value. An answer that does
+    not fit is refused and the run keeps waiting. Answer at the terminal, or later with
+    `gmd resume RUN --answer 3`, `app.resume(run_id, answer=3)` or `POST /runs/{id}/answer` (the approver token
+    may answer too).
+  - `event payment_received: Payment` declares something from outside, and
+    `match await event.wait("payment_received", 48h) { received(p) => ... timed_out => ... }` waits for it. Send
+    it with `gmd signal RUN payment_received --value-file payment.json`, `app.signal(...)` or
+    `POST /runs/{id}/events/payment_received`; a value that does not fit is refused, and an event sent early is
+    kept until the run asks for it.
+  - `await time.sleep(24h)` waits. `gmd serve` wakes such runs on time, and times out `event.wait`s; without it,
+    `gmd resume RUN` continues a run whose time is up.
+  - Durations are written `30s`, `5min`, `2h` or `7d`. New checks: E089 (`human.ask` with nothing saying what
+    type its answer is), E090 (a duration out of place, or zero) and E091 (an event that is not declared).
+- **Cancel a run**: `gmd cancel RUN`, `app.cancel(run_id)` or `POST /runs/{id}/cancel` ends a run for good,
+  whether it is waiting or working. A working run stops at its next step, and its tool workers are stopped at
+  once when it runs in the same process. A cancelled run cannot be resumed; `gmd resume` on one exits with
+  code 11.
+
+### Language
+
+- **Optional values and maps**: `Text?` is a `Text` or `none` (`null` in JSON), so a record can have fields an
+  agent may leave out (`phone: Text?`), and `match x { none => ...  some(p) => ... }` takes the value out.
+  `[Text: Int]` is a map, written `["a": 1]` or `[:]`, used with `map.get`, `map.get_or`, `map.set`,
+  `map.remove`, `map.has`, `map.keys`, `map.values` and `map.len`.
+- **Built-in helpers for text, lists and numbers**, so everyday computing no longer needs a tool:
+  `text.lower`, `text.trim`, `text.split`, `text.join`, `text.replace`, `text.slice`, `text.contains` and more;
+  `list.sort`, `list.unique`, `list.concat`, `list.slice`, `list.sum`, `list.max(xs, fallback)`;
+  `math.round`, `math.min`, `math.abs`, `math.to_float`. `text.to_int(t)` returns `number(n)` or
+  `not_a_number` for you to `match`. They are checked like any call and never fail on valid input. A tool,
+  agent or flow you declared with one of these names must be renamed. See "Built-in helpers" in the language
+  reference.
+- **Import a file under a name**: `import "lib/github.gmd" as gh` keeps that file's names apart from yours:
+  you write `gh.search(q)`, `gh.Issue`, `tools [gh.search]`, so two libraries can both have a `search`. A plain
+  `import` works as before.
 - **Prompts that read like prompts**: a `"""` text block runs over several lines, keeps `"` as it is and drops
   its common indentation, so a long prompt no longer needs `\n` escapes. `{ file "prompts/classify.md" }` reads
   an agent's prompt from a file next to the `.gmd` file; it is checked like an inline prompt and stored with the
@@ -123,19 +112,18 @@ API adds `Project.test()`, `Project.eval()`, `Project.stream()`, `on_event=` on 
   each prompt as it is sent, and `gmd show RUN --prompts` shows a finished run's. This changes the meaning of
   prompts that contained `{{`, `{end}`, `{else}`, `{for ... in ...}` or `{if ...}` as text: write `{{` for the
   `{` of those.
-- **Tests in the language**: a `test "name" { ... }` declaration runs flows with every agent, tool, person and
-  event wait answered by its own `mock`s (`mock classify(m) = billing`, `mock human.approve(v) = approved`,
-  `mock event.wait(name) = received(4)`), or tools marked `real`, then checks the outcome with `expect` and
-  `calls(name)`. `gmd test` runs them with no API key and exits 1 if one fails, and so does `app.test()` in
-  Python. The checker makes sure a test mocks everything it may reach (E093), so a test never calls a model by
-  accident. New checks: E092 to E095 and W007. See "Tests" in [docs/language.md](docs/language.md#tests).
-- **Evals**: `gmd eval FILE FLOW --cases cases.jsonl --score SCORER` runs a flow over every case with the real
-  model, scores each result with a flow that returns a score from 0.0 to 1.0, and reports the mean, the
-  failures and the cost. `--budget '$2'` refuses to start if the worst case could cost more, `--out` saves the
-  scores, and `--baseline` compares with an earlier run and exits 1 if the mean drops. In Python: `app.eval()`.
-- **Mock scripts can answer by input**: an entry `{"when": {"m": "The app crashes"}, "answer": ...}` in a
-  `--mock` script answers every call whose arguments match, as often as it matches, so one script can serve many
-  eval cases. Entries without `when` are used in order, as before.
+- **Prompt templates match variants**: `{if t.urgency == high}...{end}` includes a section when a value is
+  that variant, and `{if t.urgency != low}` when it is not. `{else if ...}` chains conditions, closed by one
+  `{end}`. A comparison with a variant the value cannot be, or with a value that is not a variant, is the
+  new check E098. Before, a flow had to turn the variant into a `Bool` for the prompt.
+
+### Agents and models
+
+- **Show agents images and documents**: give an agent a parameter of the new built-in type `Image` or
+  `Document` (or a list of them) and the model sees the picture or the PDF, not a file name. Make one with
+  `image.file("photos/cat.png")`, `image.url(...)`, `document.file(...)` and so on, or pass
+  `{"path": "..."}` as input. Reading a file needs `fs.read` in the agent's `uses`. `Image`, `Document`,
+  `image.` and `document.` are new built-in names.
 - **Settings for each agent**: `with { max_tokens: 800, rounds: 2, retries: 0, temperature: 0.0, thinking: 8k,
   system: "..." }` on an agent sets how its model calls are made. Before, every agent shared `[run] max_tokens`
   and `max_rounds`, so a one-word classifier reserved as much of a budget as a long writer. Keys left out keep
@@ -165,32 +153,74 @@ API adds `Project.test()`, `Project.eval()`, `Project.stream()`, `on_event=` on 
   parameter's type, is what the model is told it does:
   `tool fs.read(path: Text "A path in the project") -> Text "Reads a text file." needs [...] = ...`. Before,
   every tool was described to the model only as "Host tool `name`".
-- **Memory that lasts across runs**: `memory 30 per thread` on an agent keeps its last 30 questions and answers
-  across every run started with the same thread id: `gmd run --thread ID`, `app.run(..., thread="ID")` in
-  Python, or `"thread"` in `POST /runs`. Use a user or conversation id, and a chat assistant picks up where the
-  last run left off. A flow that may call such an agent needs a thread, and a run sees the thread as it was when
-  it started, so a resumed run remembers the same things. The memory is kept in the journal (encrypted with it)
-  until you clear it: `gmd threads`, `gmd threads show ID` and `gmd threads clear ID`, with the same in Python
-  (`threads()`, `thread_memory()`, `clear_thread()`) and over HTTP (`GET /threads`, `GET` and `DELETE
-  /threads/{id}`). `gmd runs --thread ID` lists a thread's runs.
-- **Flows can wait for answers, events and time**, for as long as it takes, without holding a process:
-  - `let qty: Int in 1..100 = await human.ask("How many?")` asks a person for a typed value. An answer that does
-    not fit is refused and the run keeps waiting. Answer at the terminal, or later with
-    `gmd resume RUN --answer 3`, `app.resume(run_id, answer=3)` or `POST /runs/{id}/answer` (the approver token
-    may answer too).
-  - `event payment_received: Payment` declares something from outside, and
-    `match await event.wait("payment_received", 48h) { received(p) => ... timed_out => ... }` waits for it. Send
-    it with `gmd signal RUN payment_received --value-file payment.json`, `app.signal(...)` or
-    `POST /runs/{id}/events/payment_received`; a value that does not fit is refused, and an event sent early is
-    kept until the run asks for it.
-  - `await time.sleep(24h)` waits. `gmd serve` wakes such runs on time, and times out `event.wait`s; without it,
-    `gmd resume RUN` continues a run whose time is up.
-  - Durations are written `30s`, `5min`, `2h` or `7d`. New checks: E089 (`human.ask` with nothing saying what
-    type its answer is), E090 (a duration out of place, or zero) and E091 (an event that is not declared).
-- **Cancel a run**: `gmd cancel RUN`, `app.cancel(run_id)` or `POST /runs/{id}/cancel` ends a run for good,
-  whether it is waiting or working. A working run stops at its next step, and its tool workers are stopped at
-  once when it runs in the same process. A cancelled run cannot be resumed; `gmd resume` on one exits with
-  code 11.
+- **Approve an agent's risky tool calls**: mark a tool `approval` (`needs [net] approval = python
+  "billing:refund"`) and each call an agent's model makes to it waits for a person, who sees the agent, the
+  tool and the arguments, and approves or rejects as for `human.approve` (at the terminal, `gmd resume
+  --approve/--reject`, Python or `POST /runs/{id}/approve`). A rejected call does not run: the agent is told,
+  with your reason, and carries on. Flows that call the tool directly are not asked.
+- **MCP tools**: declare a server in `ganymede.toml` (`[mcp.github]` with `command = [...]` for a local one, or
+  `url` and `headers` for a remote one) and use its tools like any other: `tool search(q: Text) -> [Issue]
+  needs [net] = mcp "github:search_issues"`. Agents and flows call them with the usual capability checks,
+  journaling, `idempotent`, `approval` and tests. A server starts with the run and stops when it ends. MCP
+  servers run outside Ganymede's sandbox, so `gmd check` warns about each one (W008); `gmd doctor` starts them
+  and compares your declarations with what they list.
+
+### Testing and evals
+
+- **Tests in the language**: a `test "name" { ... }` declaration runs flows with every agent, tool, person and
+  event wait answered by its own `mock`s (`mock classify(m) = billing`, `mock human.approve(v) = approved`,
+  `mock event.wait(name) = received(4)`), or tools marked `real`, then checks the outcome with `expect` and
+  `calls(name)`. `gmd test` runs them with no API key and exits 1 if one fails, and so does `app.test()` in
+  Python. The checker makes sure a test mocks everything it may reach (E093), so a test never calls a model by
+  accident. New checks: E092 to E095 and W007. See "Tests" in [docs/language.md](docs/language.md#tests).
+- **Testing flows from Python**: `app.tester({...})` runs a project's flows with mocks written in Python, so
+  they can be tested with pytest: `{"classify": lambda m: {...}, "draft_reply": "Hi", "human.approve": True}`.
+  A mock is a function of the call's arguments, an answer for every call, or several answers taken in
+  turn. `.real("tool")` runs a tool for real, `.run(flow, ...)` returns the result as plain Python data, and
+  `.calls(name)` lists the arguments of every call. Nothing is journaled and no model is called. New public
+  names: `FlowTester`, `FlowFailed` and `MockError`. See [docs/python-api.md](docs/python-api.md#flowtester).
+- **Evals**: `gmd eval FILE FLOW --cases cases.jsonl --score SCORER` runs a flow over every case with the real
+  model, scores each result with a flow that returns a score from 0.0 to 1.0, and reports the mean, the
+  failures and the cost. `--budget '$2'` refuses to start if the worst case could cost more, `--out` saves the
+  scores, and `--baseline` compares with an earlier run and exits 1 if the mean drops. In Python: `app.eval()`.
+- **Evals with several scores and repeated runs**: `gmd eval ... --score exact --score tone` scores every
+  result with each scorer flow and reports each one's mean as well as the overall mean (`score=["exact",
+  "tone"]` in Python). `--repeat 5` runs each case five times and reports how much each score varies between
+  runs (the spread), since a model does not answer the same way twice. `--budget` counts every scorer and run,
+  and `--baseline` compares each scorer's mean too. `EvalResult` now has `scorers` (it had `scorer`),
+  `repeat`, `means`, `spread` and each case's `runs` and `scores`, and `failures` counts runs. Files saved
+  with `--out` before this still work as a baseline.
+- **Mock scripts can answer by input**: an entry `{"when": {"m": "The app crashes"}, "answer": ...}` in a
+  `--mock` script answers every call whose arguments match, as often as it matches, so one script can serve many
+  eval cases. Entries without `when` are used in order, as before.
+
+### Running and operating
+
+- **Watch a run as it happens**: `gmd run ... --stream` prints the run's events as JSON lines (each agent call,
+  the model's words as it writes them, each tool call, and how the run ended). `gmd serve` streams them as
+  server-sent events from `GET /runs/{id}/stream`, or from `POST /runs` with `"stream": true`, and Python has
+  `for event in app.stream(flow, ...)`. See [docs/streaming.md](docs/streaming.md).
+- **OpenTelemetry traces**: set `OTEL_EXPORTER_OTLP_ENDPOINT` and every run is sent to your collector (Jaeger,
+  Tempo, Honeycomb, ...) as a trace with a span per agent and tool call, token counts included. Nothing to
+  install, and no prompts or answers are sent. See [docs/observability.md](docs/observability.md).
+- **Keep the journal in PostgreSQL**: `pip install "ganymede-flow[postgres]"`, then set
+  `GANYMEDE_JOURNAL=postgresql://...` (or `journal = "postgresql://..."` in `ganymede.toml`, or `--journal`).
+  Several `gmd serve` processes, on several machines, can share it. Everything works as with the SQLite file,
+  encryption included; `gmd doctor` checks the connection. A password in the URL is never shown. See
+  [docs/journal.md](docs/journal.md#a-journal-in-postgresql).
+- `GANYMEDE_JOURNAL` names the journal (a file or a URL) ahead of `ganymede.toml`.
+- **Webhooks can send events**: a `[[serve.hooks]]` entry with `event = "paid"` and `run_field =
+  "metadata.run_id"` sends event `paid` to the run its JSON body names, so a payment provider or CI system
+  can wake the run waiting for it with `event.wait`, with nothing in between. `value_field` picks the event's
+  value out of the body (the whole body without it), and `flow` limits it to runs of one flow. It is signed
+  like any hook, and a resent delivery is sent once. A `[[serve.hooks]]` entry with a key Ganymede does not
+  know is now refused instead of ignored. See [docs/http-api.md](docs/http-api.md#hooks-that-send-an-event).
+
+### Fixed
+
+- With `--yes`, the trace line of an auto-approved tool call that needs approval showed garbled characters
+  instead of an arrow.
+- A tool argument holding a variant (such as an enum value) or `none` is now sent to the tool correctly.
 - **Windows**: a `ganymede.toml` saved with a UTF-8 byte-order mark (as PowerShell 5.1's
   `Set-Content -Encoding utf8` and older Notepad write it) no longer fails with "invalid TOML" on line 1. A
   manifest that is not UTF-8 at all now gets a clear message instead of a Python error.
