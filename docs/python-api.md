@@ -162,9 +162,9 @@ def test_urgent_tickets_are_approved_first(app):
 | `calls(name)` | `list[dict]` | The arguments, by name and as plain Python data, of every call of `name` in the last `run`. `name` may be an agent, a tool (mocked or real), a flow (the one run included), `human.approve` and `human.review` (`value`), `human.ask` (`question`) or `event.wait` (`event`). |
 
 **Answers** are plain Python data, checked against the call's declared type as a model's answer would be: a
-dict for a record, a str for `Text` or for a variant without a payload (`"urgent"`), and
-`{"variant": "name", "value": ...}` for a variant with one, the form results come back in. For people and
-events:
+dict for a record, a str for `Text` or for a variant without a payload (`"urgent"`), `None` for `none`, a dict
+for a map, and `{"variant": "name", "value": ...}` for a variant with one, the form results come back in (see
+[how unions are written in JSON](language.md#types)). For people and events:
 - `human.approve`: `True` or `"approved"` approves. `False` rejects, and so does
   `{"variant": "rejected", "value": "why"}`, which also gives the reason.
 - `human.review`: the same, plus `{"variant": "edited", "value": new_value}`.

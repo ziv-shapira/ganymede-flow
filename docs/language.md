@@ -101,6 +101,8 @@ type Ticket   = { category: Category, urgency: routine | urgent, summary: Text }
 type Path     = Text                                      // an alias
 type Steps    = [Text]                                    // a list
 type Levels   = [low | high]                              // a list whose items are either
+type Contact  = { name: Text, phone: Text? }              // an optional field: a Text or `none`
+type Stock    = [Text: Int]                               // a map from Text keys to Ints
 ```
 
 - A **union** is `A | B | ...`. Each alternative is a variant name, optionally with a payload `name(Type)`, or
@@ -108,6 +110,13 @@ type Levels   = [low | high]                              // a list whose items 
 - A **record** is `{ field: Type, ... }`; a field's type may itself be an inline union.
 - `[T]` is a list of `T`. Lists are written as literals (`[a, b]`, `[]`; see [Expressions](#expressions)),
   or come from agents, tools and the list built-ins.
+- `T?` is an **optional** `T`: short for `T | none`. `none` is a built-in variant, the missing value, written
+  as `null` in JSON. A limit goes after the `?` (`Text? max 280`); `[Text?]` is a list whose items may be
+  `none`, and `[Text]?` a list or `none`. A payload cannot be optional (`found(Text?)` is a syntax error):
+  name the type first, `type MaybeText = Text?`. See [Optional values](#optional-values).
+- `[Text: T]` is a **map** from `Text` keys to `T` values; the keys are always `Text` (anything else is a
+  syntax error). Maps are written as literals (`["a": 1, "b": 2]`, `[:]` for an empty one) and used with the
+  `map.` [helpers](#built-in-helpers). See [Maps](#maps).
 - Variant names are global within a program: `urgent` means the same variant wherever it appears, including
   inside a list type (`[low | high]` declares `low` and `high`). So a variant has one payload type everywhere:
   `done(Text)` in one type and `done(Int)` or a plain `done` in another is E003.
@@ -116,7 +125,9 @@ type Levels   = [low | high]                              // a list whose items 
   (`urgency: routine | urgent`), and a capitalized name must be a declared or built-in type, so a typo like
   `summary: Txet` is E002 rather than a new variant called `Txet`.
 - A record declares each field once (E003). The built-in types `Text`, `Int`, `Float`, `Bool`, `Unit` and
-  `Error` cannot be declared again (E003).
+  `Error` cannot be declared again (E003), and neither can a variant called `some`, or `none` with a payload.
+- A union cannot hold both a map and a record, at any depth (`[Text: Int] | Profile`, `[[Text: Int] | Profile]`):
+  both are JSON objects, so a value could be either (E100). Wrap one in a variant: `found(Profile)`.
 - A type cannot contain itself, directly or through other types (`type Node = { next: [Node] }`): E081.
 - A text after the type, or after a record field's type, **describes** it. Descriptions go to the model in
   the JSON Schema and help it answer: `type Ticket = { summary: Text "One sentence" } "A support ticket"`.
@@ -464,7 +475,7 @@ flow triage(message: Text) -> Text
 | `x = e` | Reassign a `mut` binding; the new value must fit its type (E012, E015). |
 | `thread.NAME = e` | Replace the run's thread's value of a [`state`](#state); it must fit the state's type (E012). |
 | `if e { ... } else { ... }` | `e` must be a `Bool` (E069). `else` is optional. To branch on variants, use `match`. |
-| `match e { variant => stmt  variant(x) => stmt  _ => stmt }` | Must cover every variant, or have `_` (E013). `variant(x)` binds the payload (E082 if the variant has none), and `Record(r)` binds a record member of the union. An arm after `_`, or for a variant matched above, never runs (W005). An arm body is one statement, often a block `{ ... }`. |
+| `match e { variant => stmt  variant(x) => stmt  _ => stmt }` | Must cover every variant, or have `_` (E013). `variant(x)` binds the payload (E082 if the variant has none), `Record(r)` binds a record member of the union, and `Text(t)` (or `Int(n)`, `Float(x)`, `Bool(b)`) a value of that type. On an optional value, `some(x)` matches everything but `none` and binds it (E017 if the value cannot be `none`). An arm after `_`, or for a variant matched above, never runs (W005). An arm body is one statement, often a block `{ ... }`. |
 | `loop max N { ... }` | Runs the body `N` times. `max N` is required (E020). Leave early with `break`, `return` or `fail`. |
 | `for x in xs max N { ... }` | Runs the body once per item of the list `xs`, with `x` bound to it. `max N` is required (E020); a list longer than `N` fails the run before the first item. |
 | `par { let a = e1  let b = e2 }` | Runs the bindings concurrently. Each binds its own name (E003). |
@@ -488,11 +499,13 @@ hides the old one from there on (shadowing).
 | `1.5`, `2.0` (with a decimal point) | `Float` |
 | `true`, `false` | `Bool` |
 | `[a, b]`, `[]` | a list of whatever its items are, e.g. `[routine \| urgent]`; `[]` fits any list type |
+| `["a": 1, "b": x]`, `[:]` | a map of whatever its values are, e.g. `[Text: Int]`; `[:]` fits any map type. Keys are `Text` (E012), each written once (E075). See [Maps](#maps). |
+| `none` | the missing value of an optional type (`T?`) |
 | `{ summary: s, urgency: urgent }` | the declared record type with exactly these fields. See [Records and variants](#building-records-and-variants). |
 | `{ t with summary: s }` | the type of the record `t`: a copy of it with these fields replaced |
 | `rejected("too long")` | a declared variant with its payload, here `rejected` from `approved \| rejected(Text)` |
 | `x`, `x.field.field` | the binding's type, then each field's |
-| `xs[i]` | the item type of the list `xs`. `i` must be an `Int` (E012); it counts from 0, and an index out of range fails the run. |
+| `xs[i]` | the item type of the list `xs`. `i` must be an `Int` (E012); it counts from 0, and an index out of range fails the run. A map is not indexed (E012): use `map.get`. |
 | `e.field` | a field of any record-typed expression, e.g. `xs[0].name` or `classify(m).urgency` |
 | `urgent` (a bare variant name) | that variant |
 | `f(a, b)` | the return type of the tool, agent or flow `f` |
@@ -573,7 +586,10 @@ Ganymede checks types as **sets of possible variants**. A value of type `routine
 - **Lists** (`[T]`) fit by their items: `[routine]` fits `[routine | urgent]`, and the empty list `[]` fits
   every list type. The item type may be a union written in place, `[low | high]`, but its alternatives are
   type or variant names: a variant with a payload must be declared in a `type` first. `[Level]` and
-  `[low | high]` are the same type when `Level = low | high`.
+  `[low | high]` are the same type when `Level = low | high`. **Maps** (`[Text: T]`) fit by their values the
+  same way, and `[:]` fits every map type.
+- **Optional** values: `Text` fits `Text?`, and so does `none`; `Text?` does not fit `Text`. Take the value out
+  with `match` (see [Optional values](#optional-values)).
 - **Narrowing** is done with `match`: inside `rejected(why) => ...`, `why` has the payload type. To pass on a
   value that may be one of several variants, `match` it first.
 - **Aliases and nested unions** are expanded: with `type Verdict = approved | rejected(Text)` and
@@ -581,8 +597,66 @@ Ganymede checks types as **sets of possible variants**. A value of type `routine
 - **Fields**: `x.f` is allowed when `x` has exactly one record type. An unknown field is E018.
 - **Unknown names** in a type are E002, with a "did you mean" hint.
 - **At run time**, agent answers and tool results are validated against the declared type, which is also sent
-  to the model as a JSON Schema. Bare-variant unions are encoded as strings (`"urgent"`); unions with payloads
-  as `{"variant": "rejected", "value": "..."}`.
+  to the model as a JSON Schema. In JSON, a member of a union is written as:
+  - `none`: `null`;
+  - a variant without a payload: its name, `"urgent"`;
+  - a `Text`, number, `Bool`, list or map: the value itself, so a `Text?` is `"abc"` or `null`, and a
+    `Text | Int` is `"abc"` or `3`;
+  - a record: the object itself, when no other member is a record or a variant (other than `none`), as in
+    `Contact?` or `Contact | Text`; otherwise, like a variant with a payload, `{"variant": "Contact", "value":
+    {...}}`;
+  - a variant with a payload: `{"variant": "rejected", "value": "..."}`.
+
+  The tagged form `{"variant": ..., "value": ...}` is also accepted for any member. A `Text` beside variants
+  without a payload (`Text | pending`) reads `"pending"` as the variant. A record field whose type may be
+  `none` may be left out of the JSON, which means `none`; every other field is required.
+
+### Optional values
+
+`T?` is `T | none`: a value that may be missing. A present value is written as itself, and `none` as itself:
+
+```
+type Contact = { name: Text, phone: Text? "Leave it out if the customer gave none." }
+
+flow call_back(c: Contact) -> Text? {
+  match c.phone {
+    none => return none
+    some(p) => return "Calling " + p
+  }
+}
+```
+
+- `match` takes the value out: `some(x)` matches any value but `none` and binds it, with the type less `none`
+  (`Text` here). An arm may also name the type, `Text(p)`, or for a record `Contact(c)`. `x == none` tests for
+  it without taking anything out.
+- `Text?` does not fit where a `Text` goes (E012): there is no way to use the value without saying what happens
+  when it is missing.
+- A record literal in a flow gives every field, an optional one too (`{ name: n, phone: none }`), so a field
+  cannot be forgotten. JSON is looser: an agent's answer, a tool result, a flow input or an edit may leave out
+  an optional field, or give `null`; both are `none`. The model is told which fields it may leave out.
+
+### Maps
+
+`[Text: T]` maps `Text` keys to values of type `T`. Keys are unique and keep the order they were first added
+in; JSON writes a map as an object (`{"a": 1, "b": 2}`).
+
+```
+flow tally(words: [Text]) -> [Text: Int] {
+  let mut counts: [Text: Int] = [:]
+  for w in words max 1000 {
+    counts = map.set(counts, w, map.get_or(counts, w, 0) + 1)
+  }
+  return counts
+}
+```
+
+- A literal is `["key": value, ...]`; each key is a `Text` expression (E012), and a key written twice as the
+  same text literal is E075. `[:]` is the empty map. The values' types together are the map's:
+  `["a": 1, "b": none]` is `[Text: Int | none]`.
+- A map is a value like a list: `map.set` and `map.remove` give a new map. Look a key up with `map.get`, which
+  gives `T?` (`none` for a missing key), or `map.get_or` with a fallback; `m[k]` is E012. The `map.`
+  helpers are under [Built-in helpers](#built-in-helpers). Loop over `map.keys(m)` or `map.values(m)`.
+- `==` compares two maps by their keys and values; order does not matter.
 
 ### Limits and descriptions
 
@@ -640,8 +714,8 @@ type Ticket = {
 Helpers that only compute: they call nothing, are not journaled (a resumed run computes them again, with the
 same result), cannot be mocked, and never fail for arguments of the right type, so `try` has nothing to catch
 in them (E071). The one exception is an `Int` result outside 64 bits, which fails the run as arithmetic does.
-Each takes exactly the arguments shown (E014), of the types shown (E012). Lists and texts are values: a helper
-returns a new one and never changes its argument. Built-in names cannot be declared again (E003).
+Each takes exactly the arguments shown (E014), of the types shown (E012). Lists, maps and texts are values: a
+helper returns a new one and never changes its argument. Built-in names cannot be declared again (E003).
 
 **Text**
 
@@ -693,6 +767,19 @@ match text.to_int(answer) {
 | `math.round(x)` | `Int` | The nearest whole number, halves away from zero (`2.5` is `3`, `-2.5` is `-3`). An `Int` stays as it is. |
 | `math.floor(x)`, `math.ceil(x)` | `Int` | The whole number below or above `x`. |
 | `math.to_float(n)` | `Float` | An `Int` as a `Float`, to do arithmetic with one: `math.to_float(list.len(xs))`. |
+
+**Maps** (`m` is a `[Text: T]`, `key` a `Text`)
+
+| Call | Type | Meaning |
+|---|---|---|
+| `map.get(m, key)` | `T?` | The value for `key`, or `none` if `m` has no such key. |
+| `map.get_or(m, key, fallback)` | `T` | The value for `key`, or `fallback` if there is none. `fallback` must have the values' type. |
+| `map.has(m, key)` | `Bool` | Whether `m` has the key. |
+| `map.set(m, key, value)` | a map of both | `m` with `key` set to `value`: replaced in its place if `m` has it, added at the end if not. |
+| `map.remove(m, key)` | the type of `m` | `m` without `key` (the same map if it has none). |
+| `map.keys(m)` | `[Text]` | The keys, in the order they were added. |
+| `map.values(m)` | `[T]` | The values, in the same order. |
+| `map.len(m)` | `Int` | The number of keys. |
 
 ## Recoverable failures and reviews
 
@@ -1011,7 +1098,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E072 | An operand of `and`, `or` or `not` is not a `Bool`. |
 | E073 | `<`, `<=`, `>` or `>=` on values that are not both `Int` or both `Float`. |
 | E074 | A record literal whose fields are not exactly those of any declared record type, or are those of several with nothing to pick one. |
-| E075 | A record literal gives the same field twice. |
+| E075 | A record literal gives the same field twice, or a map literal the same key. |
 | E076 | An arithmetic operator on values it does not take: `+ - * / %` and unary `-` need two `Int`s or two `Float`s (one for `-x`), and `+` may also join two `Text`s. |
 | E077 | `break` outside a `loop` or `for`. |
 | E078 | A limit that does not fit its type: `max` or `min` on something other than a `Text` or a list, a `min` above its `max`, `in` on something other than an `Int` or a `Float` (or with the wrong kind of numbers, or an empty range), `matching` on something other than a `Text`, or any limit on a variant. |
@@ -1036,6 +1123,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E097 | A prompt's `{for}` over something that is not a list, or `{if}` on something that is not a `Bool`. |
 | E098 | A prompt's `{if x == v}` or `{if x != v}` where `x` is not a variant value, or its type has no variant `v`. |
 | E099 | `thread.NAME` where no `state NAME` is declared; a write to one field of a state (it is written whole); or a state's default that calls something or reads a state. |
+| E100 | A union that holds both a map and a record, at any depth: both are JSON objects. |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true, because of the types or a declared range (`priority > 5` with `priority: Int in 1..5`). |
 | W005 | A `match` arm that never runs: it comes after `_`, or names a variant an earlier arm matches. |

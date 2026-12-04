@@ -40,6 +40,8 @@ bound: NUMBER
      | "-" NUMBER -> neg_bound
 type_ref: NAME -> tname
         | "[" type_ref ("|" type_ref)* "]" -> tlist     // `[low | high]`: a list whose items are either
+        | "[" NAME ":" type_ref ("|" type_ref)* "]" -> tmap   // `[Text: Int]`: a map from Text keys to Ints
+        | type_ref "?" -> topt                          // `Text?`: a Text or `none`
 
 // ---------- capabilities ----------
 caps_decl: "caps" NAME "=" cap_list
@@ -141,6 +143,8 @@ expr_stmt: call | await_call
      | "true" -> true
      | "false" -> false
      | "[" (expr ("," expr)*)? "]" -> list_lit
+     | "[" map_entry ("," map_entry)* "]" -> map_lit   // `["a": 1, "b": 2]`: a map
+     | "[" ":" "]" -> empty_map                 // `[:]`: the empty map
      | "try" (call | await_call) -> try_call   // the call's failure becomes `ok(T) | failed(Error)`
      // `par for t in tickets max 20 { summarize(t) }`: the body once per item, in parallel; a list of the results
      | "par" "for" NAME "in" expr "max" NUMBER "{" expr "}" -> par_for
@@ -152,6 +156,7 @@ expr_stmt: call | await_call
      | "{" expr "with" record_field ("," record_field)* "}" -> record_with
 
 record_field: NAME ":" expr
+map_entry: expr ":" expr
 
 call: NAME "(" (expr ("," expr)*)? ")"
 await_call: ("await" | "effect") call

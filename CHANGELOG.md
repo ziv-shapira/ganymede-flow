@@ -30,6 +30,14 @@ API adds `Project.test()`, `Project.eval()`, `TestResult` and `EvalResult`.
   tool and the arguments, and approves or rejects as for `human.approve` (at the terminal, `gmd resume
   --approve/--reject`, Python or `POST /runs/{id}/approve`). A rejected call does not run: the agent is told,
   with your reason, and carries on. Flows that call the tool directly are not asked.
+- **Optional values and maps**: `Text?` is a `Text` or `none` (`null` in JSON), so a record can have fields an
+  agent may leave out (`phone: Text?`), and `match x { none => ...  some(p) => ... }` takes the value out.
+  `[Text: Int]` is a map, written `["a": 1]` or `[:]`, used with `map.get`, `map.get_or`, `map.set`,
+  `map.remove`, `map.has`, `map.keys`, `map.values` and `map.len`.
+- **Breaking: simpler JSON for unions.** A `Text`, number, `Bool` or list in a union is now written as itself,
+  not as `{"variant": "Text", "value": ...}`, and so is a record when nothing else in the union is a record or
+  a variant (as in `Contact?`). `none` is `null`. The old tagged form is still accepted as input. `none`,
+  `some` and the `map.` helpers are new built-in names.
 - **Built-in helpers for text, lists and numbers**, so everyday computing no longer needs a tool:
   `text.lower`, `text.trim`, `text.split`, `text.join`, `text.replace`, `text.slice`, `text.contains` and more;
   `list.sort`, `list.unique`, `list.concat`, `list.slice`, `list.sum`, `list.max(xs, fallback)`;

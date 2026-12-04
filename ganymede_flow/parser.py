@@ -74,17 +74,43 @@ def _unquote(tok) -> str:
         return s[1:-1]
 
 
+_TYPE_REFS = ("tname", "tlist", "tmap", "topt")
+
+
 def _tref(t: Tree) -> str:
+    """A type as a name: "Text", "[Step]", "[Text: Int]"; `T?` inside a list or map is "T | none"."""
     if t.data == "tname":
         return str(t.children[0])
+    if t.data == "topt":
+        inner = _tref(t.children[0])
+        return inner if inner == "none" or inner.endswith(" | none") else inner + " | none"
+    if t.data == "tmap":
+        key = t.children[0]
+        if str(key) != "Text":
+            raise GanymedeSyntaxError(Diagnostic("error", "E000", f"a map's keys are Text, not `{key}`",
+                                                 _pos(key), len(str(key)),
+                                                 help="write `[Text: ...]`; to look things up by a number, "
+                                                      "use `text.of(n)` as the key"))
+        return "[Text: " + " | ".join(_tref(c) for c in t.children[1:]) + "]"
     return "[" + " | ".join(_tref(c) for c in t.children) + "]"
 
 
-def _variant(t: Tree) -> N.Variant:
-    refs = [c for c in t.children if c.data in ("tname", "tlist")]
-    lims = [c for c in t.children if c.data.startswith("lim_")]
-    payload = _tref(refs[1]) if len(refs) > 1 else None
-    return N.Variant(_tref(refs[0]), payload, _limits(lims) if lims else None)
+def _variant(t: Tree) -> list:
+    """One alternative as written; `T?` gives two: `T` and `none`."""
+    refs = [c for c in t.children if isinstance(c, Tree) and c.data in _TYPE_REFS]
+    lims = [c for c in t.children if isinstance(c, Tree) and c.data.startswith("lim_")]
+    payload = None
+    if len(refs) > 1:
+        if refs[1].data == "topt":
+            raise GanymedeSyntaxError(Diagnostic("error", "E000", "a payload cannot be optional", _pos(refs[1]), 1,
+                                                 help="name it first: `type MaybeText = Text?`, then "
+                                                      "`found(MaybeText)`"))
+        payload = _tref(refs[1])
+    first, optional = refs[0], False
+    while first.data == "topt":
+        first, optional = first.children[0], True
+    v = N.Variant(_tref(first), payload, _limits(lims) if lims else None)
+    return [v, N.Variant("none")] if optional and v.name != "none" else [v]
 
 
 def _limits(trees: list) -> N.Limits:
@@ -110,7 +136,10 @@ _LIMIT_WORD = {"max": "max", "min": "min", "range": "in", "pattern": "matching"}
 
 
 def _union(t: Tree) -> list:
-    return [_variant(v) for v in t.children]
+    out = []
+    for v in t.children:
+        out += [x for x in _variant(v) if not (x.name == "none" and any(y.name == "none" for y in out))]
+    return out
 
 
 def _params(t: Tree) -> list:
@@ -322,6 +351,10 @@ def _expr(t: Tree):
         return N.BoolLit(k == "true", p)
     if k == "list_lit":
         return N.ListLit([_expr(x) for x in c], p)
+    if k == "map_lit":
+        return N.MapLit([_expr(x.children[0]) for x in c], [_expr(x.children[1]) for x in c], p)
+    if k == "empty_map":
+        return N.MapLit([], [], p)
     if k == "index":
         return N.Index(_expr(c[0]), _expr(c[1]), p)
     if k == "field":

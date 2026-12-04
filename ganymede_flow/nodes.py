@@ -28,6 +28,23 @@ def list_parts(name: str) -> list:
     return [p for p in parts if p]
 
 
+EMPTY_MAP = "[:]"                      # the type of `[:]`, which fits every map type
+
+
+def is_map(name: str) -> bool:
+    """A map type name: "[Text: Int]", "[Text: low | high]", or "[:]" (the empty map)."""
+    return name == EMPTY_MAP or (name.startswith("[Text:") and name.endswith("]"))
+
+
+def is_list(name: str) -> bool:
+    return name.startswith("[") and name.endswith("]") and not is_map(name)
+
+
+def map_parts(name: str) -> list:
+    """The value types of a map type name: "[Text: Int | none]" -> ["Int", "none"]."""
+    return [] if name == EMPTY_MAP else list_parts("[" + name[len("[Text:"):-1] + "]")
+
+
 @dataclass
 class Limits:
     """What values a type takes, beyond its shape: `Text max 280`, `Int in 1..5`, `Text matching "..."`."""
@@ -245,6 +262,18 @@ class BoolLit:
 class ListLit:
     items: list
     pos: Pos = NOPOS
+
+
+@dataclass
+class MapLit:
+    """`["a": 1, "b": 2]`, or `[:]` with no entries."""
+    keys: list                         # Text expressions, in the order written
+    values: list
+    pos: Pos = NOPOS
+
+    @property
+    def items(self) -> list:           # every expression in it, keys first
+        return self.keys + self.values
 
 
 @dataclass

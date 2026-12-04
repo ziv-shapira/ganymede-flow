@@ -119,7 +119,9 @@ def test_union_list_items_are_validated_and_described_to_the_model():
     with pytest.raises(ValidationError):
         env.validate(tx, ["medium"])
     mixed = [N.Variant("[Text | Int]")]
-    assert env.validate(mixed, [{"variant": "Text", "value": "a"}, {"variant": "Int", "value": 2}])[1].payload == 2
+    assert env.validate(mixed, ["a", 2]) == ["a", 2]                  # Texts and numbers are written as themselves
+    assert env.validate(mixed, [{"variant": "Text", "value": "a"}, {"variant": "Int", "value": 2}]) == ["a", 2]
+    assert env.schema(mixed)["items"] == {"anyOf": [{"type": "string"}, {"type": "integer"}]}
 
 
 def test_builtins_are_type_checked():

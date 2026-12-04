@@ -16,7 +16,7 @@ Capability rules (all static, nothing is inferred):
   E072  an operand of `and`, `or` or `not` that is not a Bool
   E073  `<`, `<=`, `>` or `>=` on values that are not both Int or both Float
   E074  a record literal whose fields match no declared record type, or several with nothing to pick one
-  E075  a record literal that gives the same field twice
+  E075  a record literal that gives the same field twice, or a map literal the same key
   E076  an arithmetic operator on values it does not take (`+` takes two Ints, two Floats or two Texts)
   E077  `break` outside a `loop` or `for`
   E078  a limit that does not fit its type (`Int max 5`, `Text in 1..5`, `Float in 0..1`, `in 5..1`, `min 5 max 1`)
@@ -38,6 +38,7 @@ Capability rules (all static, nothing is inferred):
   E098  a prompt's `{if x == v}` (or `!=`) where `x` is not a variant value, or has no variant `v`
   E099  `thread.NAME` where no `state NAME` is declared, a write to one field of a state (it is written whole), or
         a state's default that is not a plain value (it calls something, or reads a state)
+  E100  a union with both a map and a record in it, at any depth (both are JSON objects)
   W007  a `mock` or `real` that nothing the test runs can reach
   W006  a tool needs a made-up kind (`db.write`) that ganymede.toml [capabilities] does not map to fs/net/shell
         grants, so nothing limits the tool while it runs
@@ -130,14 +131,16 @@ def fmt_t(ts: frozenset) -> str:
 
 
 def leaves(name: str) -> list:
-    """The type names a (possibly list) type name is built from: "[low | [Step]]" -> ["low", "Step"]."""
+    """The type names a (possibly list or map) type name is built from: "[low | [Step]]" -> ["low", "Step"],
+    "[Text: Int | none]" -> ["Int", "none"]."""
     if is_list(name):
         return [x for p in N.list_parts(name) for x in leaves(p)]
+    if is_map(name):
+        return [x for p in N.map_parts(name) for x in leaves(p)]
     return [name]
 
 
-def is_list(name: str) -> bool:
-    return name.startswith("[") and name.endswith("]")
+is_list, is_map = N.is_list, N.is_map
 
 
 def is_type_name(name: str) -> bool:
@@ -174,6 +177,7 @@ class Checker:
         self.grants: list = []
         self.ret: frozenset = frozenset()
         self.list_elems: dict = {}     # canonical list type name, e.g. "[routine | urgent]" -> its element set
+        self.map_vals: dict = {N.EMPTY_MAP: frozenset()}   # canonical map type name, e.g. "[Text: Int]" -> values
         self.loops = 0                 # how many `loop`/`for` bodies enclose the statement being checked
         self.events: dict = {}         # event name -> EventDecl
         self.states: dict = {}         # state name -> StateDecl (`state profile: Profile per thread = ...`)
@@ -245,7 +249,9 @@ class Checker:
         self.types["Error"] = ERROR_TYPE
         self.known.add("Error")
         self.variants.update(ERROR_KINDS)
-        self.variants.update(("approved", "timed_out", "not_a_number"))
+        self.variants.update(("approved", "timed_out", "not_a_number", "none"))
+        self.known.add("none")
+        self.variant_payload["none"] = None            # `T?` is `T | none`; `none` is JSON's null
         for d in self.program.decls:
             if isinstance(d, N.EventDecl):
                 self._define(self.events, d, "event")
@@ -305,11 +311,16 @@ class Checker:
         bare = [n for n in leaves(v.name) if not is_type_name(n)]
         self.known.update(bare)
         self.variants.update(bare)                     # `[low | high]` declares `low` and `high` too
-        if is_list(v.name) or is_type_name(v.name):
+        if is_list(v.name) or is_map(v.name) or is_type_name(v.name):
             return
         # one variant, one payload: `done(Text)` in one type and `done(Int)` or plain `done` in another would
         # make `done(x)` and a `match` arm's binding ambiguous
         payload = v.payload
+        if v.name in ("none", "some") and (payload or v.name == "some"):
+            self.err("E003", f"`{v.name}` is built in: `none` is the missing value of an optional type (`T?`), "
+                             f"and `some(x)` is the `match` arm for any other value", pos, len(v.name),
+                     help="choose another name")
+            return
         if v.name in self.variant_payload and self.variant_payload[v.name] != payload:
             other = self.variant_payload[v.name]
             fmt = lambda p: f"`{v.name}({p})`" if p else f"`{v.name}` without a payload"
@@ -326,6 +337,8 @@ class Checker:
         name whose elements are expanded too, so `[Ticket]` and `[routine | urgent]` are the same type."""
         if is_list(name):
             return {self.list_of(frozenset().union(*(self.expand(p, seen) for p in N.list_parts(name))))}
+        if is_map(name):
+            return {self.map_of(frozenset().union(*(self.expand(p, seen) for p in N.map_parts(name))))}
         d = self.types.get(name)
         if d is not None and d.variants is not None and name not in seen:
             out = set()
@@ -345,6 +358,24 @@ class Checker:
         self.list_elems[name] = elems
         return name
 
+    def map_of(self, vals: frozenset) -> str:
+        name = "[Text: " + fmt_t(vals) + "]" if vals else N.EMPTY_MAP      # `[:]` fits every map type
+        self.map_vals[name] = vals
+        return name
+
+    def vals(self, t: frozenset) -> frozenset:
+        """The value types of a map type (all of them, if it may be one of several map types)."""
+        return frozenset().union(*(self.map_vals[n] for n in t if is_map(n)))
+
+    def plain_record(self, t: frozenset) -> Optional[str]:
+        """The record type in `t` whose values are untagged JSON objects (and plain dicts at run time): the one
+        record when every other member is `none`, a Text, number, Bool, list or map (`Profile?`). Any other
+        member, a variant or a second record, makes records in `t` tagged `{"variant": ..., "value": ...}`."""
+        others = [n for n in t if n != "none" and n not in PRIMITIVES and not is_list(n) and not is_map(n)]
+        if len(others) == 1 and others[0] in self.types and self.types[others[0]].fields is not None:
+            return others[0]
+        return None
+
     def gen(self, base: str, payload: frozenset) -> str:
         """The type-set member for a variant whose payload type is given here, e.g. `ok(Text)`."""
         name = f"{base}({fmt_t(payload)})"
@@ -363,12 +394,15 @@ class Checker:
         """Every variant `t` may be has a place in `into`. Lists fit by their elements: `[routine]` fits
         `[routine | urgent]`, which is safe because lists are never changed in place."""
         def one(x, y):
-            return x == y or (is_list(x) and is_list(y) and self.fits(self.list_elems[x], self.list_elems[y]))
+            return x == y or (is_list(x) and is_list(y) and self.fits(self.list_elems[x], self.list_elems[y])) \
+                or (is_map(x) and is_map(y) and self.fits(self.map_vals[x], self.map_vals[y]))
         return all(any(one(x, y) for y in into) for x in t)
 
     def overlaps(self, a: frozenset, b: frozenset) -> bool:
-        """Can a value of type `a` ever equal one of type `b`? (Any two list types can: both may be empty.)"""
-        return bool(a & b) or (any(map(is_list, a)) and any(map(is_list, b)))
+        """Can a value of type `a` ever equal one of type `b`? (Any two list types can: both may be empty; so can
+        any two map types.)"""
+        return bool(a & b) or (any(map(is_list, a)) and any(map(is_list, b))) \
+            or (any(map(is_map, a)) and any(map(is_map, b)))
 
     def check_type(self, variants, pos):
         for v in variants:
@@ -382,6 +416,27 @@ class Checker:
                                      f"declare it with `type {leaf} = ...`, or for a variant write `{lower}`: "
                                      f"variants start with a lowercase letter" if is_type_name(leaf) else None))
         self.check_limits_decl(variants)
+        if all(leaf in self.known for v in variants for leaf in leaves(v.name)):
+            self.check_map_union(variants, pos)
+
+    def check_map_union(self, variants, pos):
+        """E100: a union with a map and a record in it (at any depth): both are JSON objects, so an answer or a
+        value could be either."""
+        def unions(t: frozenset, depth=0):
+            yield t
+            if depth < 12:
+                for n in t:
+                    inner = self.list_elems.get(n) if is_list(n) else self.map_vals.get(n) if is_map(n) else None
+                    if inner:
+                        yield from unions(inner, depth + 1)
+        for t in unions(self.type_set(variants)):
+            maps = sorted(n for n in t if is_map(n))
+            recs = sorted(n for n in t if n in self.types and self.types[n].fields is not None)
+            if maps and recs:
+                self.err("E100", f"a value of {fmt_t(t)} could be the map {maps[0]} or the record {recs[0]}, "
+                                 f"which look the same in JSON", pos, 1,
+                         help=f"wrap one of them in a variant: `found({recs[0]})`, or a record field")
+                return
 
     # ---------- limits ----------
     def check_limits_decl(self, variants):
@@ -390,7 +445,7 @@ class Checker:
             lims = v.limits
             if not lims:
                 continue
-            is_type = v.name in PRIMITIVES or is_list(v.name) or v.name in self.types
+            is_type = v.name in PRIMITIVES or is_list(v.name) or is_map(v.name) or v.name in self.types
             if v.payload is not None or not is_type:
                 self.err("E078", f"limits go on a type, but `{v.name}` is a variant", lims.pos, 1,
                          help="put the limit on its payload type through an alias: "
@@ -1024,7 +1079,7 @@ class Checker:
             self._calls_in(node.body, out)
         elif isinstance(node, (N.For, N.ParFor)):
             self._calls_in([node.items, node.body], out)
-        elif isinstance(node, N.ListLit):
+        elif isinstance(node, (N.ListLit, N.MapLit)):
             self._calls_in(node.items, out)
         elif isinstance(node, N.Index):
             self._calls_in([node.target, node.index], out)
@@ -1213,13 +1268,20 @@ class Checker:
                           arm.pos, len(arm.pattern), help="remove it, or move it above the arm that takes its values")
             if arm.pattern == "_":
                 wildcard = True
+            elif arm.pattern == "some":                # every value but `none`, whatever its type
+                if names is not None and "none" not in names:
+                    self.err("E017", f"`some` matches the value of an optional type (`T?`), but {fmt_t(st)} "
+                                     f"cannot be `none`", arm.pos, 4, help="use `_`, or name the variants")
+                covered.add("some")
+                covered.update(n for n in names or () if n != "none")
             else:
                 covered.add(arm.pattern)
                 if names is not None and arm.pattern not in names:
                     self.err("E017", f"`{arm.pattern}` is not a variant of {fmt_t(st)}",
                              arm.pos, len(arm.pattern), help=self.dym(arm.pattern, names))
             if arm.binding:
-                pt = self.payload_type(arm.pattern, st)
+                pt = (st - {"none"} or None) if arm.pattern == "some" and st is not None else \
+                    self.payload_type(arm.pattern, st)
                 if pt is None and (arm.pattern == "_" or (
                         not is_type_name(arm.pattern) and (names is None or arm.pattern in names)
                         and arm.pattern in self.variants)):
@@ -1243,6 +1305,8 @@ class Checker:
         payload = self.payloads.get(pattern)
         if payload:
             return self.type_set([N.Variant(payload)])
+        if pattern in PRIMITIVES and pattern in (st or ()):     # `Text(t)` in `match x` where x: Text | ...
+            return frozenset({pattern})
         d = self.types.get(pattern)                   # `Diff(d)`: a record member of a union binds the record
         return frozenset({pattern}) if d is not None and d.fields is not None else None
 
@@ -1276,6 +1340,8 @@ class Checker:
             if any(t is None for t in items):
                 return None
             return frozenset({self.list_of(frozenset().union(*items))})
+        if isinstance(e, N.MapLit):
+            return self.map_lit(e, env, expected)
         if isinstance(e, N.Index):
             return self.index(e, env)
         if isinstance(e, N.Field):
@@ -1499,8 +1565,32 @@ class Checker:
                  help=self.dym(root, list(env) + list(self.variants)))
         return None
 
+    def map_lit(self, e: N.MapLit, env, expected: Optional[frozenset]) -> Optional[frozenset]:
+        """`["a": 1, "b": 2]`: Text keys, each written once; the values' types together are the map's."""
+        inner = self.vals(expected) if expected and any(map(is_map, expected)) else None
+        seen, vals, known = set(), [], True
+        for k, v in zip(e.keys, e.values):
+            kt = self.expr(k, env)
+            if kt is not None and kt != TEXT:
+                self.err("E012", f"a map's keys are Text, but this one may be {fmt_t(kt)}", k.pos, 1,
+                         help="turn it into Text with `text.of(...)`")
+            if isinstance(k, N.Str):
+                if k.value in seen:
+                    self.err("E075", f"the key {json.dumps(k.value)} is given twice", k.pos, len(k.value) + 2,
+                             help="keep one of them")
+                seen.add(k.value)
+            t = self.expr(v, env, inner)
+            known = known and t is not None
+            vals.append(t)
+        return frozenset({self.map_of(frozenset().union(*vals))}) if known else None
+
     def index(self, e: N.Index, env) -> Optional[frozenset]:
         t, i = self.expr(e.target, env), self.expr(e.index, env)
+        if t is not None and t and all(map(is_map, t)):
+            self.err("E012", "a map is not indexed: a key may be missing", e.pos, 1,
+                     help="use `map.get(m, key)`, which gives `none` for a missing key, or "
+                          "`map.get_or(m, key, fallback)`")
+            return None
         if i is not None and i != frozenset({"Int"}):
             self.err("E012", f"a list index must be an Int, but this one may be {fmt_t(i)}", e.pos, 1)
         if t is None:
@@ -1721,6 +1811,30 @@ class Checker:
             return None
 
         group = name.split(".")[0]
+        if group == "map":
+            if ts[0] is not None and (not ts[0] or not all(map(is_map, ts[0]))):
+                bad(0, "a map", "write one as `[\"key\": value]`, or `[:]` for an empty one")
+            vs = self.vals(ts[0]) if ok and ts[0] is not None else None
+            if arity > 1:
+                want(1, TEXT)
+            if name == "map.get":
+                return None if vs is None else vs | {"none"}
+            if name == "map.get_or":
+                fallback = ts[2]
+                if vs and fallback is not None and not self.fits(fallback, vs):
+                    bad(2, f"{fmt_t(vs)} (what the map holds)", "it is the answer when the key is missing")
+                return None if vs is None or fallback is None else vs | fallback
+            if name == "map.set":
+                return None if vs is None or ts[2] is None else frozenset({self.map_of(vs | ts[2])})
+            if name == "map.remove":
+                return ts[0] if ok else None
+            if name == "map.has":
+                return BOOL
+            if name == "map.len":
+                return INT
+            if name == "map.keys":
+                return frozenset({self.list_of(TEXT)})
+            return None if vs is None else frozenset({self.list_of(vs)})      # map.values
         if group == "text":
             if name == "text.join":
                 e = items(0)

@@ -227,8 +227,8 @@ class Estimator:
         if isinstance(e, N.ParFor):                         # at most `max` items, or the run fails before any
             body = self.expr(e.body, stack)
             return self.expr(e.items, stack) + self.waves(body.times(e.max), e.max, body.ms)
-        if isinstance(e, (N.ListLit, N.Index, N.Field, N.RecordLit)):
-            parts = (e.items if isinstance(e, N.ListLit) else
+        if isinstance(e, (N.ListLit, N.MapLit, N.Index, N.Field, N.RecordLit)):
+            parts = (e.items if isinstance(e, (N.ListLit, N.MapLit)) else
                      [e.target, e.index] if isinstance(e, N.Index) else
                      [f.value for f in e.fields] + ([e.base] if e.base is not None else [])
                      if isinstance(e, N.RecordLit) else [e.target])

@@ -1,4 +1,5 @@
-"""Pure helpers: the `text.`, `list.` and `math.` built-ins that only compute (docs/language.md, "Built-in helpers").
+"""Pure helpers: the `text.`, `list.`, `math.` and `map.` built-ins that only compute (docs/language.md, "Built-in
+helpers"). A map is a dict with Text keys, in the order they were first added.
 
 Nothing here is journaled, calls out or can be mocked: a helper gives the same answer for the same arguments, so
 a replay recomputes it. The checker types each call (checker.Checker.helper_call); this module runs them. They
@@ -25,6 +26,8 @@ HELPERS = {
     "list.sum": 1, "list.min": 2, "list.max": 2,
     "math.min": 2, "math.max": 2, "math.abs": 1, "math.round": 1, "math.floor": 1, "math.ceil": 1,
     "math.to_float": 1,
+    "map.get": 2, "map.get_or": 3, "map.has": 2, "map.set": 3, "map.remove": 2,
+    "map.keys": 1, "map.values": 1, "map.len": 1,
 }
 
 _INT = re.compile(r"[+-]?[0-9]+")
@@ -115,6 +118,14 @@ _IMPL = {
     "math.floor": lambda x: x if isinstance(x, int) else _int(math.floor(x)),
     "math.ceil": lambda x: x if isinstance(x, int) else _int(math.ceil(x)),
     "math.to_float": float,
+    "map.get": lambda m, key: m[key] if key in m else Variant("none"),
+    "map.get_or": lambda m, key, fallback: m[key] if key in m else fallback,
+    "map.has": lambda m, key: key in m,
+    "map.set": lambda m, key, value: {**m, key: value},         # a new map; an existing key keeps its place
+    "map.remove": lambda m, key: {k: v for k, v in m.items() if k != key},
+    "map.keys": lambda m: list(m),
+    "map.values": lambda m: list(m.values()),
+    "map.len": len,
 }
 
 

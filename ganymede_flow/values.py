@@ -1,7 +1,10 @@
 """Runtime values.
 
-Text -> str, Int -> int, Float -> float, Bool -> bool, Unit -> None,
-[T] -> list, record -> dict, union/enum alternative -> Variant.
+Text -> str, Int -> int, Float -> float, Bool -> bool, Unit -> None, [T] -> list, [Text: T] -> dict,
+record -> dict, variant -> Variant (`none` is Variant("none"), JSON's null).
+
+In a union, a Text, number, Bool, list or map is the value itself; so is a record when no other member of the union
+is a record or a variant besides `none` (`Profile?`). Other records in a union are tagged: Variant("Diff", {...}).
 """
 from __future__ import annotations
 
@@ -21,7 +24,9 @@ class Variant:
 
 def to_jsonable(v: Any) -> Any:
     if isinstance(v, Variant):
-        return v.name if v.payload is None else {"variant": v.name, "value": to_jsonable(v.payload)}
+        if v.payload is None:
+            return None if v.name == "none" else v.name
+        return {"variant": v.name, "value": to_jsonable(v.payload)}
     if isinstance(v, dict):
         return {k: to_jsonable(x) for k, x in v.items()}
     if isinstance(v, (list, tuple)):

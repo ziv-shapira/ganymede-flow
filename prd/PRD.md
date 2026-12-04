@@ -120,6 +120,8 @@ the tool*, not left to discipline:
 | R-LANG-30 | `state NAME: T per thread = DEFAULT` declares typed state a thread keeps across runs (`state` is a keyword). `thread.NAME` reads the thread's value when it is read (live), or the default if none was written; `thread.NAME = e` replaces it whole. Reads and writes are journaled steps; only flows use state (agents get it as arguments). `test` declarations start every state at its default and keep writes for that test. | Built |
 | R-LANG-31 | Pure built-in helpers, not journaled or mockable, that never fail for well-typed arguments (except an `Int` result outside 64 bits): `text.len/lower/upper/trim/contains/starts_with/ends_with/replace/split/join/slice/to_int/to_float`, `list.concat/slice/reverse/unique/sort/sum/min/max`, `math.min/max/abs/round/floor/ceil/to_float`. `text.to_int`/`to_float` return `number(T) \| not_a_number`; `list.min`/`max` take a fallback for an empty list; slices clamp. | Built |
 | R-LANG-32 | `approval` on a tool declaration (`needs [...] approval`, with `idempotent` in either order; `approval` is a keyword) marks a tool whose calls by an agent's model wait for a person's approval. | Built |
+| R-LANG-33 | `T?` is an optional type, short for `T \| none`; `none` is a built-in variant (JSON `null`). `?` goes right after a type name (`Text? max 280`, `[Text?]`, `[Text]?`), not on a payload. `match` takes the value out with `some(x)` (every value but `none`, bound with the type less `none`) or with an arm naming the value's type (`Text(t)`, `Contact(c)`). | Built |
+| R-LANG-34 | `[Text: T]` is a map from `Text` keys to `T`, in the order keys were first added; literals `["a": 1]` and `[:]`. Helpers `map.get` (gives `T?`), `map.get_or` (with a fallback), `map.has`, `map.set`, `map.remove`, `map.keys`, `map.values` and `map.len` are pure, like R-LANG-31's; maps are values, never changed in place. | Built |
 | R-LANG-10 | `and`, `or`, `not` and `try` are keywords and `Error` is a built-in type, in language version 1 (a deliberate break while there are no users; see §9). | Shipped 0.9.0 |
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
@@ -161,6 +163,7 @@ the tool*, not left to discipline:
 | R-CHK-20 | A prompt's `{if x == v}` / `{if x != v}` where `x`'s type is not wholly variants, or has no variant `v`, is E098 (an error, where a flow's `==` with an impossible variant is only W004: a template has nothing else to go wrong). `{else if}` pairs up under E096 and its condition is checked like `{if}`'s. | Built |
 | R-CHK-21 | E099: `thread.NAME` with no `state NAME` declared, a write to one field of a state, or a default that calls something or reads a state. Defaults and writes are type-checked (E012), limits included; mocks cannot use state (E094); states share a namespace of their own (E003 for a duplicate). | Built |
 | R-CHK-22 | Helper calls are typed: E014 for the wrong number of arguments, E012 for an argument of the wrong type (with a hint: `text.of`, `math.to_float`, `math.round`); `list.sort`/`min`/`max` take lists of `Int`, `Float` or `Text` only, `list.sum` of `Int` or `Float`, `math.min`/`max` two of the same number type. Helper names are built-in (E003 to declare one; E071 for `try`). | Built |
+| R-CHK-23 | `T?` does not fit `T` (E012); `some(x)` on a value that cannot be `none` is E017, and `some` with `none` covers a `match` (E013, W005). A map literal's keys are `Text` (E012), a text key written twice is E075, a map is not indexed (E012), and map helpers are typed as R-CHK-22's are. A union with both a map and a record, at any depth, is E100. A variant called `some`, or `none` with a payload, is E003. | Built |
 
 ### 5.3 Agents and models
 
@@ -179,6 +182,7 @@ the tool*, not left to discipline:
 | R-AGT-11 | `memory N per thread` keeps an agent's last N questions and answers across every run started with the same thread id (printable text, 1 to 200 characters). A flow that may call such an agent, through flows and `tools` too, is refused without a thread before a run is created. A run sees the thread as it stood when it started, plus its own calls, so a resume sees the same; runs of one thread may overlap. Memory is per agent name. `per` and `thread` are keywords; E084 and E085 apply. | Built |
 | R-AGT-12 | A mock script entry `{"when": {param: value, ...}, "answer": ...}` answers every call of that agent whose arguments match (a record matches on the fields `when` gives), first match first, and is not used up; calls nothing matches take the ordered entries, as before. A `when` answer cannot be tool calls. A resumed run skips only the ordered answers its replayed steps used. A custom provider is passed the agent's arguments (`arguments=`) only if its `complete()` names that parameter. | Built |
 | R-AGT-13 | An agent's call of an `approval` tool is a `human.approve` step under the agent's step, showing `{agent, tool, arguments}`: decided at the terminal, by `--yes`, or with the run suspended until `resume --approve/--reject`, `app.resume(approve=)` or `POST /runs/{id}/approve`. Approved, the call runs; rejected, it does not, and the model gets an error result with the reason (asked for at the terminal) and continues; the run does not fail. Resumes replay the decision and continue from the agent's checkpoint; a call approved but interrupted before its result is recorded needs `--rerun` (unless `idempotent`). Flows calling the tool directly are not asked. | Built |
+| R-AGT-14 | In the JSON a model sees and gives (and tools, flow inputs and results, edits), a union member is: `null` for `none`; its name for a variant without a payload; the value itself for a `Text`, number, `Bool`, list or map; the object itself for a record when no other member is a record or a variant besides `none`; `{"variant", "value"}` otherwise. The tagged form is accepted for any member. A record field that may be `none` may be left out (it is `none`) and is not `required` in the schema. | Built |
 
 ### 5.4 Tools and sandbox — spec: [security.md](../docs/security.md)
 
@@ -341,6 +345,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~Run-time enforcement for capability kinds beyond `fs`, `net`, `shell`~~ | Shipped 0.12.0 | Moved to §5 (R-TOOL-5, R-CHK-15); see the decisions below. Security review finding 8. |
 | ~~Network scoping for TypeScript tools~~ | Shipped 0.13.0 | Moved to §5 (R-TOOL-6); see the decisions below. Security review finding 9. |
 | Publish the VS Code extension to the Marketplace | Proposed | Currently only attached to GitHub releases. |
+| ~~`Option` and `Map` types~~ | Built | Moved to §5 (R-LANG-33, R-LANG-34, R-CHK-23, R-AGT-14); see the decisions below. |
 | ~~Approval of single tool calls inside an agent~~ | Built | Moved to §5 (R-LANG-32, R-AGT-13); see the decisions below. |
 | ~~A standard library of pure helpers~~ | Built | Moved to §5 (R-LANG-31, R-CHK-22); see the decisions below. |
 | Host-code agents (E067) | Proposed | Reserved in language 1; would need a design and likely a new language version. |
@@ -364,10 +369,39 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 
 P-6 to P-11 came from asking what Ganymede lacks for an expert to write agentic flows in it rather than in
 Python or LangGraph, and covered the patterns that could not be written. All six are built: see their decisions
-below. P-12 followed P-8 and is built too. Smaller gaps (`Option` and `Map` types, namespaced imports, image and document inputs, MCP tools, streaming, OpenTelemetry, a
+below. P-12 followed P-8 and is built too. Smaller gaps (namespaced imports, image and document inputs, MCP tools, streaming, OpenTelemetry, a
 Postgres journal) are left for later proposals. A new sketch keeps the existing guarantees: the checker still
 proves capabilities only shrink, `gmd estimate` still shows a worst case, and a resumed run still replays rather
 than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
+
+### Decisions taken for `Option` and `Map` types (now R-LANG-33, R-LANG-34, R-CHK-23, R-AGT-14)
+
+Settled with the owner (2026-12-04):
+
+- **`T?` is `T | none`**, reusing unions rather than a separate `Option(T)` with `some(...)` values: a present
+  value is just the value (`let x: Text? = "a"`), and `none` is JSON's `null`. `match` takes it out with
+  `some(x)` or by naming the type.
+- **Optional fields may be left out in JSON only**: an agent's answer, a tool result, a flow input or an edit
+  may omit an optional field or send `null`; a record literal in a flow still gives every field
+  (`phone: none`), so a forgotten field is still an error.
+- **Maps are `[Text: T]`**, written like lists (`["a": 1]`, `[:]`), with `Text` keys only, and used through
+  `map.` helpers.
+
+Taken while building:
+
+- **Plain values in unions**: a `Text`, number, `Bool`, list or map in a union is the value itself, in JSON and
+  at run time, so `Text?` is `"a"` or `null` and `x == "a"` works. This replaced `{"variant": "Text", "value":
+  ...}`, which no one could type by hand, and fixed `match` on a union value a flow built itself. A record is
+  the object itself when nothing else in the union is an object (`Contact?`); otherwise it stays tagged. The
+  tagged form is still read, for any member.
+- **`none` is a reserved variant**, not a keyword: a program that declared `type M = Text | none` keeps
+  working, now with `none` as `null`. A variant called `some`, or `none(T)`, is E003.
+- **No `m[k]`**: a key may be missing, so a lookup is `map.get` (giving `T?`) or `map.get_or` with a fallback,
+  as `list.min`/`max` take one; indexing a map is E012.
+- **A map and a record in one union is E100**: both are JSON objects, so neither the model's answer nor a
+  value at run time would say which it is.
+- **No new keywords**: `none`, `some` and the `map.` names are names, so existing programs that use them as
+  variables still parse.
 
 ### Decisions taken for approving single tool calls (now R-LANG-32, R-AGT-13)
 
@@ -456,7 +490,7 @@ Taken while building:
 - **Checked when called, not before**: a `test` declaration must mock all it may reach (E093). From Python, a
   call that is not mocked is a `MockError` when it happens, so a test mocks only the path it takes.
 - **Plain data in and out**: arguments reach mocks, and results and `calls()` come back, as JSON-shaped Python
-  data (variants as their names, or `{"variant", "value"}` with a payload), the shape `RunResult.result` has.
+  data (as R-AGT-14 writes JSON), the shape `RunResult.result` has.
 - **Flows are not mocked**: flows run as they are, as in `test`; mock what they call.
 
 ### Decisions taken for matching on variants in templates (now R-LANG-29, R-CHK-20)
@@ -872,3 +906,4 @@ Taken while building:
 | 2026-12-04 | Built P-12: R-LANG-30, R-CHK-21, R-RUN-15, R-CLI-11, R-SRV-14 and R-PY-12 added as Built, the P-12 sketch replaced by the decisions taken (live journaled reads; whole-value writes; a value that no longer fits stops the run; set from outside, checked; journal format 4). |
 | 2026-12-04 | Built a standard library of pure helpers: R-LANG-31 and R-CHK-22 added as Built, the §9 gap retired with the decisions taken (parsing returns `number(T) \| not_a_number`; `list.min`/`max` take a fallback; helpers are total). |
 | 2026-12-04 | Built approval of single tool calls: R-LANG-32 and R-AGT-13 added as Built, the §9 gap retired with the decisions taken (`approval` on the tool; a rejection goes back to the model; agents only). |
+| 2026-12-04 | Built `Option` and `Map` types: R-LANG-33, R-LANG-34, R-CHK-23 and R-AGT-14 added as Built, the §9 gap retired with the decisions taken (`T?` is `T | none`; optional fields may be left out in JSON only; `[Text: T]` maps; plain values in unions). |
