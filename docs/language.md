@@ -670,7 +670,8 @@ flow order(item: Text) -> Text {
 - **`event.wait("name", timeout)`** waits until event `name` is sent to this run, or until `timeout` has passed.
   It gives `received(value)` or `timed_out`, and both must be handled like any variants. The event must be
   declared with [`event`](#event) and named by a text literal (E091). Events are sent with
-  `gmd signal RUN name VALUE`, `app.signal(run_id, "name", value)` or `POST /runs/RUN/events/name`. An event
+  `gmd signal RUN name VALUE`, `app.signal(run_id, "name", value)`, `POST /runs/RUN/events/name`, or a webhook
+  with `event` (see [the HTTP API](http-api.md#hooks-that-send-an-event)). An event
   sent before the run reaches its wait is kept, and the wait takes it at once. Each wait takes one event: the
   oldest one not taken yet.
 - **`time.sleep(duration)`** waits for that long.

@@ -25,6 +25,12 @@ Runs started before resume as they were. The HTTP API (1) is unchanged; its addi
 `provider=` keeps working; it is offered new optional keywords only if its `complete()` accepts them. The Python
 API adds `Project.test()`, `Project.eval()`, `TestResult` and `EvalResult`.
 
+- **Webhooks can send events**: a `[[serve.hooks]]` entry with `event = "paid"` and `run_field =
+  "metadata.run_id"` sends event `paid` to the run its JSON body names, so a payment provider or CI system
+  can wake the run waiting for it with `event.wait`, with nothing in between. `value_field` picks the event's
+  value out of the body (the whole body without it), and `flow` limits it to runs of one flow. It is signed
+  like any hook, and a resent delivery is sent once. A `[[serve.hooks]]` entry with a key Ganymede does not
+  know is now refused instead of ignored. See [docs/http-api.md](docs/http-api.md#hooks-that-send-an-event).
 - **Idle threads are forgotten**: `thread_ttl = "30d"` under `[run]` in `ganymede.toml` forgets what a thread
   remembers once it has been idle that long (nothing added, no run started or changed, and no run of it still
   waiting). A run that starts in such a thread starts fresh, and `gmd serve` sweeps every 10 minutes.

@@ -280,7 +280,8 @@ the status `queued`, without `awaiting`.
 
 ## Webhooks
 
-`[[serve.hooks]]` in `ganymede.toml` defines `POST /hooks/{name}`, which starts that hook's flow.
+`[[serve.hooks]]` in `ganymede.toml` defines `POST /hooks/{name}`, which starts that hook's flow, or sends
+an event to a run (see [Hooks that send an event](#hooks-that-send-an-event)).
 
 Hooks are never unsigned. Each hook signs one of two ways, set by `signature` in its `[[serve.hooks]]` entry.
 
@@ -322,6 +323,35 @@ curl -X POST http://127.0.0.1:8787/hooks/ticket -H "X-Ganymede-Timestamp: $ts" \
 **Body.** If the flow takes a single `Text` parameter, the whole body is that argument. Otherwise the body
 must be a JSON object keyed by parameter name.
 
+### Hooks that send an event
+
+A hook with `event` instead of only `flow` sends that event to a waiting run, the way
+[`POST /runs/{run_id}/events/{name}`](#post-runsrun_ideventsname) does, instead of starting one. This is for a
+payment provider, a CI system or a signing service that calls back about something a run started:
+
+```toml
+[[serve.hooks]]
+name = "paid"
+event = "paid"                    # declared in the flow's file as `event paid: Payment`
+run_field = "metadata.run_id"     # where in the JSON body the run id is
+value_field = "data"              # the event's value; leave it out to send the whole body
+flow = "checkout"                 # optional: only runs of this flow take it
+secret_env = "PAYMENT_HOOK_SECRET"
+```
+
+- The body must be JSON. `run_field` and `value_field` are dotted paths into it; a number picks an item of a
+  list (`items.0.id`). The run id is put into the payment or job when the run starts it, so the sender
+  returns it.
+- It is signed and checked exactly like any hook, and its signature is its idempotency key too: a resent
+  delivery sends nothing again and answers with the run and `"duplicate": true`.
+- The answer is the run's summary with `"delivered"`, as for `POST /runs/{run_id}/events/{name}`: `true` when
+  the run was waiting for the event and continues now, `false` when it is kept until the run waits for it.
+- No run id at `run_field`, or nothing at `value_field`, is `400 bad_body`. A run that does not exist (or, with
+  `flow`, is not a run of that flow) is `404 unknown_run`. A value that does not fit the event's type is
+  `400 bad_event`, and a run that has ended is `409 run_ended`. In all of these nothing is kept.
+- `gmd serve` refuses to start when no served file declares the event (or, with `flow`, when that flow's file
+  does not).
+
 ## Errors
 
 Every error is JSON with a stable `code`:
@@ -334,7 +364,7 @@ Every error is JSON with a stable `code`:
 |---|---|---|
 | 400 | `bad_request` | A required field is missing or has the wrong type. |
 | 400 | `invalid_answer` | `answer` with a `value` that does not fit the question's type. The run keeps waiting. |
-| 400 | `bad_event` | An event the run's source does not declare, or a value that does not fit its type. Nothing is kept. |
+| 400 | `bad_event` | An event the run's source does not declare, or a value that does not fit its type (sent directly or by an event hook). Nothing is kept. |
 | 400 | `invalid_edit` | `approve` with a `value` that does not fit the reviewed value's type, or for a run waiting on `human.approve`. The run keeps waiting. |
 | 400 | `bad_json` | The body is not a JSON object. |
 | 400 | `bad_length` | `Content-Length` is missing or invalid. |
@@ -342,7 +372,7 @@ Every error is JSON with a stable `code`:
 | 400 | `bad_args` | The flow's arguments do not match its parameters or types. |
 | 400 | `bad_thread` | `thread` is not a string of 1 to 200 printable characters, or is missing for a flow that may call a `memory N per thread` agent. |
 | 400 | `bad_file` | `file` is outside the project folder. |
-| 400 | `bad_body` | A webhook body is not UTF-8, or not the JSON object the flow needs. |
+| 400 | `bad_body` | A webhook body is not UTF-8, or not the JSON object the flow needs, or an event hook's body has no run id at `run_field` or nothing at `value_field`. |
 | 401 | `unauthorized` | No valid bearer token. |
 | 401 | `bad_signature` | A webhook's signature is missing or wrong. |
 | 401 | `bad_timestamp` | A timestamped webhook's `X-Ganymede-Timestamp` is missing, malformed, or more than 5 minutes off. |

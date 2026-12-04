@@ -73,6 +73,21 @@ class _Entry:
                 for d in self.unit.errors]
 
 
+_MISSING = object()
+
+
+def _field(value, path: str):
+    """`a.b.0.c` in a JSON value (a number indexes a list), or _MISSING."""
+    for part in path.split("."):
+        if isinstance(value, dict) and part in value:
+            value = value[part]
+        elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
+            value = value[int(part)]
+        else:
+            return _MISSING
+    return value
+
+
 def _iso(ts: Optional[float]) -> Optional[str]:
     return None if ts is None else datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
 
@@ -387,11 +402,18 @@ class Service:
             self._submit(run_id, lambda: self._run_resume(run_id, None, f"http:{who}", False, answer=value))
         return self.summary(run_id)
 
-    def send_event(self, run_id: str, name: str, value) -> dict:
-        """Send an event to a run; if it waits for it, it continues in the background."""
-        if self.journal.get_run(run_id) is None:
-            raise ServiceError(404, "unknown_run", f"no run `{run_id}`")
+    def send_event(self, run_id: str, name: str, value, *, idempotency_key: Optional[str] = None,
+                   flow: Optional[str] = None, who: str = "http:event") -> dict:
+        """Send an event to a run; if it waits for it, it continues in the background. With `idempotency_key`, a
+        key already used sends nothing again (`duplicate`); with `flow`, only a run of that flow takes it."""
+        run = self.journal.get_run(run_id)
+        if run is None or (flow is not None and run["flow"] != flow):
+            raise ServiceError(404, "unknown_run", f"no run `{run_id}`" + (f" of flow `{flow}`" if flow else ""))
         with self._lock:
+            if idempotency_key:
+                done = self.journal.get_key(idempotency_key)
+                if done:
+                    return {**self.summary(done), "delivered": False, "duplicate": True}
             run = self.journal.get_run(run_id)
             if run["status"] in ("done", "failed", "cancelled"):
                 raise ServiceError(409, "run_ended", f"run `{run_id}` is `{run['status']}`, so it takes no events")
@@ -399,9 +421,11 @@ class Service:
                 waiting = deliver_event(self.journal, run_id, self._loader(run["source"]), name, value)
             except InvalidEdit as e:
                 raise ServiceError(400, "bad_event", str(e)) from None
+            if idempotency_key:
+                self.journal.claim_key(idempotency_key, run_id)
             if waiting and run_id not in self._active:
                 self.journal.set_status(run_id, "queued")
-                self._submit(run_id, lambda: self._run_resume(run_id, None, "http:event", False))
+                self._submit(run_id, lambda: self._run_resume(run_id, None, who, False))
         return {**self.summary(run_id), "delivered": waiting}
 
     def cancel(self, run_id: str) -> dict:
@@ -494,12 +518,14 @@ class Service:
         if not secret:
             raise ServiceError(500, "hook_misconfigured", f"the secret for hook `{name}` is not set on the server")
         idempotency_key = self._verify_hook(hook, secret, body, headers)
-        entry, flow = self._find(hook.flow, hook.file)
-        tenv = TypeEnv(entry.chk.types)
         try:
             text = body.decode("utf-8")
         except UnicodeDecodeError:
             raise ServiceError(400, "bad_body", "the body must be UTF-8") from None
+        if hook.event is not None:
+            return self._hook_event(hook, text, idempotency_key)
+        entry, flow = self._find(hook.flow, hook.file)
+        tenv = TypeEnv(entry.chk.types)
         if len(flow.params) == 1 and tenv.is_text(flow.params[0].type):
             args: Any = [text]                           # the whole body is the single Text argument
         else:
@@ -510,6 +536,22 @@ class Service:
                                    f"the body must be a JSON object keyed by parameter name") from None
         return self.start(hook.flow, args, file=hook.file, trigger=f"hook:{name}", idempotency_key=idempotency_key)
 
+    def _hook_event(self, hook, text: str, idempotency_key: Optional[str]) -> dict:
+        """A hook with `event`: the JSON body names the run (`run_field`) and holds the value (`value_field`)."""
+        try:
+            body = json.loads(text)
+        except ValueError:
+            raise ServiceError(400, "bad_body", f"hook `{hook.name}` sends an event, so the body must be "
+                                                f"JSON") from None
+        run_id = _field(body, hook.run_field)
+        if not isinstance(run_id, str) or not run_id:
+            raise ServiceError(400, "bad_body", f"the body has no run id (a string) at `{hook.run_field}`")
+        value = body if hook.value_field is None else _field(body, hook.value_field)
+        if value is _MISSING:
+            raise ServiceError(400, "bad_body", f"the body has nothing at `{hook.value_field}`")
+        return self.send_event(run_id, hook.event, value, idempotency_key=idempotency_key, flow=hook.flow,
+                               who=f"hook:{hook.name}")
+
     # ---------------------------------------------------------------- lifecycle
     def validate(self) -> list:
         """Problems that should stop the server from starting."""
@@ -517,6 +559,9 @@ class Service:
         for h in self.cfg.hooks:
             if not os.environ.get(h.secret_env):
                 problems.append(f"hook `{h.name}`: environment variable {h.secret_env} (its signing secret) is not set")
+            if h.event is not None:
+                problems += self._check_event_hook(h)
+                continue
             try:
                 entry, flow = self._find(h.flow, h.file)
                 require_thread(entry.chk, flow, None)
@@ -534,6 +579,22 @@ class Service:
             except ThreadError as e:
                 problems.append(f"schedule `{sc.name}`: schedules start runs without a thread; {e}")
         return problems
+
+    def _check_event_hook(self, h) -> list:
+        """An event hook's event must be declared where its runs could come from: its flow's file, or any served
+        file when it names no flow."""
+        if h.flow is not None:
+            try:
+                entries = [self._find(h.flow, h.file)[0]]
+            except ServiceError as e:
+                return [f"hook `{h.name}`: {e.message}"]
+        else:
+            entries = [e for e in self._scan().values() if not e.errors]
+        if not any(h.event in e.chk.events for e in entries):
+            if h.flow is None:
+                return [f"hook `{h.name}`: no served file declares event `{h.event}`"]
+            return [f"hook `{h.name}`: flow `{h.flow}`'s file does not declare event `{h.event}`"]
+        return []
 
     def recover(self) -> list:
         """Runs a crash left queued or running become `interrupted`; optionally resume them."""

@@ -244,6 +244,7 @@ the tool*, not left to discipline:
 | R-SRV-10 | When no admin token is set, `gmd serve` writes the one it generates to `.ganymede/admin-token` (0600 on POSIX), removed on shutdown, and never prints it. | Shipped 0.14.0 |
 | R-SRV-11 | `POST /runs` takes an optional `thread` (`400 bad_thread` when it is invalid, or missing for a flow that needs one); run summaries and `GET /runs?thread=` carry it. Admin-only `GET /threads`, `GET /threads/{id}` and `DELETE /threads/{id}` (with `?agent=`) list, show and clear threads. `gmd serve` refuses to start with a hook or schedule on a flow that needs a thread. Additive: HTTP API stays version 1. | Built |
 | R-SRV-12 | `POST /runs/{id}/answer` (admin or approver; `400 invalid_answer`, `409 not_awaiting_answer`), `POST /runs/{id}/events/{name}` (admin; `400 bad_event`, `409 run_ended`; `delivered` says whether the run was waiting) and `POST /runs/{id}/cancel` (admin; `409 run_ended`). `awaiting.kind` adds `input` (with the answer's JSON Schema), `event` and `time` (with `until`); status adds `cancelled`. The approver token sees and answers runs waiting at `human.ask`, but not runs waiting for events or time. `gmd serve` wakes runs whose timed wait is over. Additive: HTTP API stays version 1. | Built |
+| R-SRV-13 | A `[[serve.hooks]]` entry with `event` and `run_field` (optionally `value_field`, and `flow` to limit it to runs of one flow) sends that event to the run its JSON body names instead of starting one: signed as R-SRV-3 and R-SRV-9, the signature its idempotency key (a resend answers `"duplicate": true` and sends nothing), the answer as `POST /runs/{id}/events/{name}` gives it. `400 bad_body` without a run id or value, `404 unknown_run` for a run that does not exist or is not of `flow`. `gmd serve` refuses to start when the event is not declared where its runs come from. A hook entry with an unknown key is refused. Additive: HTTP API stays version 1. | Built |
 
 ### 5.9 Python API — spec: [python-api.md](../docs/python-api.md)
 
@@ -335,7 +336,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~Forget idle threads after a time (`[run] thread_ttl`)~~ | Built | Moved to §5 (R-RUN-14, R-CLI-9, R-PY-9); see the decisions below. |
 | Typed key-value state per thread | Proposed | Beyond conversation memory: facts a flow reads and writes for a thread. A possible follow-up to P-8. |
 | ~~P-9~~ Waiting for input, events and time; cancelling runs | Built | Retired; moved to §5 (R-LANG-26, R-CHK-17, R-RUN-13, R-CLI-6, R-SRV-12, R-PY-7); see the decisions below. Journal format 3. |
-| Webhooks that send events to runs | Proposed | Left out of P-9: a `[serve.hooks.NAME]` that maps a delivery to `event NAME` and a field naming the run. Events come from `POST /runs/{id}/events/{name}`, `gmd signal` and `signal()` for now. |
+| ~~Webhooks that send events to runs~~ | Built | Moved to §5 (R-SRV-13); see the decisions below. |
 | ~~P-10~~ Tests, input-matched mocks and evals | Built | Retired; moved to §5 (R-LANG-27, R-CHK-18, R-AGT-12, R-CLI-7, R-PY-8); see the decisions below. |
 | A Python testing helper for pytest | Proposed | Left out of P-10, which keeps tests in the language: `ganymede_flow.testing` with mocks given as Python functions, for application developers. |
 | Scorers and judges beyond one flow | Proposed | Left out of P-10: an eval takes one scorer flow (which may call a judge agent). Several named scores per case, and repeated runs per case to measure variance, would follow. |
@@ -351,6 +352,21 @@ of single tool calls inside an agent, image and document inputs, MCP tools, stre
 Postgres journal) are left for later proposals. A new sketch keeps the existing guarantees: the checker still
 proves capabilities only shrink, `gmd estimate` still shows a worst case, and a resumed run still replays rather
 than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
+
+### Decisions taken for webhooks that send events (now R-SRV-13)
+
+- **One hook table, two kinds**: `[[serve.hooks]]` keeps one shape. `event` turns a hook from starting a run
+  into sending an event, so signing, secrets and idempotency stay one mechanism.
+- **The body names the run**: `run_field` is a dotted path into the JSON body, since senders echo back
+  metadata given to them (a payment's metadata, a job's labels) and rarely let the URL be chosen per call. No
+  header or query option: none was needed yet.
+- **`flow` narrows who can be reached**: without it, anyone holding the hook's secret can send the event to any
+  run whose source declares it. With it, other runs answer `404 unknown_run`, so the secret of one integration
+  cannot wake runs of another flow.
+- **Idempotent like starting**: the signature is the key, stored in the same `triggers` table against the run,
+  so a provider's retry does not leave two events for two waits. No journal format change.
+- **Checked at start**: the event must be declared in the flow's file, or in some served file without `flow`,
+  so a typo is found when `gmd serve` starts, not on the first delivery.
 
 ### Decisions taken for thread expiry (now R-RUN-14, R-CLI-9, R-PY-9)
 
@@ -731,3 +747,4 @@ than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
 | 2026-12-04 | Built P-10: R-LANG-27, R-CHK-18, R-AGT-12, R-CLI-7 and R-PY-8 added as Built, R-CLI-1 updated, the P-10 sketch replaced by the decisions taken (people and events mocked with `mock`; reachability checked; scorers are flows). A Python testing helper and richer scorers added to §9 as proposals. |
 | 2026-12-04 | Built P-11: R-LANG-28, R-CHK-19 and R-CLI-8 added as Built, the P-11 sketch replaced by the decisions taken (`file` and `end` are not keywords; `{if}` takes only a `Bool`; `{{` escapes). Matching on variants in templates added to §9 as a proposal. The proposal-sketch introduction now says P-6 to P-11 are all built. |
 | 2026-12-04 | Built thread expiry: R-RUN-14, R-CLI-9 and R-PY-9 added as Built, the §9 row retired with the decisions taken (whole threads go when idle; waiting runs keep them). |
+| 2026-12-04 | Built webhooks that send events: R-SRV-13 added as Built, the §9 row retired with the decisions taken (`event` on a hook; the body names the run; `flow` narrows it). |

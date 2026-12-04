@@ -60,6 +60,14 @@
     secret_env = "TICKET_HOOK_SECRET"   # the secret itself lives in the environment, never in this file
     signature = "timestamped"           # (default) or "body" for senders like GitHub that sign the body alone
 
+    [[serve.hooks]]                     # POST /hooks/paid sends event `paid` to a waiting run instead
+    name = "paid"
+    event = "paid"
+    run_field = "metadata.run_id"       # where in the JSON body the run id is
+    value_field = "data"                # the event's value (default: the whole body)
+    flow = "checkout"                   # optional: only runs of this flow take it
+    secret_env = "PAYMENT_HOOK_SECRET"
+
     [[serve.schedules]]                 # `every` = interval ("30s", "5min", "1h") or `at` = daily "09:00"
     name = "morning"
     flow = "digest"
@@ -94,15 +102,20 @@ class ManifestError(GanymedeError):
 
 
 HOOK_SIGNATURES = ("timestamped", "body")
+HOOK_KEYS = {"name", "flow", "event", "secret_env", "file", "signature", "run_field", "value_field"}
+_FIELD = re.compile(r"[^.\s]+(\.[^.\s]+)*")
 
 
 @dataclass
 class HookConfig:
     name: str
-    flow: str
+    flow: Optional[str]                     # the flow it starts; with `event`, optionally the flow whose runs take it
     secret_env: str
     file: Optional[str] = None
     signature: str = "timestamped"          # "body": GitHub-style, the body alone is signed (replayable)
+    event: Optional[str] = None             # send this event to a run instead of starting one
+    run_field: Optional[str] = None         # with `event`: dotted path in the JSON body to the run id
+    value_field: Optional[str] = None       # with `event`: dotted path to the event's value (None: the whole body)
 
 
 @dataclass
@@ -408,12 +421,34 @@ def _load_serve(m: Manifest, serve: dict, path) -> None:
     for i, h in enumerate(serve.get("hooks", []) or []):
         if not isinstance(h, dict):
             raise ManifestError(f"{path}: serve.hooks must be an array of tables ([[serve.hooks]])")
-        name, flow, secret = h.get("name"), h.get("flow"), h.get("secret_env")
+        name, flow, secret, event = h.get("name"), h.get("flow"), h.get("secret_env"), h.get("event")
         if not (isinstance(name, str) and _NAME.match(name)):
             raise ManifestError(f"{path}: serve.hooks[{i}].name must be letters, digits, - or _")
-        if not isinstance(flow, str) or not isinstance(secret, str) or not secret:
-            raise ManifestError(f"{path}: hook `{name}` needs `flow` and `secret_env` (the environment variable "
-                                f"holding its signing secret; hooks are never unsigned)")
+        unknown = sorted(set(h) - HOOK_KEYS)
+        if unknown:
+            raise ManifestError(f"{path}: hook `{name}`: unknown key(s) {', '.join(unknown)} "
+                                f"(known: {', '.join(sorted(HOOK_KEYS))})")
+        if not isinstance(secret, str) or not secret:
+            raise ManifestError(f"{path}: hook `{name}` needs `secret_env` (the environment variable holding its "
+                                f"signing secret; hooks are never unsigned)")
+        if flow is not None and not isinstance(flow, str):
+            raise ManifestError(f"{path}: hook `{name}`: flow must be a flow name")
+        if event is None:
+            if flow is None:
+                raise ManifestError(f"{path}: hook `{name}` needs `flow` (the flow a delivery starts) or `event` "
+                                    f"(the event a delivery sends to a run)")
+            for k in ("run_field", "value_field"):
+                if k in h:
+                    raise ManifestError(f"{path}: hook `{name}`: `{k}` only goes with `event`")
+        else:
+            if not (isinstance(event, str) and _NAME.match(event)):
+                raise ManifestError(f"{path}: hook `{name}`: event must be an event name")
+            if "run_field" not in h:
+                raise ManifestError(f"{path}: hook `{name}` sends event `{event}`, so it needs `run_field`: where "
+                                    f"in the JSON body the run id is, like \"metadata.run_id\"")
+            for k in ("run_field", "value_field"):
+                if k in h and not (isinstance(h[k], str) and _FIELD.fullmatch(h[k])):
+                    raise ManifestError(f"{path}: hook `{name}`: {k} must be a dotted path like \"data.object\"")
         if name in seen:
             raise ManifestError(f"{path}: duplicate hook name `{name}`")
         seen.add(name)
@@ -421,7 +456,8 @@ def _load_serve(m: Manifest, serve: dict, path) -> None:
         if signature not in HOOK_SIGNATURES:
             raise ManifestError(f'{path}: hook `{name}`: signature must be "timestamped" (the default) or "body" '
                                 f'(GitHub-style, for senders that cannot add a timestamp)')
-        c.hooks.append(HookConfig(name, flow, secret, h.get("file"), signature))
+        c.hooks.append(HookConfig(name, flow, secret, h.get("file"), signature, event, h.get("run_field"),
+                                  h.get("value_field")))
 
     seen = set()
     for i, sc in enumerate(serve.get("schedules", []) or []):
