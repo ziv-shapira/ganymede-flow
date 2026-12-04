@@ -5,7 +5,7 @@
 | **Status** | Living document — source of truth for *what* Ganymede is and *why* |
 | **Current release** | 0.14.0 (2026-12-03) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
-| **Last updated** | 2026-12-03 |
+| **Last updated** | 2026-12-04 |
 
 ## How to use this document
 
@@ -299,6 +299,301 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~Journal encryption at rest~~ | Shipped 0.12.0 | Moved to §5 (R-RUN-9); see the decisions below. |
 | ~~Journal key rotation~~ | Shipped 0.13.0 | Moved to §5 (R-RUN-10); see the decisions below. |
 | ~~Fixes for the 2026-12-03 security review~~ | Shipped 0.14.0 | Moved to §5 (R-TOOL-7, R-RUN-11); finding 16 was a documentation fix. |
+| P-6 Per-agent model settings, providers and prompt caching | Proposed | Sketch below. Today `max_tokens` and `max_rounds` are project-wide and only Anthropic can be configured. |
+| P-7 Agents and flows as tools, and tool descriptions | Proposed | Sketch below. The orchestrator–worker pattern: a model delegates to a typed sub-agent or flow. |
+| P-8 Memory that lasts across runs (threads) | Proposed | Sketch below. Conversational agents need memory keyed by a thread, not one run. Likely journal format 2. |
+| P-9 Waiting for input, events and time; cancelling runs | Proposed | Sketch below. `human.ask`, `event.wait`, `time.sleep`, and `cancel` in the CLI, HTTP and Python. |
+| P-10 Tests, input-matched mocks and evals | Proposed | Sketch below. Typed `test` declarations checked like flows; `gmd test`; `gmd eval` over a dataset. |
+| P-11 Prompt authoring: multiline text, prompt files and templates | Proposed | Sketch below. Real prompts are long; today they are one string with `\n` escapes. |
+
+### Proposal sketches
+
+These came from asking what Ganymede lacks for an expert to write agentic flows in it rather than in Python or
+LangGraph. P-6 to P-11 cover the patterns that cannot be written today; smaller gaps (a standard library of
+pure helpers, `Option` and `Map` types, namespaced imports, approval of single tool calls inside an agent,
+image and document inputs, MCP tools, streaming, OpenTelemetry, a Postgres journal) are left for later
+proposals. Diagnostic codes below are placeholders ("a new error"); real codes are assigned when a proposal is
+built, and then go into [language.md](../docs/language.md).
+
+Every sketch keeps the existing guarantees: the checker still proves capabilities only shrink, `gmd estimate`
+still shows a worst case, and a resumed run still replays rather than re-runs. New keywords would be a break
+in language version 1, taken while there are no users and noted in the CHANGELOG, as for `try`, `with` and
+`memory`.
+
+#### P-6 Per-agent model settings, providers and prompt caching
+
+**Problem.** Every agent shares `[run] max_tokens` (4096) and `max_rounds` (8), so a one-word classifier
+reserves as much output (and budget headroom, R-BUD-2) as a long writer. There is no temperature, thinking or
+system-prompt control, only Anthropic can be configured from `ganymede.toml`, and prompt caching, the largest
+cost lever for agents with long instructions, is not used.
+
+**Sketch.**
+
+```
+agent classify(message: Text) -> Ticket
+  model fast
+  with { max_tokens: 800, rounds: 2, temperature: 0.0,
+         system: "You are a support triage assistant for Acme." }
+  { "Classify this message:\n{message}" }
+```
+
+```toml
+[providers.openai]
+kind = "openai"                    # anthropic | openai (the OpenAI-compatible chat API, which many hosts offer)
+key_env = "OPENAI_API_KEY"
+base_url = "https://api.openai.com/v1"
+
+[models]
+fast = "anthropic:claude-haiku-5-5"
+cheap = "openai:some-model"        # provider:model; a bare id still means Anthropic
+```
+
+- `with { ... }` on an agent reuses an existing keyword, so it adds none. Keys: `max_tokens`, `rounds`,
+  `retries`, `temperature` (`Float in 0.0..1.0`), `thinking` (a token quantity, `8k`), `system` (`Text`).
+  The `[run]` values stay the defaults. An unknown key or a value of the wrong kind is a new error, like E060
+  and E064 for budgets.
+- **`system` cannot interpolate parameters**, so it is the same on every call and can be cached. Ganymede's
+  own instructions (the JSON Schema of the answer) go after it.
+- **Caching is automatic**: the runtime marks a cache point after the system prompt and tools, and after an
+  agent's `memory` (R-AGT-5), on providers that support it. `[prices]` gains optional `cache_read` and
+  `cache_write`. Budgets stay sound: preflight (R-BUD-2) assumes no cache hit, and actual cost uses the cache
+  prices. Without cache prices, cached tokens are priced as input (never guessed lower, R-BUD-4).
+- `gmd estimate` uses each agent's own `max_tokens`, `rounds` and `retries`, so worst cases become tighter.
+- Providers are trusted configuration and run in the engine, over `urllib`, keeping NFR-2 (engine depends only
+  on `lark`). Mock mode is unchanged. `gmd doctor` checks each provider's key variable.
+
+**Compatibility.** Additive in language 1 (no new keyword). Journal: cache tokens need recording to show cost
+correctly; an open question is whether that fits existing columns or needs format 2. Python API: the
+`provider=` argument stays.
+
+**Open questions.** A provider plug-in (`kind = "python", factory = "m:f"`) for providers not built in?
+Should `temperature` and `thinking` be refused on models that ignore them, or passed through?
+
+#### P-7 Agents and flows as tools, and tool descriptions
+
+**Problem.** An agent's `tools [...]` takes only `tool` declarations (`checker.py`), so a model cannot decide
+to hand part of its work to a specialist. Routing is possible only through `match` in a flow, which fixes the
+shape of the work in advance. This "orchestrator and workers" pattern is the most common one in agent
+systems. Separately, tools reach the model with a generic description ("Host tool `x` (python)"), so the model
+has to guess what each tool does.
+
+**Sketch.**
+
+```
+agent researcher(question: Text) -> Findings  "Searches the web and returns cited findings."
+  uses [net] tools [http.get]
+  { "..." }
+
+flow deep_dive(topic: Text) -> Report "Writes a full report; slow and expensive."
+  grants [net]
+{ ... }
+
+agent lead(task: Text) -> Plan
+  uses [net]
+  tools [researcher, deep_dive, fs.read]
+  with { rounds: 6 }
+  { "Answer the task. Delegate research instead of guessing.\n\n{task}" }
+
+tool fs.read(path: Text "A path inside the project") -> Text "Reads a UTF-8 text file."
+  needs [fs.read] idempotent = python "tools.fs:read"
+```
+
+- `tools [...]` may name tools, agents and flows. Each reaches the model as a tool whose input schema is the
+  callee's parameters and whose description is the text after its signature (R-LANG-21's description rule,
+  extended to tools, agents and flows). The result goes back as JSON of the callee's return type.
+- **Capabilities**: a callee agent's `uses`, or a callee flow's `grants`, must be within the calling agent's
+  `uses`, extending E031. Authority still only shrinks.
+- **Recursion**: an agent may not reach itself through `tools`, extending E066 to agent and flow edges, so the
+  call graph stays finite and the estimate bounded.
+- **Budgets**: what a callee spends counts toward the calling agent's `within` and every enclosing one.
+  `gmd estimate` counts `rounds × tool calls per round × the callee's worst case`. That can be large, which is
+  the point: B001 tells the author before money is spent.
+- **Failures**: an invalid answer, a tool error or `fail` in the callee returns to the model as a tool error,
+  as tool failures do today. Budget breaches, provider errors and capability violations stop the run, as with
+  `try` (R-LANG-12).
+- **Suspension**: a callee flow may reach `human.approve`. The agent's conversation is already checkpointed
+  before each tool call, so the run suspends and resumes the agent loop where it was.
+- **Memory**: tool calls in one round run one after another today, so a `memory` agent may be a callee, unless
+  parallel tool calls are added later (then E084 applies).
+
+**Compatibility.** Additive in language 1. Journal: the callee's steps must nest under the tool call's step so
+replay finds them; whether today's sub-step ids carry that or it needs format 2 is the first thing to settle.
+
+**Open questions.** Should a callee see any of the caller's conversation (a "handoff"), or only its typed
+arguments? This sketch says only arguments, which keeps prompts checkable (R-LANG-7).
+
+#### P-8 Memory that lasts across runs (threads)
+
+**Problem.** `memory N` lasts for one run (R-AGT-5). A support assistant, a chat agent or anything that talks
+to the same person over days must rebuild context in host code and pass it in as text.
+
+**Sketch.**
+
+```
+agent assistant(message: Text) -> Text
+  memory 30 per thread
+  { "{message}" }
+```
+
+```
+gmd run src/main.gmd chat "Where is my order?" --thread customer-1842
+POST /runs  {"flow": "chat", "args": {...}, "thread": "customer-1842"}
+project.run("chat", "Where is my order?", thread="customer-1842")
+```
+
+- `per thread` keeps the agent's last N exchanges across every run started with the same thread id. Without
+  it, `memory N` keeps its meaning. A run that calls a `per thread` agent without a thread id fails before it
+  starts. `per` becomes a keyword.
+- Exchanges are stored in the journal by (thread, agent), encrypted like other content when a key is set
+  (R-RUN-9). A run records which exchanges it started from, so a resumed run rebuilds exactly the memory it
+  had, even if the thread moved on.
+- Two runs on one thread at the same time would race. The second waits until the first finishes or
+  suspends (HTTP `409 thread_busy` if asked not to wait).
+- `gmd thread list | show | clear`, and `[run] thread_ttl` to forget idle threads, since threads are personal
+  data that outlive runs.
+- `gmd estimate` already counts N exchanges per call (R-AGT-5); nothing changes there.
+
+**Compatibility.** Additive syntax, but `per` becomes a keyword (a v1 break). Journal format 2 (a new table),
+migrated forward as R-RUN-5 requires. HTTP and Python gain an optional `thread`.
+
+**Open questions.** Should a suspended run hold the thread? This sketch says no, so a person can keep chatting
+while an approval waits; the cost is that a resumed run's later turns may land after newer ones. A typed
+key-value store per thread (beyond conversation) is a possible follow-up.
+
+#### P-9 Waiting for input, events and time; cancelling runs
+
+**Problem.** A run can wait only for a yes/no (`human.approve`) or a review (`human.review`). It cannot ask a
+person for a value, wait for an outside system ("payment received"), wait for time to pass ("check again
+tomorrow"), and nobody can stop a run that is going wrong. All the machinery to wait is already there:
+suspension, resume and the journal.
+
+**Sketch.**
+
+```
+let qty: Int in 1..100 = await human.ask("How many licences should we order?")
+
+match await event.wait("payment_received", 48h) {    // received(Payment) | timed_out
+  received(p) => ...
+  timed_out   => fail "no payment in 48 hours"
+}
+
+await time.sleep(24h)
+```
+
+- **`human.ask(question)`** takes its answer type from where the value goes (a typed `let`, a parameter, a
+  `return`, a field), as record literals do (R-LANG-14); with nowhere to take it from, a new error. The answer
+  is checked like a review edit (R-LANG-24): one that does not fit is refused and the run keeps waiting. HTTP:
+  `awaiting.kind = "input"` with the answer's JSON Schema; `POST /runs/{id}/answer`. The approver token may
+  answer, as it may approve. CLI: `gmd resume RUN --answer VALUE`. Python: `resume(..., answer=...)`.
+- **`event.wait(name, timeout)`** suspends until the event arrives or the time is up, giving
+  `received(T) | timed_out` (`T` from the destination, as above). Events come from
+  `POST /runs/{id}/events/{name}` (admin token), from a webhook mapped to the event with a field naming the run,
+  or from `gmd signal RUN name VALUE`. An event that arrives before the run waits is kept for it.
+- **`time.sleep(d)`** suspends the run until a time. `gmd serve` wakes it; `gmd resume` before then keeps it
+  waiting. The wake time is journaled, so replay is the same whatever the clock says.
+- Durations use the budget quantities (`30s`, `5min`, `48h`), allowed as arguments here. Waiting time does not
+  count toward `time`, as for people today (R-BUD-2).
+- **Cancel**: `gmd cancel RUN`, `POST /runs/{id}/cancel` (admin), `Project.cancel(run)`. A running tool's
+  worker is stopped; a non-idempotent tool that was running is recorded as unknown. `cancelled` is final: the
+  run cannot be resumed.
+- `try` catches nothing new: a timeout is a value, not a failure.
+
+**Compatibility.** New built-ins, not keywords; a program that declared a tool named `event.wait` would break.
+HTTP API: new endpoints and `awaiting.kind` values (additive). Journal: new step kinds; probably no format
+change, to be confirmed.
+
+**Open questions.** Should an event name be declared (`event payment_received: Payment`) so senders and the
+checker agree on its type in one place? That costs a keyword but lets `gmd check` and the HTTP API know every
+event up front.
+
+#### P-10 Tests, input-matched mocks and evals
+
+**Problem.** `--mock mock.json` replays answers per agent in call order. Changing a flow shifts the order and
+breaks the script, the answers are not checked against the agent's type until the run, and there is no way to
+assert what a flow did. There is no way to measure whether a prompt or model change made answers better or
+worse. Without both, nobody can safely change a prompt.
+
+**Sketch.**
+
+```
+test "urgent tickets wait for a person" {
+  mock classify(m) = { category: billing, urgency: urgent, summary: "Charged twice" }
+  mock draft_reply(t, m) = "Sorry about that, " + t.summary
+  approve all
+
+  let reply = triage("I was charged twice!")
+  expect reply == "Sorry about that, Charged twice"
+  expect calls(human.approve) == 1
+}
+```
+
+```
+gmd test                         # every test in the project, no API key, no network
+gmd eval triage --cases cases.jsonl --score grade_reply --model fast
+```
+
+- `test` declarations sit in `.gmd` files and are checked like flows: a mock's value must fit the agent's
+  return type, so mocks cannot drift from types. A mock may branch on its arguments (`mock f(t) = match ...`),
+  so answers depend on input, not order. `gmd run` and `gmd serve` ignore tests.
+- Tools must be mocked too, unless the test says `real fs.read`, which runs it in the sandbox as usual.
+  People are scripted with `approve all`, `reject "reason"`, `edit VALUE` and `answer VALUE` (P-9).
+- `expect e` takes a `Bool`; `calls(name)` counts calls. Budgets apply, with mocks counting as one call each.
+- `mock.json` can also match on input: `{"classify": [{"when": {"message": "..."}, "answer": {...}}]}`. Order
+  replay stays for scripts without `when`.
+- **Evals**: `gmd eval` runs a flow over a JSONL dataset with real models and scores each result with a flow
+  or agent returning `Float in 0.0..1.0` (an agent makes it a model-as-judge). It reports the mean score, cost
+  and failures, saves results to compare with `--baseline`, and refuses to start if the estimate for the whole
+  dataset exceeds `--budget`.
+
+**Compatibility.** `test`, `mock`, `expect` and `real` become keywords (a v1 break). No journal or HTTP change:
+tests do not write to the journal; evals journal their runs like any other.
+
+**Open questions.** Tests in `.gmd` files, or a Python helper (`ganymede_flow.testing`) with pytest? This
+sketch picks the language, so workflow authors (§3) stay in one language and the checker types the mocks; a
+Python helper could come later for application developers.
+
+#### P-11 Prompt authoring: multiline text, prompt files and templates
+
+**Problem.** A real prompt is 50–300 lines. Today it is one double-quoted string with `\n` escapes, inside the
+`.gmd` file, and it can only insert parameters as they are: a list of tickets goes in as JSON, with no way to
+format each item or include a section only when it applies.
+
+**Sketch.**
+
+```
+agent summarize(tickets: [Ticket], strict: Bool) -> Summary
+  { """
+    Summarize these tickets for the on-call engineer.
+
+    {for t in tickets}
+    - [{t.urgency}] {t.summary}
+    {end}
+    {if strict}
+    Mention only tickets that block a customer.
+    {end}
+    """ }
+
+agent classify(message: Text) -> Ticket
+  { file "prompts/classify.md" }
+```
+
+- **`"""` text** runs over several lines, with the common leading indentation removed and no escapes needed
+  for `"`. It works wherever a text literal does, in flows too.
+- **`file "path"`** reads the prompt from a file, relative to the `.gmd` file, like `import` (E070's rules).
+  The file is checked like an inline prompt (E050, E018) and kept in the journal with the sources, so a
+  resumed run uses the prompt it started with (R-RUN-3).
+- **Templates**: `{for x in param.list}...{end}` repeats a section for each item, and
+  `{if param.flag}...{else}...{end}` includes one when a `Bool` is true. They read only parameters and their
+  fields, so prompts stay checkable (R-LANG-7). Text goes in as it is; other values as JSON, as today.
+- `gmd show` and `gmd run --trace` show the rendered prompt.
+
+**Compatibility.** `"""` is new syntax and additive. `{for ...}` and `{if ...}` in a prompt are literal text
+today, and `{end}` inserts a parameter named `end`, so this changes the meaning of valid prompts: a v1 break,
+noted in the CHANGELOG (`end` would become a keyword). `file` becomes a keyword. No journal change: prompt
+files travel with the sources.
+
+**Open questions.** Allow `{match t.urgency}{urgent}...{end}` on variants in templates, or only `Bool`s? A way
+to write a literal `{for` in a prompt (`{{`)?
 
 ### Decisions taken for P-3 (retired; now R-LANG-14 to R-LANG-16, R-CHK-7)
 
@@ -490,3 +785,4 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | 2026-12-03 | Narrowed security limits 3 and 8: R-TOOL-8 (scoped `shell`; E063 no longer applies to `net` and `shell`) and R-SRV-10 (generated admin token in a file) added as Built; §8 updated. |
 | 2026-12-03 | Released 0.14.0: R-TOOL-7, R-TOOL-8, R-RUN-11 and R-SRV-8 to R-SRV-10, and the §9 row for the review's fixes, marked Shipped 0.14.0; current release updated. |
 | 2026-12-03 | NFR-7: the license changes from MIT to Apache 2.0, starting with 0.14.0. |
+| 2026-12-04 | Added proposals P-6 to P-11 (per-agent model settings and providers, agents and flows as tools, thread memory, waiting for input/events/time and cancelling, tests and evals, prompt authoring), with sketches in §9, from a review of what agentic flows need beyond Python or LangGraph. |
