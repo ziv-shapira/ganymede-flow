@@ -16,13 +16,27 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 ## 0.15.0 - unreleased
 
 New in language version 1, with nothing removed: a program that checked clean before still does and means the
-same, except that `per`, `thread` and `event` are now keywords, so a `.gmd` file that uses any of them as a
-name must rename it. **The journal format is now 3**: an older journal is upgraded the first time this version
+same, except that `per`, `thread`, `event`, `test`, `mock`, `real` and `expect` are now keywords, so a `.gmd`
+file that uses any of them as a name must rename it. **The journal format is now 3**: an older journal is upgraded the first time this version
 opens it, after a copy is saved as `journal.db.format<N>.bak`, and an older `gmd` cannot open it afterwards.
 Runs started before resume as they were. The HTTP API (1) is unchanged; its additions are optional, and a run's
 `status` may now also be `cancelled`. In the Python API, a custom
-`provider=` keeps working; it is offered new optional keywords only if its `complete()` accepts them.
+`provider=` keeps working; it is offered new optional keywords only if its `complete()` accepts them. The Python
+API adds `Project.test()`, `Project.eval()`, `TestResult` and `EvalResult`.
 
+- **Tests in the language**: a `test "name" { ... }` declaration runs flows with every agent, tool, person and
+  event wait answered by its own `mock`s (`mock classify(m) = billing`, `mock human.approve(v) = approved`,
+  `mock event.wait(name) = received(4)`), or tools marked `real`, then checks the outcome with `expect` and
+  `calls(name)`. `gmd test` runs them with no API key and exits 1 if one fails, and so does `app.test()` in
+  Python. The checker makes sure a test mocks everything it may reach (E093), so a test never calls a model by
+  accident. New checks: E092 to E095 and W007. See "Tests" in [docs/language.md](docs/language.md#tests).
+- **Evals**: `gmd eval FILE FLOW --cases cases.jsonl --score SCORER` runs a flow over every case with the real
+  model, scores each result with a flow that returns a score from 0.0 to 1.0, and reports the mean, the
+  failures and the cost. `--budget '$2'` refuses to start if the worst case could cost more, `--out` saves the
+  scores, and `--baseline` compares with an earlier run and exits 1 if the mean drops. In Python: `app.eval()`.
+- **Mock scripts can answer by input**: an entry `{"when": {"m": "The app crashes"}, "answer": ...}` in a
+  `--mock` script answers every call whose arguments match, as often as it matches, so one script can serve many
+  eval cases. Entries without `when` are used in order, as before.
 - **Settings for each agent**: `with { max_tokens: 800, rounds: 2, retries: 0, temperature: 0.0, thinking: 8k,
   system: "..." }` on an agent sets how its model calls are made. Before, every agent shared `[run] max_tokens`
   and `max_rounds`, so a one-word classifier reserved as much of a budget as a long writer. Keys left out keep

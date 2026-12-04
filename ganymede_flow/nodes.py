@@ -159,6 +159,35 @@ class EventDecl:
 
 
 @dataclass
+class Mock:
+    """`mock classify(m) = value` or `mock classify(m) { ... return value }` in a test: what a call of an agent, a
+    tool, a person (`human.approve`, `human.review`, `human.ask`) or `event.wait` gives instead of running."""
+    name: str
+    params: list                       # list[str]: names for the call's arguments, typed by the mocked declaration
+    body: list                         # statements; `= value` is `return value`
+    pos: Pos = NOPOS
+    flow: Optional["FlowDecl"] = None  # the body as a flow, built by the checker so it is checked and run as one
+
+
+@dataclass
+class TestDecl:
+    """`test "name" { mock ...  real ...  statements and expect ... }`: run by `gmd test`, never by `gmd run`."""
+    name: str
+    mocks: list                        # list[Mock]
+    real: list                         # list[(tool name, Pos)]: tools that run for real, in the sandbox
+    body: list
+    pos: Pos = NOPOS
+    flow: Optional["FlowDecl"] = None  # the body as a flow returning Unit, built by the checker
+
+
+@dataclass
+class Expect:
+    """`expect cond` in a test: the test fails here unless `cond` is true."""
+    cond: object
+    pos: Pos = NOPOS
+
+
+@dataclass
 class Program:
     decls: list = field(default_factory=list)
 
@@ -217,6 +246,8 @@ class Call:
     pos: Pos = NOPOS
     review_type: Optional[list] = None  # `human.review(x)`: the type an edit must fit, as JSON (set by the checker)
     answer_type: Optional[list] = None  # `human.ask(q)`: the type the answer must fit, as JSON (set by the checker)
+    calls_of: Optional[str] = None      # `calls(name)` in a test: how often `name` was called (set by the checker)
+    loose: bool = False                 # `edited(v)` / `rejected(r)` / `received(v)` in a mock of a person or event
 
 
 @dataclass

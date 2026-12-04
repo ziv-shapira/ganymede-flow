@@ -1,0 +1,416 @@
+"""Tests in the language and evals (P-10): `test` declarations with `mock`, `real`, `expect` and `calls()`, the
+checks E092-E095 and W007, `gmd test` / `Project.test`, input-matched (`when`) mock scripts, and `gmd eval` /
+`Project.eval`."""
+import contextlib
+import io
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import ganymede_flow  # noqa: E402
+from ganymede_flow import api  # noqa: E402
+from ganymede_flow.checker import check  # noqa: E402
+from ganymede_flow.errors import ProviderError  # noqa: E402
+from ganymede_flow.modules import compile_text  # noqa: E402
+from ganymede_flow.parser import GanymedeSyntaxError, parse  # noqa: E402
+from ganymede_flow.providers import MockProvider  # noqa: E402
+from ganymede_flow.testing import run_unit  # noqa: E402
+from ganymede_flow_cli import cli  # noqa: E402
+
+SRC = """
+type Ticket = { category: billing | bug, urgency: routine | urgent, summary: Text max 20 }
+type Draft = Text max 30
+event paid: Int
+
+agent classify(m: Text) -> Ticket { "Classify: {m}" }
+agent draft_reply(t: Ticket, m: Text) -> Text { "Reply to {m}" }
+tool double(n: Int) -> Int needs [] = python "doubler:double"
+
+flow triage(m: Text) -> Text {
+  let t = classify(m)
+  if t.urgency == urgent { await human.approve(t) }
+  return draft_reply(t, m)
+}
+
+flow edit(m: Text) -> Text {
+  let d: Draft = draft_reply(classify(m), m)
+  match human.review(d) {
+    approved => return d
+    edited(e) => return e
+    rejected(why) => return "no: " + why
+  }
+}
+
+flow order(m: Text) -> Text {
+  let n: Int in 1..5 = await human.ask("How many?")
+  match await event.wait("paid", 1h) {
+    received(x) => return text.of(double(n) + x)
+    timed_out => fail "late"
+  }
+}
+
+flow twice(m: Text) -> Text within { calls: 1 } {
+  let a = classify(m)
+  let b = classify(m)
+  return b.summary
+}
+
+test "urgent tickets are approved first" {
+  mock classify(m) = { category: billing, urgency: urgent, summary: "Charged twice" }
+  mock draft_reply(t, m) {
+    if t.urgency == urgent { return "Sorry: " + t.summary }
+    return "Hi"
+  }
+  mock human.approve(v) = approved
+  expect triage("I was charged twice!") == "Sorry: Charged twice"
+  expect calls(human.approve) == 1
+  expect calls(classify) == 1
+  expect calls(triage) == 1
+}
+"""
+OK = "test \"urgent tickets are approved first\""
+
+
+def codes(src: str) -> list:
+    return sorted(d.code for d in check(parse(src)))
+
+
+def results(src: str, **options) -> dict:
+    unit = compile_text(src)
+    assert not unit.errors, [(d.code, d.message) for d in unit.errors]
+    return {r.name: r for r in run_unit(unit, **options)}
+
+
+def with_test(body: str) -> str:
+    return SRC + "\ntest \"t\" {\n" + body + "\n}\n"
+
+
+def tools_dir() -> Path:
+    d = Path(tempfile.mkdtemp())
+    (d / "doubler.py").write_text("def double(n):\n    return n * 2\n", encoding="utf-8")
+    return d
+
+
+# ---------------------------------------------------------------- checking
+def test_the_example_checks_clean():
+    assert codes(SRC) == []
+
+
+def test_test_mock_real_expect_are_keywords():
+    for word in ("test", "mock", "real", "expect"):
+        with pytest.raises(GanymedeSyntaxError):
+            parse(f"flow f(x: Text) -> Text {{\n  let {word} = x\n  return x\n}}\n")
+
+
+def test_bad_mock_and_real_targets_are_e092():
+    assert "E092" in codes(with_test('  mock triage(m) = "x"'))                     # a flow
+    assert "E092" in codes(with_test('  mock nosuch(m) = "x"'))                     # not declared
+    assert "E092" in codes(with_test('  mock text.of(v) = "x"'))                    # a builtin
+    twice = '  mock draft_reply(t, m) = "a"\n  mock draft_reply(t, m) = "b"\n'
+    assert "E092" in codes(with_test(twice + '  mock classify(m) = { category: bug, urgency: routine, summary: "s" }\n'
+                                             '  mock human.review(v) = approved\n  expect edit("x") == "a"'))
+    assert "E092" in codes(with_test("  real classify"))                           # an agent
+    assert "E092" in codes(with_test("  real triage"))                             # a flow
+    assert "E092" in codes(with_test("  mock double(n) = 1\n  real double\n  expect double(1) == 1"))
+
+
+def test_what_a_test_may_reach_must_be_mocked_e093():
+    unmocked = codes(with_test('  mock classify(m) = { category: bug, urgency: routine, summary: "s" }\n'
+                               '  expect triage("x") == "y"'))
+    assert "E093" in unmocked                       # draft_reply and human.approve, through triage
+    assert "E093" in codes(with_test("  expect double(2) == 4"))                    # a tool, called directly
+    assert "E093" not in codes(with_test("  real double\n  expect double(2) == 4"))
+
+
+def test_mocks_only_compute_e094():
+    src = with_test('  mock classify(m) = { category: bug, urgency: routine, summary: draft_reply(m, m) }\n'
+                    '  expect classify("x").summary == "s"')
+    assert "E094" in codes(src)
+
+
+def test_expect_and_calls_belong_in_tests_e095():
+    assert "E095" in codes(SRC + 'flow g(x: Text) -> Text {\n  expect x == "a"\n  return x\n}\n')
+    assert "E095" in codes(SRC + 'flow g(x: Text) -> Int {\n  return calls(classify)\n}\n')
+    assert "E095" in codes(with_test('  expect "not a bool"'))
+
+
+def test_mock_parameters_and_returns_are_checked():
+    assert "E014" in codes(with_test('  mock classify(a, b) = { category: bug, urgency: routine, summary: "s" }\n'
+                                     '  expect classify("x").summary == "s"'))
+    assert "E068" in codes(with_test('  mock double(n) {\n    if n > 1 { return 1 }\n  }\n  expect double(2) == 1'))
+    assert "E012" in codes(with_test('  mock double(n) = "two"\n  expect double(2) == 1'))     # wrong type
+    assert codes(with_test("  mock double() = 7\n  expect double(2) == 7")) == []               # no names: fine
+
+
+def test_unused_mocks_are_w007():
+    assert "W007" in codes(with_test("  mock double(n) = 1\n  expect 1 == 1"))
+    assert "W007" in codes(with_test("  real double\n  expect 1 == 1"))
+
+
+def test_tests_are_not_flows():
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "main.gmd").write_text(SRC, encoding="utf-8")
+        with api.Project(d, mock={}, journal=":memory:") as p:
+            assert "triage" in p.flows() and not any("urgent" in f for f in p.flows())
+
+
+# ---------------------------------------------------------------- running
+def test_a_passing_test():
+    r = results(SRC)["urgent tickets are approved first"]
+    assert r.passed and r.status == "passed" and r.message == "" and r.line > 0
+
+
+def test_a_failing_expect_shows_both_sides():
+    r = results(with_test('  mock classify(m) = { category: billing, urgency: routine, summary: "x" }\n'
+                          '  mock draft_reply(t, m) = "Hi"\n  mock human.approve(v) = approved\n'
+                          '  expect triage("x") == "Hello"'))["t"]
+    assert not r.passed and r.status == "failed"
+    assert '"Hi"' in r.message and '"Hello"' in r.message and "line" in r.message
+
+
+def test_a_rejection_reaches_try():
+    r = results(with_test('  mock classify(m) = { category: billing, urgency: urgent, summary: "x" }\n'
+                          '  mock draft_reply(t, m) = "Hi"\n  mock human.approve(v) = rejected("no")\n'
+                          '  match try triage("x") {\n    ok(v) => fail "should not"\n'
+                          '    failed(e) => expect e.kind == declined\n  }'))["t"]
+    assert r.passed, r.message
+
+
+def test_a_mock_answer_must_fit_the_limits():
+    r = results(with_test('  mock classify(m) = { category: billing, urgency: routine, summary: "s" }\n'
+                          '  mock draft_reply(t, m) = "this reply is much longer than thirty characters"\n'
+                          '  mock human.review(v) = approved\n  expect edit("x") == "y"'))["t"]
+    assert not r.passed and "30" in r.message                       # Draft is Text max 30
+
+
+def test_people_and_events_are_mocked():
+    out = results(with_test('  mock classify(m) = { category: bug, urgency: routine, summary: "s" }\n'
+                            '  mock draft_reply(t, m) = "Hi"\n  mock human.review(v) = edited("Better")\n'
+                            '  mock human.ask(q) = 3\n  mock event.wait(name) = received(4)\n  real double\n'
+                            '  expect edit("x") == "Better"\n'
+                            '  expect order("x") == "10"\n  expect calls(double) == 1'), base_dirs=[tools_dir()])
+    assert out["t"].passed, out["t"].message
+
+
+def test_a_person_answer_that_does_not_fit_fails_the_test():
+    r = results(with_test('  mock human.ask(q) = 9\n  mock event.wait(name) = timed_out\n  real double\n'
+                          '  expect order("x") == "1"'), base_dirs=[tools_dir()])["t"]
+    assert not r.passed and "human.ask" in r.message and "1..5" in r.message
+
+
+def test_a_mocked_tool_answers_instead_of_the_real_one():
+    r = results(with_test('  mock human.ask(q) = 2\n  mock event.wait(name) = received(1)\n'
+                          '  mock double(n) = 100\n  expect order("x") == "101"'))["t"]
+    assert r.passed, r.message
+
+
+def test_budgets_count_mocked_calls():
+    r = results(with_test('  mock classify(m) = { category: bug, urgency: routine, summary: "s" }\n'
+                          '  expect twice("x") == "s"'))["t"]
+    assert not r.passed and "budget" in r.message
+
+
+def test_a_failure_nothing_catches_fails_the_test():
+    r = results(with_test('  mock human.ask(q) = 2\n  mock event.wait(name) = timed_out\n  real double\n'
+                          '  expect order("x") == "1"'), base_dirs=[tools_dir()])["t"]
+    assert not r.passed and "late" in r.message
+
+
+def test_run_unit_filters_by_name():
+    unit = compile_text(SRC + 'test "other" {\n  expect 1 == 1\n}\n')
+    assert [r.name for r in run_unit(unit, name="OTHER")] == ["other"]
+    assert len(run_unit(unit)) == 2
+
+
+# ---------------------------------------------------------------- Python and CLI
+def project(extra: str = "") -> Path:
+    d = Path(tempfile.mkdtemp())
+    (d / "ganymede.toml").write_text('[project]\nname = "t"\n', encoding="utf-8")
+    (d / "main.gmd").write_text(SRC + extra, encoding="utf-8")
+    (d / "doubler.py").write_text("def double(n):\n    return n * 2\n", encoding="utf-8")
+    return d
+
+
+FAILING = 'test "fails" {\n  mock double(n) = 3\n  expect double(1) == 2\n}\n'
+
+
+def test_project_test():
+    with api.Project(project(FAILING), journal=":memory:") as p:
+        out = {r.name: r for r in p.test()}
+        assert out["urgent tickets are approved first"].passed and not out["fails"].passed
+        assert out["fails"].file == "main.gmd"
+        assert [r.name for r in p.test("fails")] == ["fails"]
+    assert ganymede_flow.TestResult is not None and ganymede_flow.EvalResult is not None
+
+
+def test_project_test_refuses_a_broken_file_with_tests():
+    with api.Project(project('test "x" {\n  expect nosuch == 1\n}\n'), journal=":memory:") as p:
+        with pytest.raises(api.GanymedeCheckError):
+            p.test()
+
+
+def gmd(*argv) -> tuple:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = cli.main([str(a) for a in argv])
+        except SystemExit as e:                     # how commands refuse: the message is the exit's argument
+            code, _ = 1, err.write(f"{e.code}\n")
+    return code, out.getvalue(), err.getvalue()
+
+
+def test_gmd_test_passes_and_fails():
+    d = project()
+    code, out, _ = gmd("test", d / "main.gmd")
+    assert code == 0 and "✓ urgent tickets are approved first" in out and "1 test passed, 0 failed" in out
+    d = project(FAILING)
+    code, out, _ = gmd("test", d / "main.gmd", "--quiet")
+    assert code == 1 and "✗ fails" in out and "✓" not in out and "left side is 3" in out
+    code, out, _ = gmd("test", d / "main.gmd", "-k", "urgent")
+    assert code == 0 and "fails" not in out
+
+
+def test_gmd_test_with_no_tests_and_broken_files():
+    d = Path(tempfile.mkdtemp())
+    (d / "a.gmd").write_text('flow f(x: Text) -> Text {\n  return x\n}\n', encoding="utf-8")
+    code, out, _ = gmd("test", d / "a.gmd")
+    assert code == 0 and "no tests found" in out
+    (d / "b.gmd").write_text('test "x" {\n  expect nosuch == 1\n}\n', encoding="utf-8")
+    code, out, err = gmd("test", d / "b.gmd")
+    assert code == 1 and "E001" in err and "not checked" in out
+
+
+# ---------------------------------------------------------------- input-matched mock scripts
+def test_when_entries_answer_by_arguments_and_are_not_consumed():
+    p = MockProvider({"a": [{"when": {"m": "x"}, "answer": "X"}, "first", "second"]})
+    ask = lambda args: p.complete(model="m", system="", messages=[], label="a", arguments=args).text  # noqa: E731
+    assert ask({"m": "x"}) == "X"
+    assert ask({"m": "y"}) == "first"
+    assert ask({"m": "x"}) == "X"
+    assert ask({"m": "y"}) == "second"
+    assert p.calls[0]["arguments"] == {"m": "x"}
+
+
+def test_when_matches_records_on_the_fields_it_gives():
+    p = MockProvider({"a": [{"when": {"t": {"kind": "bug"}}, "answer": "B"}]})
+    ask = lambda args: p.complete(model="m", system="", messages=[], label="a", arguments=args).text  # noqa: E731
+    assert ask({"t": {"kind": "bug", "id": 3}}) == "B"
+    with pytest.raises(ProviderError, match="matching its arguments"):
+        ask({"t": {"kind": "billing"}})
+
+
+def test_when_entries_are_checked():
+    with pytest.raises(ValueError):
+        MockProvider({"a": [{"when": {"m": "x"}, "answer": {"tool_calls": []}}]})
+    with pytest.raises(ValueError):
+        MockProvider({"a": [{"when": {"m": "x"}, "reply": "X"}]})
+
+
+def test_skip_on_resume_leaves_ordered_entries_for_when_answered_calls():
+    p = MockProvider({"a": [{"when": {"m": "x"}, "answer": "X"}, "first", "second"]})
+    p.skip("a", 1, {"m": "x"})
+    assert p.complete(model="m", system="", messages=[], label="a", arguments={"m": "y"}).text == "first"
+    p.skip("a", 1, {"m": "y"})
+    assert p.complete(model="m", system="", messages=[], label="a", arguments={"m": "y"}).text == "second"
+
+
+def test_runs_pass_the_agents_arguments_to_a_when_script():
+    script = {"classify": [{"when": {"m": "crash"}, "answer": {"category": "bug", "urgency": "routine",
+                                                                "summary": "Crash"}},
+                           {"category": "billing", "urgency": "routine", "summary": "Money"}],
+              "draft_reply": [{"when": {"t": {"category": "bug"}}, "answer": "We are on it"}, "Refunded"]}
+    with api.Project(project(), mock=script, journal=":memory:") as p:
+        assert p.run("triage", "crash").value() == "We are on it"
+        assert p.run("triage", "money").value() == "Refunded"
+
+
+# ---------------------------------------------------------------- evals
+EVAL = """
+flow exact(expected: Text, result: Text) -> Float {
+  if expected == result { return 1.0 }
+  return 0.0
+}
+flow words(m: Text, result: Text) -> Int {
+  return 1
+}
+"""
+CASES = [{"m": "crash", "expected": "We are on it"}, {"m": "money", "expected": "Refunded"},
+         {"m": "other", "expected": "Something else"}]
+SCRIPT = {"classify": [{"when": {"m": "crash"}, "answer": {"category": "bug", "urgency": "routine", "summary": "C"}},
+                       {"category": "billing", "urgency": "routine", "summary": "M"}],
+          "draft_reply": [{"when": {"t": {"category": "bug"}}, "answer": "We are on it"}, "Refunded"]}
+
+
+def test_project_eval_scores_each_case():
+    with api.Project(project(EVAL), mock=SCRIPT, journal=":memory:") as p:
+        r = p.eval("triage", CASES, score="exact")
+    assert [c.score for c in r.cases] == [1.0, 1.0, 0.0]
+    assert abs(r.mean - 2 / 3) < 1e-9 and r.failures == 0 and r.cost_usd is None
+    assert all(c.run_id for c in r.cases) and r.cases[0].result == "We are on it"
+
+
+def test_a_case_that_does_not_finish_scores_zero_and_fails():
+    with api.Project(project(EVAL), mock=SCRIPT, journal=":memory:") as p:
+        r = p.eval("triage", [{"m": "x", "expected": "y"}, {"m": "crash", "expected": "We are on it"}],
+                   score="exact")
+        assert r.failures == 0
+        urgent = {"classify": [{"category": "billing", "urgency": "urgent", "summary": "M"}], "draft_reply": ["R"]}
+    with api.Project(project(EVAL), mock=urgent, journal=":memory:") as p:
+        r = p.eval("triage", [{"m": "x", "expected": "R"}], score="exact")
+        assert r.failures == 1 and r.cases[0].score == 0.0 and "does not wait" in r.cases[0].message
+        assert p.get(r.cases[0].run_id).status == "cancelled"
+
+
+def test_eval_refuses_what_cannot_work():
+    with api.Project(project(EVAL), mock=SCRIPT, journal=":memory:") as p:
+        with pytest.raises(api.GanymedeUsageError, match="must return Float"):
+            p.eval("triage", CASES, score="words")
+        with pytest.raises(api.GanymedeUsageError, match="has no expected"):
+            p.eval("triage", [{"m": "x"}], score="exact")
+        with pytest.raises(api.GanymedeUsageError, match="no flow named"):
+            p.eval("triage", CASES, score="nosuch")
+        with pytest.raises(api.GanymedeUsageError, match="no price"):
+            p.eval("triage", CASES, score="exact", budget="$1")
+
+
+def test_eval_budget_against_the_worst_case():
+    d = project(EVAL)
+    (d / "ganymede.toml").write_text('[project]\nname = "t"\n[models]\ndefault = "m1"\n'
+                                     '[prices."m1"]\ninput = 3.0\noutput = 15.0\n', encoding="utf-8")
+    with api.Project(d, mock=SCRIPT, journal=":memory:") as p:
+        with pytest.raises(api.GanymedeUsageError, match="over the budget"):
+            p.eval("triage", CASES, score="exact", budget=0.000001)
+        r = p.eval("triage", CASES, score="exact", budget=100)
+        assert r.cost_usd is not None and r.cost_usd > 0
+
+
+def test_eval_files_baseline_and_cli():
+    d = project(EVAL)
+    (d / "cases.jsonl").write_text("\n".join(json.dumps(c) for c in CASES) + "\n\n", encoding="utf-8")
+    (d / "mock.json").write_text(json.dumps(SCRIPT), encoding="utf-8")
+    code, out, err = gmd("eval", d / "main.gmd", "triage", "--cases", d / "cases.jsonl", "--score", "exact",
+                         "--mock", d / "mock.json", "--out", d / "base.json", "--journal", d / "j.db")
+    assert code == 0 and "mean score 0.667 over 3 cases" in out, out + err
+    saved = json.loads((d / "base.json").read_text(encoding="utf-8"))
+    assert saved["mean"] > 0.6 and [c["index"] for c in saved["cases"]] == [1, 2, 3]
+
+    worse = {"classify": [{"category": "billing", "urgency": "routine", "summary": "M"}], "draft_reply": ["Nope"]}
+    (d / "worse.json").write_text(json.dumps(worse), encoding="utf-8")
+    code, out, _ = gmd("eval", d / "main.gmd", "triage", "--cases", d / "cases.jsonl", "--score", "exact",
+                       "--mock", d / "worse.json", "--baseline", d / "base.json", "--journal", d / "j.db")
+    assert code == 1 and "baseline 0.667 (-0.667)" in out and "line 1: 1.00 → 0.00" in out
+
+    with api.Project(d, mock=worse, journal=":memory:") as p:
+        r = p.eval("triage", d / "cases.jsonl", score="exact", baseline=d / "base.json")
+        assert r.changes() == [(1, 1.0, 0.0), (2, 1.0, 0.0)]
+
+    (d / "bad.jsonl").write_text('{"m": "x", "expected": "y"}\n[1]\n', encoding="utf-8")
+    code, _, err = gmd("eval", d / "main.gmd", "triage", "--cases", d / "bad.jsonl", "--score", "exact",
+                       "--mock", d / "mock.json", "--journal", d / "j.db")
+    assert code == 1 and "line 2" in err

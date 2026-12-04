@@ -617,6 +617,124 @@ def cmd_estimate(args) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- test
+def _test_options(manifest, path: Path) -> dict:
+    here = path.resolve().parent
+    return {"prices": manifest.prices if manifest else None, "host": _host_settings(manifest, here),
+            "base_dirs": (manifest.host_dirs() if manifest else []) + [here, here.parent, Path.cwd()],
+            "capabilities": manifest.capabilities if manifest else None,
+            "max_parallel": manifest.run_limits.get("max_parallel") if manifest else None}
+
+
+def cmd_test(args) -> int:
+    from ganymede_flow.testing import run_unit, tests_of
+    named = bool(args.files)
+    files = [Path(f) for f in args.files]
+    if not files:
+        manifest = _manifest(Path.cwd())
+        files = flow_files(manifest.root if manifest else Path.cwd())
+    passed = failed = broken = 0
+
+    def show(r) -> None:
+        if r.passed:
+            if not args.quiet:
+                print(f"  ✓ {r.name}  ({r.ms} ms)")
+        else:
+            print(f"  ✗ {r.name}  ({r.file}:{r.line})")
+            for line in r.message.splitlines() or ["(no message)"]:
+                print(f"      {line}")
+
+    for path in files:
+        unit = _load(path, out=sys.stderr)
+        if unit is None:
+            broken += 1
+            continue
+        if unit.errors:
+            if named or tests_of(unit):                 # a file without tests may be broken: not this command's
+                for d in unit.errors:
+                    print(unit.render(d) + "\n", file=sys.stderr)
+                print(f"not testing {path}: fix the errors above first (see `check`)", file=sys.stderr)
+                broken += 1
+            continue
+        if not tests_of(unit, args.k):
+            continue
+        print(f"── {path}")
+        for r in run_unit(unit, name=args.k, file=str(path), on_result=show,
+                          **_test_options(_manifest(path.resolve().parent), path)):
+            passed, failed = passed + r.passed, failed + (not r.passed)
+    if passed + failed == 0 and not broken:
+        print("no tests found" + (f" matching `{args.k}`" if args.k else ""))
+        return 0
+    print(f"\n{_plural(passed, 'test')} passed, {failed} failed"
+          + (f", {_plural(broken, 'file')} not checked" if broken else ""))
+    return 1 if failed or broken else 0
+
+
+# ---------------------------------------------------------------- eval
+def cmd_eval(args) -> int:
+    from ganymede_flow.evals import EvalError, check_budget, load_baseline, load_cases, parse_usd, run_eval
+    path = Path(args.file)
+    manifest = _manifest(path.resolve().parent)
+    unit = _load(path, out=sys.stderr)
+    if unit is None:
+        return 1
+    if unit.errors:
+        for d in unit.errors:
+            print(unit.render(d) + "\n", file=sys.stderr)
+        print("not running: fix the errors above first (see `check`)", file=sys.stderr)
+        return 1
+    chk = unit.chk
+    flow, scorer = chk.callables.get(args.flow), chk.callables.get(args.score)
+    for name, decl, what in ((args.flow, flow, "flow"), (args.score, scorer, "scorer")):
+        if not isinstance(decl, N.FlowDecl):
+            names = [d.name for d in unit.program.decls if isinstance(d, N.FlowDecl)]
+            near = difflib.get_close_matches(name, names, n=1)
+            raise SystemExit(f"no flow named `{name}` (the {what})." + (f" Did you mean `{near[0]}`?" if near else "")
+                             + f" Flows in this file: {', '.join(names) or '(none)'}")
+    try:
+        cases = load_cases(args.cases)
+        worst = check_budget(_estimator(chk, manifest, args.model), flow, scorer, len(cases),
+                             None if args.budget is None else parse_usd(args.budget))
+        baseline = load_baseline(args.baseline) if args.baseline else None
+    except EvalError as e:
+        raise SystemExit(f"error: {e}")
+    provider = _provider(args, manifest)                 # refuses early without model access
+    mock = args.mock
+    fresh = (lambda: MockProvider.from_file(mock)) if mock else (lambda: provider)   # noqa: E731
+    journal = _open_journal(args, manifest)
+    here = path.resolve().parent
+    base_dirs = (manifest.host_dirs() if manifest else []) + [here, here.parent, Path.cwd()]
+    print(f"eval {args.flow} × {_plural(len(cases), 'case')}, scored by {args.score}"
+          + (f" (worst case {fmt_cost(int(worst * 1_000_000))})" if worst is not None else ""), file=sys.stderr)
+
+    def show(c) -> None:
+        if args.quiet and c.status == "done":
+            return
+        mark = "✓" if c.status == "done" else "✗"
+        print(f"  {mark} line {c.index:<4} {c.score:.2f}" + (f"  {c.message}" if c.message else ""))
+
+    try:
+        result = run_eval(journal, chk, flow, scorer, cases, source=unit.stored, file_path=path, base_dirs=base_dirs,
+                          provider=fresh, opts=_run_options(args, manifest, here), baseline=baseline,
+                          on_case=show)
+    except EvalError as e:
+        raise SystemExit(f"error: {e}")
+    cost = f" · {fmt_cost(int(result.cost_usd * 1_000_000))}" if result.cost_usd is not None else ""
+    print(f"\nmean score {result.mean:.3f} over {_plural(len(result.cases), 'case')} · "
+          f"{_plural(result.failures, 'failure')}{cost}")
+    worse = False
+    if baseline is not None:
+        delta = result.mean - baseline["mean"]
+        worse = delta < -1e-9
+        print(f"baseline {baseline['mean']:.3f} ({delta:+.3f})")
+        for index, before, after in result.changes():
+            print(f"  line {index}: {before:.2f} → {after:.2f}")
+    if args.out:
+        result.save(args.out)
+        print(f"saved to {args.out}", file=sys.stderr)
+    return 1 if worse else 0
+
+
 # ---------------------------------------------------------------- serve
 ADMIN_TOKEN_FILE = Path(".ganymede") / "admin-token"
 
@@ -734,6 +852,28 @@ def build_parser() -> argparse.ArgumentParser:
     c = sub.add_parser("check", help="statically check .gmd files (default: every one in the project)")
     c.add_argument("files", nargs="*")
     c.set_defaults(fn=cmd_check)
+
+    ts = sub.add_parser("test", help="run the `test` declarations of .gmd files (default: every one in the project)")
+    ts.add_argument("files", nargs="*")
+    ts.add_argument("-k", metavar="NAME", help="only the tests whose name contains NAME")
+    ts.add_argument("--quiet", action="store_true", help="show only the tests that fail")
+    ts.set_defaults(fn=cmd_test)
+
+    ev = sub.add_parser("eval", help="run a flow over a JSONL file of cases and score each result")
+    ev.add_argument("file")
+    ev.add_argument("flow", help="the flow to evaluate")
+    ev.add_argument("--cases", required=True, metavar="FILE",
+                    help="JSONL: one JSON object per line, its keys naming the flow's parameters")
+    ev.add_argument("--score", required=True, metavar="FLOW",
+                    help="a flow returning Float in 0.0..1.0; it gets the case's fields and `result` by name")
+    ev.add_argument("--budget", metavar="USD", help="do not start if the worst case could cost more (e.g. $5)")
+    ev.add_argument("--baseline", metavar="FILE", help="an earlier --out to compare with (exit 1 if the mean drops)")
+    ev.add_argument("--out", metavar="FILE", help="save the scores (JSON), to compare later with --baseline")
+    ev.add_argument("--mock", metavar="FILE", help="scripted agent responses instead of calling a model")
+    ev.add_argument("--model", help="override the model for every agent")
+    ev.add_argument("--quiet", action="store_true", help="show only the cases that fail")
+    journal_opt(ev)
+    ev.set_defaults(fn=cmd_eval)
 
     ls = sub.add_parser("lsp", help="language server for editors (speaks LSP on stdin/stdout)")
     ls.set_defaults(fn=cmd_lsp)

@@ -62,8 +62,7 @@ What a version promises:
   [Waiting](#waiting-for-people-events-and-time).
 - **Keywords**: `import type caps tool agent flow needs idempotent uses tools model within grants let mut if else
   match loop for in max par on_exceed return fail break await effect true false and or not try with
-  matching min memory per thread event`. Keywords cannot be
-  used as names.
+  matching min memory per thread event test mock real expect`. Keywords cannot be used as names.
 
 ## Declarations
 
@@ -634,6 +633,54 @@ flow order(item: Text) -> Text {
   whether it is waiting or running. A running run stops at its next step, and the tool workers it runs in the
   same process are stopped at once. A cancelled run cannot be resumed, and `try` cannot catch a cancel.
 
+## Tests
+
+A `test` declaration checks what flows do, with every model, tool, person and event wait answered by the
+test itself. `gmd test` runs the tests of every `.gmd` file in the project (or of the files it is given);
+`gmd run` and `gmd serve` ignore them.
+
+```
+test "urgent tickets wait for approval" {
+  mock classify(m) = { category: billing, urgency: urgent, summary: "Charged twice" }
+  mock draft_reply(t, m) {
+    if t.urgency == urgent { return "Sorry: " + t.summary }
+    return "Hi"
+  }
+  mock human.approve(v) = approved
+  expect triage("I was charged twice!") == "Sorry: Charged twice"
+  expect calls(human.approve) == 1
+}
+```
+
+- **A test** has a name (a string), then its `mock` and `real` lines, then statements. Its body runs like a flow
+  that returns nothing and may call any flow; the flows it calls run as they would in a run, grants and
+  budgets included. Nothing is journaled, and no model or network is used.
+- **`mock NAME(params) = value`** or **`mock NAME(params) { statements }`** answers every call of agent or tool
+  `NAME` in this test. The parameters get the call's arguments, with the types the declaration gives them; name
+  all of them or none (E014). A block must end every path with `return` (E068). The answer must fit the
+  declared return type: its shape is checked before the test runs (E012), its limits when it runs. A mock
+  only computes: it cannot call an agent, tool, flow or person (E094). One mock answers every call: to vary
+  the answer, use `if` or `match` on the arguments.
+- **People and events are mocked the same way.** `mock human.approve(v)` gives `approved` or
+  `rejected("why")` (a rejection fails the run as it would for real, so `try` can catch it).
+  `mock human.review(v)` gives `approved`, `edited(value)` or `rejected("why")`. `mock human.ask(q)` gives the
+  answer. `mock event.wait(name)` gives `received(value)` or `timed_out`. These answers are checked against
+  the call's types when the test runs. `time.sleep` takes no time in a test.
+- **`real T1, T2`** runs those tools for real, in the sandbox, with the grants of whatever calls them (a tool
+  the test calls itself gets what it `needs`).
+- **Everything a test may reach must be mocked** (E093): every agent, tool, `human.*` call and `event.wait`
+  that its body or any flow it calls may call, except tools marked `real`. Flows always run.
+- **`expect condition`** checks a `Bool` (E095 if it is not, or if it is outside a test). If it is false, the
+  test fails there and says what each side of a comparison was.
+- **`calls(name)`** is how many times the test has called `name` so far: an agent, tool, flow, `human.approve`,
+  `human.review`, `human.ask`, `event.wait` or `time.sleep`. Outside a test it is E095.
+- **Budgets apply**: each mocked agent call counts as one call that costs nothing and takes no tokens, so a
+  `within { calls: N }` is tested, and `cost` and `tokens` budgets are not.
+- **A test fails** when an `expect` is false, when a failure nothing catches ends it (a `fail`, a rejection, a
+  budget breach), or when a mock's answer does not fit. Otherwise it passes.
+- A mock or `real` line the test never reaches is W007. A bad target is E092: a flow (flows run), something
+  not declared, a built-in like `text.of`, an agent marked `real`, or a name mocked or marked twice.
+
 ## Capabilities
 
 A capability is a dotted name with an optional scope: `fs`, `fs.write`, `fs.write("src/**")`, `net`.
@@ -785,9 +832,14 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E089 | `human.ask` where nothing says what type the answer is: write `let x: T = human.ask(...)`, assign it to a typed variable, pass it to a parameter or return it from a flow. |
 | E090 | A duration (`30s`, `48h`) anywhere but as the length of `time.sleep` or `event.wait`; a wait whose length is not a duration; or a duration that is zero or has an unknown unit. |
 | E091 | `event.wait` on an event that is not declared with `event NAME: Type`, or whose name is not a text literal. |
+| E092 | A `mock` or `real` line names what it cannot: a flow, something not declared, a built-in such as `text.of`, an agent marked `real`, or a name mocked or marked twice in one test. |
+| E093 | A test may call an agent, tool, `human.*` or `event.wait`, directly or through the flows it calls, that it neither mocks nor marks `real`. |
+| E094 | A mock calls an agent, tool, flow or person; a mock only computes its answer. |
+| E095 | `expect` outside a test, or on something that is not a `Bool`; `calls(name)` outside a test, or on something that is not an agent, tool, flow or mockable built-in. |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true, because of the types or a declared range (`priority > 5` with `priority: Int in 1..5`). |
 | W005 | A `match` arm that never runs: it comes after `_`, or names a variant an earlier arm matches. |
 | W006 | A tool needs a capability kind other than `fs`, `net` or `shell` (`db.write`) that `ganymede.toml` `[capabilities]` does not map, so it is checked before the run but not limited while the tool runs. Map it to the grants it needs, or to `[]`. Reported once per kind. |
+| W007 | A test mocks something, or marks a tool `real`, that nothing it runs calls. |
 | B001 | A flow's worst case can exceed its budget. |
 | B002 | A `cost` budget is declared but a model has no price. |

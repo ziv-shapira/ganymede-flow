@@ -50,6 +50,19 @@ class Cancelled(GanymedeError):
     catches it."""
 
 
+class ExpectFailed(GanymedeError):
+    """An `expect` in a test was false. `try` never catches it."""
+
+    def __init__(self, message: str, line: int = 0):
+        super().__init__(message)
+        self.line = line
+
+
+class MockError(GanymedeError):
+    """A test's mock gave something its call cannot take (a value that breaks a limit, a person's answer of the
+    wrong kind). `try` never catches it: the test, not the flow, is wrong."""
+
+
 class AmbiguousEffect(GanymedeError):
     """A step was interrupted after possibly causing side effects; re-running it needs an explicit --rerun."""
 

@@ -45,6 +45,8 @@ def _parse(source: str):
     return parse(source)
 from .project import Manifest, discover
 from .providers import MockProvider, build_provider
+from .testing import TestResult  # noqa: F401  (public: ganymede_flow.TestResult)
+from .evals import EvalResult  # noqa: F401  (public: ganymede_flow.EvalResult)
 from .runner import (RunOptions, awaiting, cancel_run, deliver_event, require_thread, resume_run,
                      start_run)
 from .trace import Tracer
@@ -359,6 +361,77 @@ class Project:
         if not cancel_run(self.journal, run_id):
             raise GanymedeUsageError(f"run `{run_id}` has already ended ({self.journal.get_run(run_id)['status']})")
         return self.get(run_id)
+
+    def test(self, name: Optional[str] = None, *, file: Optional[str] = None) -> list:
+        """Run the project's `test` declarations (only those whose name contains `name`, and only `file`'s, if
+        given) and return a `TestResult` for each: `name`, `file`, `line`, `passed`, `status`, `message`, `ms`.
+        Tests use only their mocks, so no model access is needed and nothing is journaled. A file that declares
+        tests but does not check raises GanymedeCheckError."""
+        from .testing import run_unit, tests_of
+        paths = self._paths()
+        if file is not None:
+            target = (self.root / file).resolve()
+            paths = [p for p in paths if p.resolve() == target]
+            if not paths:
+                raise GanymedeUsageError(f"no .gmd file {file} in {self.root}")
+        out = []
+        for p in paths:
+            unit = self._file(p)
+            if not unit.ok:
+                if unit.program is None or tests_of(unit):
+                    raise GanymedeCheckError.of(unit)
+                continue
+            out += run_unit(unit, name=name, file=self._shown(p), **self._test_options(unit))
+        return out
+
+    def eval(self, flow: str, cases, *, score: str, file: Optional[str] = None, budget: Union[None, float, str] = None,
+             baseline: Union[None, str, os.PathLike] = None) -> "EvalResult":
+        """Run `flow` once per case and score each result with the flow `score` (it returns Float in 0.0..1.0 and
+        gets its parameters by name from the case, plus `result`). `cases` is the path of a JSONL file (one JSON
+        object per line) or a list of dicts; each case's keys name the flow's parameters. Every run is journaled
+        and uses this project's model access (mock= for a scripted one). `budget` (USD) refuses to start if the
+        worst case of all the runs could cost more; `baseline` is an earlier result saved with `EvalResult.save`,
+        to compare against (`changes()`). GanymedeUsageError if the eval cannot start."""
+        from .evals import EvalError
+        try:
+            return self._eval(flow, cases, score, file, budget, baseline)
+        except EvalError as e:
+            raise GanymedeUsageError(str(e)) from None
+
+    def _eval(self, flow, cases, score, file, budget, baseline):
+        from .evals import EvalError, check_budget, load_baseline, load_cases, parse_usd, run_eval
+        entry, decl = self._find(flow, file)
+        scorer = entry.chk.callables.get(score)
+        if not isinstance(scorer, N.FlowDecl):
+            raise EvalError(f"no flow named `{score}` in {entry.path.name} to score with")
+        if isinstance(cases, (str, os.PathLike)):
+            rows = load_cases(cases)
+        else:
+            rows = list(enumerate(cases, 1))
+            if not rows or not all(isinstance(c, dict) for _, c in rows):
+                raise EvalError("cases is a JSONL path or a non-empty list of dicts")
+        m = self.manifest
+        cfg = EstimateConfig(**({**m.run_limits, **m.estimate} if m else {}))
+        check_budget(Estimator(entry.chk, cfg, prices=m.prices if m else None, models=m.models if m else None,
+                               model_override=self._model), decl, scorer, len(rows),
+                     None if budget is None else parse_usd(budget))
+        base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
+        return run_eval(self.journal, entry.chk, decl, scorer, rows, source=entry.stored, file_path=entry.path,
+                        base_dirs=base, provider=self._provider_now, opts=self._opts(),
+                        baseline=None if baseline is None else load_baseline(baseline))
+
+    def _shown(self, path: Path) -> str:
+        try:
+            return path.resolve().relative_to(self.root).as_posix()
+        except ValueError:
+            return str(path)
+
+    def _test_options(self, unit: Unit) -> dict:
+        m = self.manifest
+        return {"prices": m.prices if m else None, "host": settings_for(m, self.root),
+                "base_dirs": (m.host_dirs() if m else []) + [unit.path.parent, unit.path.parent.parent, self.root],
+                "capabilities": m.capabilities if m else None,
+                "max_parallel": (m.run_limits.get("max_parallel") if m else None)}
 
     def runs(self, status: Optional[str] = None, limit: int = 50, thread: Optional[str] = None) -> list:
         return [{k: r[k] for k in ("run_id", "flow", "status", "trigger", "created", "thread")}

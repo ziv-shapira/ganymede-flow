@@ -17,7 +17,7 @@ import operator
 from .budget import wait_seconds
 from .checker import WAITS
 from .effects import NO_EVENT
-from .errors import BudgetExceeded, FlowFail, RuntimeFlowError, Suspended, failure_of
+from .errors import BudgetExceeded, ExpectFailed, FlowFail, RuntimeFlowError, Suspended, failure_of
 from .trace import Tracer
 from .typeops import EditType, ValidationError, variants_to_json
 from .values import Variant
@@ -34,7 +34,14 @@ class _Break(Exception):
     """`break`: caught by the innermost `loop` or `for` (the checker, E077, makes sure there is one)."""
 
 
-INT_MIN, INT_MAX = -(2 ** 63), 2 ** 63 - 1          # Int is signed 64-bit; a result outside fails the run
+def _show(v) -> str:
+    """A value as a failed `expect` shows it: JSON-like, variants by name, cut short."""
+    from .values import to_jsonable
+    text = json.dumps(to_jsonable(v), ensure_ascii=False)
+    return text if len(text) <= 200 else text[:197] + "..."
+
+
+INT_MIN, INT_MAX =-(2 ** 63), 2 ** 63 - 1          # Int is signed 64-bit; a result outside fails the run
 
 
 class Scope:
@@ -167,8 +174,35 @@ class Interpreter:
             self.eval(s.expr, scope)
         elif isinstance(s, N.Block):
             self.exec_block(s.body, scope)
+        elif isinstance(s, N.Expect):
+            self.exec_expect(s, scope)
         else:
             raise RuntimeFlowError(f"unsupported statement {type(s).__name__}")
+
+    def exec_expect(self, s: N.Expect, scope: Scope) -> None:
+        """`expect cond` (tests only): ExpectFailed unless it holds. For `==`, `!=` and orderings, the failure shows
+        both sides' values, each evaluated once."""
+        c = s.cond
+        sides = None
+        if isinstance(c, (N.Eq, N.Compare)):
+            left, right = self.eval(c.left, scope), self.eval(c.right, scope)
+            sides = (left, right)
+            if isinstance(c, N.Eq):
+                ok = (left == right) != c.negate
+            else:
+                if isinstance(left, bool) or isinstance(right, bool) or not isinstance(left, (int, float)) \
+                        or not isinstance(right, (int, float)):
+                    raise RuntimeFlowError(f"line {c.pos.line}: `{c.op}` needs numbers, got {left!r} and {right!r}")
+                ok = _COMPARE[c.op](left, right)
+        else:
+            ok = self.eval(c, scope) is True
+        if ok:
+            return
+        detail = ""
+        if sides is not None:
+            op = ("!=" if c.negate else "==") if isinstance(c, N.Eq) else c.op
+            detail = f": the left side is {_show(sides[0])}, the right side {_show(sides[1])} (expected `{op}`)"
+        raise ExpectFailed(f"expect failed at line {s.pos.line}{detail}", s.pos.line)
 
     def exec_within(self, s: N.Within, scope: Scope) -> None:
         """`within { ... } { body } on_exceed { fallback }`.
@@ -511,6 +545,10 @@ class Interpreter:
         raise RuntimeFlowError(f"undefined name `{e.name}`")
 
     def eval_call(self, c: N.Call, scope: Scope) -> Any:
+        if c.calls_of is not None:                     # `calls(name)` in a test
+            return self.fx.count(c.calls_of)
+        if c.loose:                                    # `edited(v)` and the like, in a mock of a person or event
+            return Variant(c.name, self.eval(c.args[0], scope))
         if c.name in WAITS and c.name not in self.chk.callables:
             return self.eval_wait(c, scope)
         args = [self.eval(a, scope) for a in c.args]

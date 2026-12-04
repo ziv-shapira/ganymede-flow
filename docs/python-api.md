@@ -18,8 +18,8 @@ with ganymede_flow.load("my-app") as app:
 
 **The public API is exactly the names in `ganymede_flow.__all__`**, with the members listed on this page:
 
-`load`, `run`, `Project`, `RunResult`, `GanymedeError`, `GanymedeCheckError`, `GanymedeUsageError`,
-`RunFailed`, `__version__`
+`load`, `run`, `Project`, `RunResult`, `TestResult`, `EvalResult`, `GanymedeError`, `GanymedeCheckError`,
+`GanymedeUsageError`, `RunFailed`, `__version__`
 
 Everything else is internal and can change in any release, including:
 - every submodule (`ganymede_flow.parser`, `.checker`, `.journal`, `.runner`, ...)
@@ -70,7 +70,8 @@ from its `key_env` variable when it is first called; a missing key fails that ca
 leaves the run resumable.
 
 A custom `provider` has a `complete(*, model, system, messages, tools=None, max_tokens=4096, label="")` method.
-It is passed `temperature`, `thinking` and `cache` only if it accepts them (by name or `**kwargs`). An agent
+It is passed `temperature`, `thinking` and `cache` only if it accepts them (by name or `**kwargs`), and
+`arguments` (the agent's arguments, as JSON-shaped data) only if it names that parameter itself. An agent
 that sets `temperature` or `thinking` fails with a provider error on a provider that does not.
 
 | Member | Returns | Meaning |
@@ -87,6 +88,8 @@ that sets `temperature` or `thinking` fails with a provider error on a provider 
 | `check()` | `dict[Path, list[Diagnostic]]` | Every file's diagnostics. Empty lists mean clean. |
 | `flows()` | `list[str]` | Names of the flows in files that check cleanly. |
 | `estimate(flow, *, file=None)` | `dict` | The flow's static worst case: `calls`, `input_tokens`, `output_tokens`, `cost_usd` (`None` without prices) and `seconds`. |
+| `test(name=None, *, file=None)` | `list[TestResult]` | Run the project's [`test` declarations](language.md#tests): only those whose name contains `name` (any case), and only `file`'s, if given. Tests use only their own mocks, so they need no model access and journal nothing. A file that declares tests but does not check raises `GanymedeCheckError`. |
+| `eval(flow, cases, *, score, file=None, budget=None, baseline=None)` | `EvalResult` | Run `flow` once per case and score each result with the flow named `score`, as `gmd eval` does. `cases` is the path of a JSONL file or a list of dicts. `budget` (USD, a number or `"$5"`) refuses to start if the worst case could cost more. `baseline` is the path of an earlier `EvalResult.save()`. Every run is journaled and uses this project's model access. `GanymedeUsageError` if the eval cannot start. |
 | `close()` | | Release the journal. Also called when a `with` block ends. |
 | `root` | `Path` | The project folder. |
 
@@ -108,6 +111,30 @@ A `Diagnostic` from `check()` has these public fields:
 | `replayed` | How many steps were answered from the journal instead of being run again. |
 | `done`, `suspended` | Shortcuts for the two statuses you usually branch on. |
 | `value()` | The result, or raises `RunFailed` if the run did not finish. |
+
+## `TestResult`
+
+| Field | Meaning |
+|---|---|
+| `name` | The test's name. |
+| `file` | The file that declares it, relative to the project folder. |
+| `line` | The line of its `test`. |
+| `passed` | Whether it passed. |
+| `status` | `passed` or `failed`. |
+| `message` | Why it failed: the `expect` that was false and what each side was, the failure nothing caught, or the mock answer that did not fit. Empty when it passed. |
+| `ms` | How long it took. |
+
+## `EvalResult`
+
+| Member | Meaning |
+|---|---|
+| `flow`, `scorer` | The flow evaluated and the flow that scored it. |
+| `cases` | One entry per case, in order: `index` (its line in the cases file, or its position in the list, from 1), `input`, `status` (`done` or `failed`), `score`, `result`, `message`, `run_id` and `cost_usd`. |
+| `mean` | The mean score; a case that failed counts as 0.0. |
+| `failures` | How many cases did not finish (the flow or the scorer failed, or a run stopped to wait). |
+| `cost_usd` | What the runs cost, or `None` if no call was priced. |
+| `changes()` | With a `baseline`: `(index, before, after)` for each case whose score changed. |
+| `save(path)` | Write the results as JSON, to compare with later (`baseline=`, `gmd eval --baseline`). |
 
 ## Errors
 

@@ -22,6 +22,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from typing import Any
 
 from .errors import ProviderError
 
@@ -282,15 +283,39 @@ def build_provider(providers: dict | None = None, env=None, api_key: str | None 
 
 
 # ---------------------------------------------------------------- mock
+def _matches(when: Any, value: Any) -> bool:
+    """Does a call's argument match a `when` pattern? An object matches if each key it gives matches (keys it
+    leaves out match anything); anything else must be equal."""
+    if isinstance(when, dict) and isinstance(value, dict):
+        return all(k in value and _matches(v, value[k]) for k, v in when.items())
+    return when == value
+
+
 class MockProvider:
     """Replays scripted responses per agent name.
 
     script = {"planner": [<json or str>, ...], "coder": [{"tool_calls": [{"name": "fs.write", "input": {...}}]}, {...}]}
     Responses are consumed in order; the last one repeats once the list is exhausted.
+
+    An entry `{"when": {"message": "..."}, "answer": <json or str>}` answers instead every call whose arguments match
+    (`when` names some of the agent's parameters; a record matches on the fields it gives). The first matching
+    entry answers, as often as it matches, and is not consumed; calls no `when` matches take the ordered entries.
     """
 
     def __init__(self, script: dict):
-        self.script = {k: list(v) for k, v in script.items()}
+        self.script, self.matched = {}, {}
+        for label, items in script.items():
+            items = items if isinstance(items, list) else [items]
+            when = [i for i in items if isinstance(i, dict) and "when" in i]
+            for i in when:
+                if set(i) != {"when", "answer"} or not isinstance(i["when"], dict):
+                    raise ValueError(f"mock script for `{label}`: an entry with \"when\" is "
+                                     f"{{\"when\": {{argument: value, ...}}, \"answer\": ...}}")
+                if isinstance(i["answer"], dict) and set(i["answer"]) == {"tool_calls"}:
+                    raise ValueError(f"mock script for `{label}`: a \"when\" entry gives a final answer; script tool "
+                                     f"calls with ordered entries")
+            self.matched[label] = when
+            self.script[label] = [i for i in items if not (isinstance(i, dict) and "when" in i)]
         self.calls: list = []
         self._used: dict = {}            # responses consumed per agent (including skipped ones): makes tool-call
         self._lock = threading.Lock()    # ids unique and stable across resumed sessions, as real API ids are
@@ -300,23 +325,33 @@ class MockProvider:
         with open(path, encoding="utf-8") as f:
             return cls(json.load(f))
 
-    def skip(self, label: str, n: int) -> None:
-        """Consume `n` scripted responses (used on resume: replayed steps already used theirs)."""
+    def skip(self, label: str, n: int, arguments: Any = None) -> None:
+        """Consume `n` scripted responses (used on resume: replayed steps already used theirs). A call whose
+        `arguments` a `when` entry matches used no ordered response."""
         queue = self.script.get(label, [])
+        hit = arguments is not None and any(_matches(e["when"], arguments) for e in self.matched.get(label, ()))
         for _ in range(n):
             self._used[label] = self._used.get(label, 0) + 1
-            if len(queue) > 1:
+            if len(queue) > 1 and not hit:
                 queue.pop(0)
 
-    def complete(self, *, model, system, messages, tools=None, max_tokens=4096, label="", **options) -> ModelTurn:
+    def complete(self, *, model, system, messages, tools=None, max_tokens=4096, label="", arguments=None,
+                 **options) -> ModelTurn:
         with self._lock:
             self.calls.append({"label": label, "model": model, "system": system, "tools": tools,
-                               "max_tokens": max_tokens, "options": dict(options),
+                               "max_tokens": max_tokens, "options": dict(options), "arguments": arguments,
                                "messages": copy.deepcopy(messages)})
+            hit = next((e for e in self.matched.get(label, ()) if arguments is not None
+                        and _matches(e["when"], arguments)), None)
             queue = self.script.get(label)
-            if not queue:
-                raise ProviderError(f"mock script has no response for agent `{label}`")
-            item = queue.pop(0) if len(queue) > 1 else queue[0]
+            if hit is not None:
+                item = hit["answer"]
+            elif not queue:
+                shown = f" matching its arguments {json.dumps(arguments, ensure_ascii=False)[:200]}" \
+                    if self.matched.get(label) else ""
+                raise ProviderError(f"mock script has no response for agent `{label}`{shown}")
+            else:
+                item = queue.pop(0) if len(queue) > 1 else queue[0]
             index = self._used.get(label, 0)
             self._used[label] = index + 1
         tokens_in = len(json.dumps(messages)) // 4

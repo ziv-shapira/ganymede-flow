@@ -131,7 +131,8 @@ def resume_run(journal: Journal, run_id: str, loader: Callable, provider, tracer
     if hasattr(provider, "skip"):           # scripted providers: replayed steps already used their responses
         for row in journal.steps(run_id):                       # includes partially-finished agent calls
             if row["sub"] == 0 and row["kind"] == "agent":
-                provider.skip(row["name"], row["rounds"] or 0)
+                provider.skip(row["name"], row["rounds"] or 0,
+                              *([loads(row["input"])] if row.get("input") else []))
     return execute_run(journal, run_id, chk, flow, args, provider, tracer, json.loads(run["base_dirs"]), opts)
 
 

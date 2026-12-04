@@ -239,6 +239,8 @@ class LiveEffects(Effects):
                                     f"accept it (its complete() has no `{key}` parameter)")
         if (meter is None or meter.caching_allowed(model)) and self._provider_takes("cache"):
             options["cache"] = True
+        if self._provider_takes("arguments") and "arguments" in self._takes:    # named, not just **kwargs
+            options["arguments"] = to_jsonable(args)     # the call's arguments: a mock script matches on them
         usage = Usage(sp.get("in", 0), sp.get("out", 0))
         cost_acc, ms_acc = sp.get("cost", 0), sp.get("ms", 0)
         if saved and meter:              # what the interrupted attempt already spent still counts

@@ -125,6 +125,8 @@ If the run stops at `human.approve`, answer at the console, or later with `gmd r
 | `gmd doctor` | Check Python, the API key, models, the journal, and every `.gmd` file and its tools. |
 | `gmd check` | Type- and capability-check `.gmd` files, like a compiler. |
 | `gmd estimate` | Show a flow's worst case before running it. |
+| `gmd test` | Run the `test` declarations of `.gmd` files, with mocked agents, tools and people (`-k NAME` picks some). |
+| `gmd eval` | Run a flow over a JSONL file of cases, score each result with a scorer flow, and compare with an earlier eval. |
 | `gmd run` / `gmd resume` | Start a run; continue one that paused or stopped (`--approve`, `--answer VALUE`, ...). |
 | `gmd signal` / `gmd cancel` | Send an event to a run waiting in `event.wait`; cancel a run for good. |
 | `gmd runs` / `gmd show` | List runs; show one step by step. |
@@ -132,6 +134,45 @@ If the run stops at `human.approve`, answer at the console, or later with `gmd r
 | `gmd journal keygen` / `encrypt` / `rekey` | Make a key for encrypting the journal (`GANYMEDE_JOURNAL_KEY`); encrypt runs written before it was set; change the key. |
 | `gmd serve` | Serve a project over HTTP. |
 | `gmd lsp` | Run the language server (used by editors). |
+
+### Testing and evals
+
+Tests live next to the flows they check, and answer every model, tool and person themselves (see
+[Tests](docs/language.md#tests)):
+
+```
+test "urgent tickets wait for approval" {
+  mock classify(m) = { category: billing, urgency: urgent, summary: "Charged twice" }
+  mock draft_reply(t, m) = "Sorry about that"
+  mock human.approve(v) = approved
+  expect triage("I was charged twice!") == "Sorry about that"
+  expect calls(human.approve) == 1
+}
+```
+
+`gmd test` runs them all, with no API key, and exits 1 if one fails.
+
+An eval measures how well a flow does with the real model. Each line of the cases file is a JSON object whose
+keys name the flow's parameters; the scorer is a flow returning `Float` in 0.0..1.0 that gets the case's
+fields and `result` by name:
+
+```sh
+gmd eval src/main.gmd triage --cases cases.jsonl --score exact --budget '$2' --out today.json
+gmd eval src/main.gmd triage --cases cases.jsonl --score exact --baseline today.json   # exit 1 if the mean drops
+```
+
+It refuses to start if the worst case could cost more than `--budget`, journals every run, and reports the
+mean score, the failures and the cost.
+
+A `--mock` script gives each agent a list of answers, used in order (the last one repeats). An entry
+`{"when": {...}, "answer": ...}` answers instead every call whose arguments match: `when` names some of the
+agent's parameters, and a record matches on the fields it gives. It is not used up, so one script can serve
+many cases:
+
+```json
+{"classify": [{"when": {"m": "The app crashes"}, "answer": {"category": "bug", "urgency": "routine", "summary": "Crash"}},
+              {"category": "billing", "urgency": "routine", "summary": "Money"}]}
+```
 
 ## Using ganymede-flow from Python
 

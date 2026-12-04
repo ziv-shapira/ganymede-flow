@@ -210,6 +210,22 @@ def _decl(t: Tree):
                 f.budget = _budget(x.children[0])
         f.body = _block(c[-1])
         return f
+    if k == "test_decl":
+        mocks, real, body = [], [], []
+        for x in c[1:]:
+            d = str(x.data)
+            if d == "mock_clause":
+                *names, last = x.children
+                if last.data == "block":
+                    stmts = _block(last)
+                else:
+                    stmts = [N.Return(_expr(last), _pos(last))]
+                mocks.append(N.Mock(str(names[0]), [str(n) for n in names[1:]], stmts, _pos(names[0])))
+            elif d == "real_clause":
+                real += [(str(n), _pos(n)) for n in x.children]
+            else:
+                body.append(_stmt(x))
+        return N.TestDecl(_unquote(c[0]), mocks, real, body, _pos(c[0]))
     raise ValueError(f"unexpected declaration node: {k}")
 
 
@@ -251,6 +267,8 @@ def _stmt(t: Tree):
         return N.Block(_block(t), p)
     if k == "expr_stmt":
         return N.ExprStmt(_expr(c[0]), p)
+    if k == "expect_stmt":
+        return N.Expect(_expr(c[0]), p)
     raise ValueError(f"unexpected statement node: {k}")
 
 

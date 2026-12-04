@@ -114,6 +114,7 @@ the tool*, not left to discipline:
 | R-LANG-9 | Source files are UTF-8; a UTF-8 BOM is accepted. | Shipped 0.8.2 |
 | R-LANG-25 | `ganymede.toml` is UTF-8 and may start with a UTF-8 BOM, like source files (R-LANG-9); a manifest that is not UTF-8 is a manifest error, not a crash. | Built |
 | R-LANG-26 | Waits: `human.ask(question)` gives a person's answer, of the type where it goes (typed `let`, assigned variable, parameter, `return`), checked like a review edit (R-LANG-24): one that does not fit is refused and the run keeps waiting. `event NAME: Type "doc"?` declares an event; `event.wait("NAME", d)` gives `received(T) \| timed_out`; `time.sleep(d)` waits. A duration `d` is a number with `s`, `min`, `h` or `d`, more than zero, and only the length of a wait. A wait suspends the run in the journal; its end is fixed when first reached. `event` is a keyword. | Built |
+| R-LANG-27 | Tests: `test "name" { mock... real... stmt* }` declarations run their body like a flow returning `Unit` that may call any flow, with no model, network or journal. `mock NAME(params) = value` or `{ block }` answers every call of an agent or tool, or of `human.approve`, `human.review`, `human.ask` or `event.wait` (giving the values a person or event would); `real T1, T2` runs tools in the sandbox. `expect cond` fails the test when false, showing both sides of a comparison; `calls(name)` counts calls so far. A mock's answer is checked against the call's type (shape before the run, limits and people's answers when it runs). Budgets apply, each mocked agent call counting as one call with no tokens or cost; `time.sleep` takes no time. `test`, `mock`, `real` and `expect` are keywords. | Built |
 | R-LANG-10 | `and`, `or`, `not` and `try` are keywords and `Error` is a built-in type, in language version 1 (a deliberate break while there are no users; see §9). | Shipped 0.9.0 |
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
@@ -150,6 +151,7 @@ the tool*, not left to discipline:
 | R-CHK-15 | A tool needing a capability kind other than `fs`, `net` or `shell` that `ganymede.toml` `[capabilities]` does not map is W006, once per kind, with the line to add. | Shipped 0.12.0 |
 | R-CHK-16 | An agent's `with { ... }`: an unknown or repeated key is E086; a value of the wrong kind, out of range or in conflict is E087; `{name}` in `system` is E088. | Built |
 | R-CHK-17 | `human.ask` with nothing saying its answer's type is E089; a duration anywhere but a wait's length, a wait's length that is not a duration, or a zero duration is E090; `event.wait` on an undeclared event, or one not named by a text literal, is E091. | Built |
+| R-CHK-18 | Tests: a `mock` or `real` of a flow, an undeclared name, a built-in, an agent marked `real`, or a name given twice is E092; anything a test may reach through the flows it calls that would call a model, tool, person or event, and is neither mocked nor `real`, is E093; a mock that calls anything is E094; `expect` outside a test or on a non-`Bool`, and `calls()` outside a test or on a name it cannot count, are E095; a mock or `real` nothing reaches is W007. A mock names all of the call's parameters or none (E014) and ends every path with `return` (E068). | Built |
 
 ### 5.3 Agents and models
 
@@ -166,6 +168,7 @@ the tool*, not left to discipline:
 | R-AGT-9 | An agent's `tools [...]` may list agents and flows. The model sees each as a tool (input: its parameters); arguments are checked against them, limits included (a misfit goes back to the model as `invalid_arguments`); the result goes back as text or JSON. A callee's `uses` / `grants` must be within the agent's `uses`, scopes included (E031); reaching itself through `tools` is E066; a memory agent reachable from `par` this way is E084. What `try` would catch goes back to the model as a tool error; breaches, provider errors and capability violations stop the run. Callee spend counts toward the agent's and enclosing budgets, and `gmd estimate` adds `tools_per_round` calls of the dearest callee per model call. A callee flow may suspend for a person; the agent continues from its checkpoint. Callee steps are journaled under the tool call (`step.sub.n`) and replay by structure; a replayed agent step re-counts its callees' spend. No journal format change. | Built |
 | R-AGT-10 | A text after a tool's, agent's or flow's return type, or after a parameter's type, describes it to a model that may call it (the tool's `description`, the parameter's JSON Schema `description`). | Built |
 | R-AGT-11 | `memory N per thread` keeps an agent's last N questions and answers across every run started with the same thread id (printable text, 1 to 200 characters). A flow that may call such an agent, through flows and `tools` too, is refused without a thread before a run is created. A run sees the thread as it stood when it started, plus its own calls, so a resume sees the same; runs of one thread may overlap. Memory is per agent name. `per` and `thread` are keywords; E084 and E085 apply. | Built |
+| R-AGT-12 | A mock script entry `{"when": {param: value, ...}, "answer": ...}` answers every call of that agent whose arguments match (a record matches on the fields `when` gives), first match first, and is not used up; calls nothing matches take the ordered entries, as before. A `when` answer cannot be tool calls. A resumed run skips only the ordered answers its replayed steps used. A custom provider is passed the agent's arguments (`arguments=`) only if its `complete()` names that parameter. | Built |
 
 ### 5.4 Tools and sandbox — spec: [security.md](../docs/security.md)
 
@@ -212,12 +215,13 @@ the tool*, not left to discipline:
 
 | ID | Requirement | Status |
 |---|---|---|
-| R-CLI-1 | Commands: `new`, `doctor`, `check`, `estimate`, `run`, `resume`, `runs`, `show`, `serve`, `lsp` (later also `journal`, `threads`, `signal` and `cancel`; see below). | Shipped 0.8.0 |
+| R-CLI-1 | Commands: `new`, `doctor`, `check`, `estimate`, `run`, `resume`, `runs`, `show`, `serve`, `lsp` (later also `journal`, `threads`, `signal`, `cancel`, `test` and `eval`; see below). | Shipped 0.8.0 |
 | R-CLI-2 | `gmd doctor` reports what is set up, what is missing and how to fix it (Python, API key, models, journal, every `.gmd` file and its tools). | Shipped 0.8.0 |
 | R-CLI-3 | `python -m ganymede_flow_cli` works as an alternative to `gmd`. | Shipped 0.8.0 |
 | R-CLI-4 | `gmd journal keygen` prints a new journal key; `gmd journal encrypt` encrypts the runs a journal still holds in plain text (R-RUN-9). | Shipped 0.12.0 |
 | R-CLI-5 | `gmd run --thread ID` starts a run in a thread; `gmd runs --thread ID` lists a thread's runs; `gmd threads` lists threads, `gmd threads show ID` shows what one remembers, `gmd threads clear ID [--agent NAME]` forgets it (R-AGT-11). | Built |
 | R-CLI-6 | `gmd resume RUN --answer VALUE` answers a `human.ask` (the text as typed for `Text`, JSON otherwise; refused if it does not fit). `gmd signal RUN NAME [VALUE \| --value-file F]` sends an event and continues the run if it waits for it. `gmd cancel RUN` cancels a run; resuming it exits with code 11. A suspended run's report says what it waits for and how to continue it. | Built |
+| R-CLI-7 | `gmd test [FILES] [-k NAME] [--quiet]` runs the `test` declarations of the project's `.gmd` files (or the files given), prints each result and why a failure failed, and exits 1 if a test fails or a file with tests does not check (0 when there are none). `gmd eval FILE FLOW --cases F.jsonl --score FLOW [--budget USD] [--baseline F] [--out F] [--mock F] [--model M]` runs the flow once per case (a JSON object whose keys name its parameters), journaled, scores each result with a flow returning `Float` that gets its parameters by name from the case plus `result`, and reports each case, the mean (a failed case scores 0.0), failures and cost. It refuses to start if the worst case of the flow and scorer times the cases exceeds `--budget`, or cannot be priced when a budget is given; a run that stops to wait is cancelled; `--out` saves the scores and `--baseline` compares per case, exiting 1 if the mean drops. | Built |
 
 ### 5.8 HTTP server (`gmd serve`) — spec: [http-api.md](../docs/http-api.md)
 
@@ -247,6 +251,7 @@ the tool*, not left to discipline:
 | R-PY-5 | `Project.resume(..., reason=None)` passes a rejection's reason. | Shipped 0.9.0 |
 | R-PY-6 | `Project.run(..., thread=None)` starts a run in a thread (`GanymedeUsageError` when it is invalid or missing but needed); `runs(thread=)`, `threads()`, `thread_memory(thread, agent=None)` and `clear_thread(thread, agent=None)` (R-AGT-11). | Built |
 | R-PY-7 | `Project.resume(..., answer=value)` answers a `human.ask` (`GanymedeUsageError` if it does not fit; the run keeps waiting); `signal(run_id, event, value=None)` sends an event and continues the run if it waits for it; `cancel(run_id)` cancels a run. `RunResult.awaiting` carries `kind` and, for timed waits, `until`; `status` may be `cancelled`. | Built |
+| R-PY-8 | `Project.test(name=None, *, file=None)` → `list[TestResult]` (`GanymedeCheckError` for a file with tests that does not check); `Project.eval(flow, cases, *, score, file=None, budget=None, baseline=None)` → `EvalResult` (`mean`, `failures`, `cost_usd`, `cases`, `changes()`, `save()`), as `gmd eval`; `GanymedeUsageError` when it cannot start. `TestResult` and `EvalResult` are public. | Built |
 
 ### 5.10 Editor support
 
@@ -325,13 +330,15 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | Typed key-value state per thread | Proposed | Beyond conversation memory: facts a flow reads and writes for a thread. A possible follow-up to P-8. |
 | ~~P-9~~ Waiting for input, events and time; cancelling runs | Built | Retired; moved to §5 (R-LANG-26, R-CHK-17, R-RUN-13, R-CLI-6, R-SRV-12, R-PY-7); see the decisions below. Journal format 3. |
 | Webhooks that send events to runs | Proposed | Left out of P-9: a `[serve.hooks.NAME]` that maps a delivery to `event NAME` and a field naming the run. Events come from `POST /runs/{id}/events/{name}`, `gmd signal` and `signal()` for now. |
-| P-10 Tests, input-matched mocks and evals | Proposed | Sketch below. Typed `test` declarations checked like flows; `gmd test`; `gmd eval` over a dataset. |
+| ~~P-10~~ Tests, input-matched mocks and evals | Built | Retired; moved to §5 (R-LANG-27, R-CHK-18, R-AGT-12, R-CLI-7, R-PY-8); see the decisions below. |
+| A Python testing helper for pytest | Proposed | Left out of P-10, which keeps tests in the language: `ganymede_flow.testing` with mocks given as Python functions, for application developers. |
+| Scorers and judges beyond one flow | Proposed | Left out of P-10: an eval takes one scorer flow (which may call a judge agent). Several named scores per case, and repeated runs per case to measure variance, would follow. |
 | P-11 Prompt authoring: multiline text, prompt files and templates | Proposed | Sketch below. Real prompts are long; today they are one string with `\n` escapes. |
 
 ### Proposal sketches
 
 These came from asking what Ganymede lacks for an expert to write agentic flows in it rather than in Python or
-LangGraph. P-6 to P-11 cover the patterns that could not be written (P-6 to P-9 are built: see their
+LangGraph. P-6 to P-11 cover the patterns that could not be written (P-6 to P-10 are built: see their
 decisions below);
 smaller gaps (a standard library of
 pure helpers, `Option` and `Map` types, namespaced imports, approval of single tool calls inside an agent,
@@ -343,52 +350,6 @@ Every sketch keeps the existing guarantees: the checker still proves capabilitie
 still shows a worst case, and a resumed run still replays rather than re-runs. New keywords would be a break
 in language version 1, taken while there are no users and noted in the CHANGELOG, as for `try`, `with` and
 `memory`.
-
-#### P-10 Tests, input-matched mocks and evals
-
-**Problem.** `--mock mock.json` replays answers per agent in call order. Changing a flow shifts the order and
-breaks the script, the answers are not checked against the agent's type until the run, and there is no way to
-assert what a flow did. There is no way to measure whether a prompt or model change made answers better or
-worse. Without both, nobody can safely change a prompt.
-
-**Sketch.**
-
-```
-test "urgent tickets wait for a person" {
-  mock classify(m) = { category: billing, urgency: urgent, summary: "Charged twice" }
-  mock draft_reply(t, m) = "Sorry about that, " + t.summary
-  approve all
-
-  let reply = triage("I was charged twice!")
-  expect reply == "Sorry about that, Charged twice"
-  expect calls(human.approve) == 1
-}
-```
-
-```
-gmd test                         # every test in the project, no API key, no network
-gmd eval triage --cases cases.jsonl --score grade_reply --model fast
-```
-
-- `test` declarations sit in `.gmd` files and are checked like flows: a mock's value must fit the agent's
-  return type, so mocks cannot drift from types. A mock may branch on its arguments (`mock f(t) = match ...`),
-  so answers depend on input, not order. `gmd run` and `gmd serve` ignore tests.
-- Tools must be mocked too, unless the test says `real fs.read`, which runs it in the sandbox as usual.
-  People are scripted with `approve all`, `reject "reason"`, `edit VALUE` and `answer VALUE` (P-9).
-- `expect e` takes a `Bool`; `calls(name)` counts calls. Budgets apply, with mocks counting as one call each.
-- `mock.json` can also match on input: `{"classify": [{"when": {"message": "..."}, "answer": {...}}]}`. Order
-  replay stays for scripts without `when`.
-- **Evals**: `gmd eval` runs a flow over a JSONL dataset with real models and scores each result with a flow
-  or agent returning `Float in 0.0..1.0` (an agent makes it a model-as-judge). It reports the mean score, cost
-  and failures, saves results to compare with `--baseline`, and refuses to start if the estimate for the whole
-  dataset exceeds `--budget`.
-
-**Compatibility.** `test`, `mock`, `expect` and `real` become keywords (a v1 break). No journal or HTTP change:
-tests do not write to the journal; evals journal their runs like any other.
-
-**Open questions.** Tests in `.gmd` files, or a Python helper (`ganymede_flow.testing`) with pytest? This
-sketch picks the language, so workflow authors (§3) stay in one language and the checker types the mocks; a
-Python helper could come later for application developers.
 
 #### P-11 Prompt authoring: multiline text, prompt files and templates
 
@@ -432,6 +393,37 @@ files travel with the sources.
 
 **Open questions.** Allow `{match t.urgency}{urgent}...{end}` on variants in templates, or only `Bool`s? A way
 to write a literal `{for` in a prompt (`{{`)?
+
+### Decisions taken for P-10 (retired; now R-LANG-27, R-CHK-18, R-AGT-12, R-CLI-7, R-PY-8)
+
+- **Tests are in the language**, as the sketch proposed, answering its open question: workflow authors stay
+  in one language, and the checker types every mock against what it stands for. A Python helper is left as a
+  proposal (§9).
+- **People and events are mocked like agents**, instead of the sketch's `approve all`, `reject`, `edit` and
+  `answer`: `mock human.approve(v) = approved | rejected("why")`, `mock human.review(v) = approved |
+  edited(x) | rejected("why")`, `mock human.ask(q) = value` and `mock event.wait(name) = received(v) |
+  timed_out`. One form covers every outside answer and can branch on what was asked. Their answers' types
+  depend on the call, so they are checked when the test runs, and a misfit fails the test.
+- **Each mock body is a small flow**, checked and run as one, with its parameters typed by the declaration it
+  mocks. It may only compute (E094), so mocks cannot hide calls. A mock names all of the call's parameters or
+  none.
+- **Reachability is checked**: a test must mock, or mark `real`, everything it may reach through the flows it
+  calls (E093), so `gmd test` never calls a model or the network by accident. Flows always run; agents can be
+  mocked but not made `real`.
+- **Budgets apply** with each mocked agent call counting as one call that costs nothing, so `calls` budgets
+  are testable and `cost` and `tokens` budgets are not. `time.sleep` takes no time.
+- **`expect` shows both sides** of a failed comparison, so most tests need no message.
+- **`when` in mock scripts** matches a subset of the agent's arguments, records by the fields given, and is not
+  used up; ordered entries still work. Providers receive the arguments only when they name an `arguments`
+  parameter, so the Anthropic, OpenAI and routing providers are unchanged.
+- **Evals take a flow file and two flows**: `gmd eval FILE FLOW --cases --score`. A case's keys name the
+  flow's parameters, and its other keys (an expected answer) reach the scorer by name with `result`. The
+  scorer is a flow, not an agent: a flow can call a judge agent in one line, and its runs are journaled and
+  priced like the flow's. A case that does not finish scores 0.0 and counts as a failure, so the mean never
+  hides failures; a run that stops to wait is cancelled. Before starting, the estimate of the flow plus the
+  scorer, times the cases, must fit `--budget`, and without prices a budget refuses rather than guesses.
+  Baselines compare per case by its line in the cases file; `--baseline` exits 1 when the mean drops, for CI.
+- **No journal or HTTP change**: tests write nothing; evals journal their runs like any other.
 
 ### Decisions taken for P-9 (retired; now R-LANG-26, R-CHK-17, R-RUN-13, R-CLI-6, R-SRV-12, R-PY-7)
 
@@ -737,3 +729,4 @@ to write a literal `{for` in a prompt (`{{`)?
 | 2026-12-04 | Built P-7: R-AGT-9 and R-AGT-10 added as Built, the P-7 sketch replaced by the decisions taken. |
 | 2026-12-04 | Built P-8: R-AGT-11, R-RUN-12, R-CLI-5, R-SRV-11 and R-PY-6 added as Built, the P-8 sketch replaced by the decisions taken (no thread locking: runs see a snapshot). Thread expiry and per-thread state added to §9 as proposals. |
 | 2026-12-04 | Built P-9: R-LANG-26, R-CHK-17, R-RUN-13, R-CLI-6, R-SRV-12 and R-PY-7 added as Built, the P-9 sketch replaced by the decisions taken (events are declared; journal format 3; cooperative cancel). Webhooks that send events added to §9 as a proposal; §8 updated. |
+| 2026-12-04 | Built P-10: R-LANG-27, R-CHK-18, R-AGT-12, R-CLI-7 and R-PY-8 added as Built, R-CLI-1 updated, the P-10 sketch replaced by the decisions taken (people and events mocked with `mock`; reachability checked; scorers are flows). A Python testing helper and richer scorers added to §9 as proposals. |

@@ -28,6 +28,12 @@ Capability rules (all static, nothing is inferred):
   E089  `human.ask` where nothing says what type the answer is
   E090  a duration outside `time.sleep` / `event.wait`, or one that is not a positive time
   E091  `event.wait` on an event that is not declared, or not named by a text literal
+  E092  a `mock` or `real` in a test that names nothing it can replace, or names it twice
+  E093  a test that may reach an agent, a tool, a person or an event it does not mock (or mark `real`)
+  E094  a mock that calls an agent, a tool, a flow, a person or a wait (mocks only compute their answer)
+  E095  `expect` outside a test or on something that is not a Bool; `calls(...)` outside a test or on a
+        name that is not called
+  W007  a `mock` or `real` that nothing the test runs can reach
   W006  a tool needs a made-up kind (`db.write`) that ganymede.toml [capabilities] does not map to fs/net/shell
         grants, so nothing limits the tool while it runs
 
@@ -61,6 +67,10 @@ LIST_BUILTINS = {"list.len": 1, "list.append": 2, "list.contains": 2}     # name
 WAITS = {"human.ask", "event.wait", "time.sleep"}       # suspend the run until an answer, an event or a time
 BUILTINS = {"human.approve", "human.review", "text.of", *LIST_BUILTINS, *WAITS}
 TEXT = frozenset({"Text"})
+# What a test can mock besides agents and tools: people and events, each with the one argument it is given
+MOCKABLE = {"human.approve": "value", "human.review": "value", "human.ask": "question", "event.wait": "event"}
+LOOSE = ("rejected", "edited", "received")  # variants with a payload a mock of a person or an event may give
+COUNTABLE = {"human.approve", "human.review", *WAITS}   # what `calls(name)` counts besides tools, agents, flows
 INTERP = re.compile(r"\{([A-Za-z_][\w.]*)\}")
 
 ERROR_KINDS = ("invalid_answer", "tool_error", "declined", "flow_failed")   # `Error.kind`, see errors.failure_of
@@ -163,6 +173,9 @@ class Checker:
         # written down: a typed `let`, an assignment, a `return`, a parameter. Read once by `expr` and cleared,
         # so only the outermost expression sees it; `human.ask` takes its answer type from it.
         self.dest: Optional[list] = None
+        self.tests: dict = {}          # test name -> TestDecl
+        self.in_test: Optional[N.TestDecl] = None   # the test being checked (its body or one of its mocks)
+        self.in_mock: Optional[N.Mock] = None       # the mock being checked
 
     # ---------- reporting ----------
     @staticmethod
@@ -204,6 +217,9 @@ class Checker:
         for d in self.program.decls:
             if isinstance(d, N.FlowDecl):
                 self.check_flow(d)
+        for d in self.program.decls:
+            if isinstance(d, N.TestDecl):
+                self.check_test(d)
         self.check_recursion()
         self.check_type_cycles()
         seen, out = set(), []
@@ -223,6 +239,9 @@ class Checker:
         for d in self.program.decls:
             if isinstance(d, N.EventDecl):
                 self._define(self.events, d, "event")
+                continue
+            if isinstance(d, N.TestDecl):
+                self._define(self.tests, d, "test")
                 continue
             if isinstance(d, N.TypeDecl):
                 if d.name == "Error":
@@ -700,6 +719,120 @@ class Checker:
                      notes=[f"`{f.name}` returns {fmt_t(self.ret)}, so every path must end in `return` or `fail`"],
                      help="add a `return` (or `fail \"...\"`) at the end, or to each branch that lacks one")
 
+    # ---------- tests ----------
+    def check_test(self, t: N.TestDecl) -> None:
+        """A test's body is checked like a flow that returns nothing and may call anything (its flows still need
+        their own grants); its mocks like small flows that only compute. Whatever it may reach that would call a
+        model, a tool, a person or the outside must be mocked (tools may run for real instead)."""
+        self.in_test = t
+        try:
+            mocked: dict = {}
+            for m in t.mocks:
+                self.check_mock(m, mocked)
+            real: dict = {}
+            for name, pos in t.real:
+                d = self.callables.get(name)
+                if not isinstance(d, N.ToolDecl):
+                    what = ("a flow, which runs in a test anyway" if isinstance(d, N.FlowDecl) else
+                            "an agent; mock it instead" if isinstance(d, N.AgentDecl) else "not a declared tool")
+                    self.err("E092", f"`real {name}`: `{name}` is {what}", pos, len(name),
+                             help=None if d is not None else self.dym(name, [n for n, x in self.callables.items()
+                                                                            if isinstance(x, N.ToolDecl)]))
+                elif name in real or name in mocked:
+                    self.err("E092", f"`{name}` is {'mocked' if name in mocked else 'marked real'} already in this "
+                                     f"test", pos, len(name), help="keep one")
+                else:
+                    real[name] = d
+            t.flow = N.FlowDecl(f'test "{t.name}"', [], [N.Variant("Unit")], t.body, pos=t.pos)
+            self.check_flow(t.flow)
+            for name, via in self.unmocked(t.body, mocked, real):
+                d = self.callables.get(name)
+                kind = "agent" if isinstance(d, N.AgentDecl) else "tool" if isinstance(d, N.ToolDecl) else None
+                how = (f"mock it (`mock {name}(...) = ...`)" + (f", or run it with `real {name}`" if kind == "tool"
+                                                                else ""))
+                what = f"{kind} `{name}`" if kind else f"`{name}`"
+                self.err("E093", f"test \"{t.name}\" may call {what}{f' (through `{via}`)' if via else ''}, "
+                                 f"but does not mock it", t.pos, len(t.name) + 2,
+                         help=f"tests call no model, tool, person or outside system on their own: {how}")
+        finally:
+            self.in_test = None
+
+    def check_mock(self, m: N.Mock, mocked: dict) -> None:
+        d = self.callables.get(m.name)
+        if m.name in mocked:
+            self.err("E092", f"`{m.name}` is mocked twice in this test", m.pos, len(m.name),
+                     help="one mock answers every call; use `if` or `match` on its arguments to vary the answer")
+            return
+        if m.name in MOCKABLE:
+            params = [N.Param(MOCKABLE[m.name], [N.Variant("Text")] if m.name in ("human.ask", "event.wait")
+                              else [N.Variant("Unit")], m.pos)]
+            ret = None                     # what fits depends on the call: checked when the test runs
+        elif isinstance(d, (N.AgentDecl, N.ToolDecl)):
+            params, ret = d.params, d.ret
+        else:
+            what = ("a flow: flows run in a test; mock the agents and tools it calls" if isinstance(d, N.FlowDecl)
+                    else "built in and cannot be mocked" if m.name in self.builtins else "not declared")
+            self.err("E092", f"`mock {m.name}`: `{m.name}` is {what}", m.pos, len(m.name),
+                     help=self.dym(m.name, [*self.callables, *MOCKABLE]) if d is None and m.name not in self.builtins
+                     else None)
+            return
+        mocked[m.name] = m
+        if m.params and len(m.params) != len(params):
+            self.err("E014", f"`{m.name}` takes {len(params)} argument(s), but its mock names {len(m.params)}",
+                     m.pos, len(m.name), help="name every argument, or none: `mock f() = ...`")
+        names = m.params if len(m.params) == len(params) else []
+        env = {}
+        for n, p in zip(names, params):
+            unknown = m.name in ("human.approve", "human.review")     # the value shown: any type
+            env[n] = Var(None if unknown else self.type_set(p.type), decl=None if unknown else p.type)
+        m.flow = N.FlowDecl(f"mock {m.name}", [N.Param(n, p.type, p.pos) for n, p in zip(names, params)],
+                            ret if ret is not None else [N.Variant("Unit")], m.body, pos=m.pos)
+        saved = (self.flow, self.grants, self.ret, self.loops)
+        self.flow, self.grants, self.loops, self.in_mock = m.flow, [], 0, m
+        self.ret = self.type_set(ret) if ret is not None else None
+        try:
+            self.block(m.body, env)
+            if not self.ends(m.body):
+                self.err("E068", f"the mock of `{m.name}` can reach its end without `return`", m.pos, len(m.name),
+                         help="end every path with `return value` (or write `mock f(x) = value`)")
+        finally:
+            self.flow, self.grants, self.ret, self.loops = saved
+            self.in_mock = None
+
+    def unmocked(self, body, mocked: dict, real: dict) -> list:
+        """(name, the flow it is called through or None) for each agent, tool, person or event wait a test's body
+        may reach, through the flows it calls, that it neither mocks nor runs for real."""
+        todo: list = []
+        direct: set = set()
+        self._calls_in(body, direct)
+        todo = [(n, None) for n in sorted(direct)]
+        seen, out = set(), []
+        while todo:
+            name, via = todo.pop(0)
+            if name in seen:
+                continue
+            seen.add(name)
+            if name in mocked:
+                continue
+            d = self.callables.get(name)
+            if isinstance(d, N.FlowDecl):
+                inner: set = set()
+                self._calls_in(d.body, inner)
+                todo += [(n, via or name) for n in sorted(inner)]
+            elif isinstance(d, N.AgentDecl) or (isinstance(d, N.ToolDecl) and name not in real):
+                out.append((name, via))
+            elif d is None and name in MOCKABLE:
+                out.append((name, via))
+        for name, m in mocked.items():
+            if name not in seen:
+                self.warn("W007", f"the mock of `{name}` is never used: nothing this test runs calls `{name}`",
+                          m.pos, len(name), help="remove it, or call what uses it")
+        for name, pos in self.in_test.real if self.in_test else []:
+            if name in real and name not in seen:
+                self.warn("W007", f"`real {name}` is never used: nothing this test runs calls `{name}`", pos,
+                          len(name), help="remove it")
+        return out
+
     def ends(self, stmts) -> bool:
         """Does every path through these statements end in `return` or `fail`?"""
         return any(self._ends(s) for s in stmts)
@@ -738,6 +871,8 @@ class Checker:
             self._calls_in(node.value, out)
         elif isinstance(node, N.ExprStmt):
             self._calls_in(node.expr, out)
+        elif isinstance(node, N.Expect):
+            self._calls_in(node.cond, out)
         elif isinstance(node, N.If):
             self._calls_in([node.cond, node.then, node.orelse], out)
         elif isinstance(node, N.Match):
@@ -876,6 +1011,16 @@ class Checker:
             self.check_budget(s.budget, s.pos)
             self.block(s.body, env)
             self.block(s.on_exceed or [], env)
+        elif isinstance(s, N.Expect):
+            if self.in_test is None or self.in_mock is not None:
+                self.err("E095", "`expect` can only be used in a test", s.pos, 6,
+                         help="in a flow, check with `if` and `fail \"...\"`")
+            t = self.expr(s.cond, env)
+            if t is not None and t != BOOL:
+                self.err("E095", f"`expect` needs a Bool, but this is {fmt_t(t)}", s.pos, 6,
+                         help="compare it: `expect x == value`")
+        elif isinstance(s, N.Return) and self.ret is None:       # a mock of a person or event: checked when run
+            self.expr(s.value, env)
         elif isinstance(s, N.Return):
             self.dest = self.flow.ret
             t = self.expr(s.value, env, self.ret)
@@ -966,6 +1111,10 @@ class Checker:
             self.err("E090", f"a duration (`{e.text}`) can only be the length of a wait", e.pos, len(e.text),
                      help="use it in `time.sleep(...)` or as the second argument of `event.wait(...)`")
             return None
+        if isinstance(e, N.Call) and (self.in_test is not None or e.name == "calls"):
+            t = self.test_call(e, env)
+            if t is not False:
+                return t
         if isinstance(e, N.Call) and e.name in WAITS and e.name not in self.callables:
             return self.wait_call(e, env, dest, expected)
         if isinstance(e, N.Str):
@@ -1017,6 +1166,38 @@ class Checker:
         if isinstance(e, N.ParFor):
             return self.par_for(e, env, expected)
         return None
+
+    def test_call(self, c: N.Call, env):
+        """Calls that mean something special in tests: `calls(name)`, the payload variants a mock of a person or an
+        event gives, and what a mock may not call (E094). False: an ordinary call, checked as usual."""
+        if c.name == "calls" and c.name not in self.callables:
+            arg = c.args[0] if len(c.args) == 1 else None
+            name = arg.name if isinstance(arg, N.Ident) else None
+            if self.in_test is None:
+                self.err("E095", "`calls(...)` can only be used in a test", c.pos, len(c.name))
+            elif name is None or (name not in self.callables and name not in COUNTABLE):
+                self.err("E095", "`calls(...)` takes the name of a tool, agent or flow, or of `human.approve`, "
+                                 "`human.review`, `human.ask`, `event.wait` or `time.sleep`", c.pos, len(c.name),
+                         help=self.dym(name, [*self.callables, *COUNTABLE]) if name else
+                         "write the name itself: `calls(classify)`")
+            else:
+                c.calls_of = name
+            return INT
+        m = self.in_mock
+        if m is None:
+            return False
+        if self.ret is None and c.name in LOOSE and c.name not in self.callables and len(c.args) == 1:
+            c.loose = True                  # `edited(v)`, `rejected("why")`, `received(v)`: checked when run
+            self.expr(c.args[0], env)
+            return frozenset({c.name})
+        if c.name in self.callables or c.name in COUNTABLE:
+            d = self.callables.get(c.name)
+            kind = ("agent" if isinstance(d, N.AgentDecl) else "tool" if isinstance(d, N.ToolDecl) else
+                    "flow" if isinstance(d, N.FlowDecl) else "wait")
+            self.err("E094", f"the mock of `{m.name}` calls {kind} `{c.name}`; a mock only computes its answer",
+                     c.pos, len(c.name), help="compute the answer from the mock's arguments, with `if` or `match`")
+            return None
+        return False
 
     def par_for(self, e: N.ParFor, env, expected: Optional[frozenset]) -> Optional[frozenset]:
         """`par for x in xs max N { body }`: the list of what `body` gives for each item."""
@@ -1373,6 +1554,8 @@ class Checker:
         return frozenset({self.list_of(elem | other)})
 
     def check_call_caps(self, c: N.Call, d):
+        if self.in_test is not None:     # a test may call anything; the flows it calls are bound by their grants
+            return
         f = self.flow.name
         if isinstance(d, N.AgentDecl):
             need, code, kind = self.resolve(d.uses), "E032", "agent"

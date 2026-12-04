@@ -6,7 +6,12 @@
 
 start: decl*
 
-?decl: import_decl | type_decl | caps_decl | tool_decl | agent_decl | flow_decl | event_decl
+?decl: import_decl | type_decl | caps_decl | tool_decl | agent_decl | flow_decl | event_decl | test_decl
+
+// `test "urgent tickets wait" { mock classify(m) = {...}  real fs.read  let r = triage("x")  expect r == "y" }`
+test_decl: "test" ESCAPED_STRING "{" (mock_clause | real_clause)* stmt* "}"
+mock_clause: "mock" NAME "(" (NAME ("," NAME)*)? ")" ("=" expr | block)
+real_clause: "real" NAME ("," NAME)*
 
 // `event payment_received: Payment`: something outside may send a run while it waits (`event.wait`)
 event_decl: "event" NAME ":" union_type ESCAPED_STRING?
@@ -71,7 +76,8 @@ budget_item: NAME ":" (QUANTITY | NUMBER)
 block: "{" stmt* "}"
 
 ?stmt: let_stmt | assign_stmt | if_stmt | match_stmt | loop_stmt | for_stmt | par_stmt
-     | within_stmt | return_stmt | fail_stmt | break_stmt | block | expr_stmt
+     | within_stmt | return_stmt | fail_stmt | break_stmt | block | expr_stmt | expect_stmt
+expect_stmt: "expect" expr                    // in a test: it fails here unless the condition is true
 
 let_stmt: "let" MUT? NAME let_type? "=" expr
 let_type: ":" union_type

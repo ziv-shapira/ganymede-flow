@@ -32,9 +32,10 @@ from ganymede_flow.parser import GanymedeSyntaxError, MissingDependency  # noqa:
 KEYWORDS = ["import", "type", "caps", "tool", "agent", "flow", "needs", "uses", "tools", "model", "within", "grants",
             "idempotent", "let", "mut", "if", "else", "match", "loop", "for", "in", "max", "par", "on_exceed",
             "return", "fail", "await", "effect", "true", "false", "python", "ts",
-            "and", "or", "not", "try", "with", "break", "matching", "min", "memory", "per", "thread", "event"]
+            "and", "or", "not", "try", "with", "break", "matching", "min", "memory", "per", "thread", "event",
+            "test", "mock", "real", "expect"]
 BUILTINS = ["human.approve", "human.review", "human.ask", "event.wait", "time.sleep",
-            "list.len", "list.append", "list.contains", "text.of"]
+            "list.len", "list.append", "list.contains", "text.of", "calls"]
 BUILTIN_DOCS = {
     "human.approve": "```flow\nhuman.approve(value)\n```\nPauses the run until a person approves or rejects. "
                      "With nobody at a console the run suspends; answer with `gmd resume RUN --approve` or "
@@ -53,6 +54,9 @@ BUILTIN_DOCS = {
                   "`gmd signal RUN name VALUE` or `POST /runs/RUN/events/name`.",
     "time.sleep": "```flow\nawait time.sleep(30min)\n```\nPauses the run for a while (units s, min, h, d). "
                   "`gmd serve` wakes it; elsewhere, `gmd resume RUN` once the time is up.",
+    "calls": "```flow\ncalls(name) -> Int\n```\nIn a `test` only: how many times the test has called `name` so far "
+             "(an agent, tool, flow, `human.approve`, `human.review`, `human.ask`, `event.wait` or `time.sleep`). "
+             "`expect calls(refund) == 0`.",
 }
 BUDGET_KEYS = ["cost", "time", "calls", "tokens"]
 
@@ -316,9 +320,11 @@ class Server:
         unit = getattr(doc, "unit", None)
         for d in self._decls(doc):
             kind, label = kinds.get(type(d), (None, None))
+            if isinstance(d, N.TestDecl):
+                kind, label = SYM_FUNCTION, "test"
             if kind is None or not d.pos.line or (unit is not None and not unit.owns(d)):
                 continue
-            r = doc.range(d.pos.line, d.pos.col, len(d.name))
+            r = doc.range(d.pos.line, d.pos.col, len("test") if label == "test" else len(d.name))
             out.append({"name": d.name, "detail": label, "kind": kind, "range": r, "selectionRange": r})
         return out
 
