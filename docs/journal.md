@@ -1,14 +1,14 @@
 # The run journal: format and compatibility
 
-Every run is recorded in a SQLite file (by default `.ganymede/journal.db`): one row per run and one per step,
+Every run is recorded in a SQLite file (by default `.ganymede/journal.db`), or in a [PostgreSQL database](#a-journal-in-postgresql): one row per run and one per step,
 including each model call, tool call and human decision. That record is what lets a run wait for approval,
 survive a crash and resume without redoing finished work. Because a run can sit suspended for days, the
 journal must keep working across upgrades. This page says what is promised.
 
 ## Format numbers
 
-- The journal's format is a whole number stored in the file itself (SQLite's `PRAGMA user_version`). The
-  current format is **3**. `gmd doctor` shows it, e.g.
+- The journal's format is a whole number stored in the file itself (SQLite's `PRAGMA user_version`; in PostgreSQL, the table
+  `gmd_meta`). The current format is **4**. `gmd doctor` shows it, e.g.
   `journal .ganymede/journal.db (format 4): 3 run(s)`.
 
 | Format | First written by | What changed |
@@ -152,6 +152,40 @@ Encryption is not a format change: no table changed, and a journal without encry
 An encrypted value is text starting with `gmd-enc1:`. A `gmd` older than 0.12.0 can still open the file and
 read plain runs, but cannot read encrypted ones.
 
+## A journal in PostgreSQL
+
+SQLite suits one machine. To run `gmd serve` on several machines, or to keep runs in a database you already
+back up, put the journal in PostgreSQL (12 or newer):
+
+```powershell
+pip install "ganymede-flow[postgres]"            # adds psycopg 3
+$env:GANYMEDE_JOURNAL = "postgresql://gmd@db.internal:5432/gmd"
+gmd doctor                                       # checks that it can be reached
+```
+
+The journal can be named in three places; the first one set wins:
+
+1. `--journal URL` on any command, or `journal=` in the Python API;
+2. the `GANYMEDE_JOURNAL` environment variable (a path works here too);
+3. `[run] journal = "postgresql://..."` in `ganymede.toml`.
+
+- **Keep the password out of the URL.** psycopg reads `PGPASSWORD` and `~/.pgpass` (`%APPDATA%\postgresql\pgpass.conf`
+  on Windows), so neither `ganymede.toml` nor your shell history needs it. If a URL holds a password anyway,
+  `gmd` shows it as `***` in every message, `gmd doctor` included.
+- **Tables are created on first use**, in the connection's current schema, with the same names and columns as
+  in SQLite (`runs`, `journal`, `triggers`, `thread_memory`, `thread_state`, `events`), plus `gmd_meta`, which
+  holds the format number. To keep them in a schema of their own, add `?options=-csearch_path%3Dgmd` to the URL.
+  The database user needs to create tables there the first time, and to read and write them after.
+- **Many processes can share it.** Every write takes the same transaction-level advisory lock, so writes from
+  all of them happen one at a time, as on one SQLite file. Reads take no lock.
+- **Everything else is the same:** runs suspend and resume, threads remember, and [encryption](#encryption)
+  works as it does in a file. `gmd journal encrypt` and `rekey` do not rebuild the tables (there is no
+  `VACUUM`): PostgreSQL reuses the space of deleted rows over time, so old plain text can stay in its free space
+  and its write-ahead log until then.
+- **Upgrades are not copied first.** A newer format upgrades the tables in place, in one transaction, but no
+  `.bak` copy is made: take a `pg_dump` before upgrading `gmd`.
+- Moving runs between SQLite and PostgreSQL is not supported: start the new journal empty, and keep the old one
+  until its suspended runs have finished.
 ## Rules for changing the format
 
 For whoever changes `ganymede_flow/journal.py`:

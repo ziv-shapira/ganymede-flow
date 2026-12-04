@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from . import journal_pg
 from . import nodes as N
 from .effects import MODEL_ALIASES
 from .estimate import missing_prices
@@ -87,7 +88,33 @@ def check_models(manifest: Optional[Manifest], env) -> Check:
                  "if a model id is rejected by the API, change it in [models] or set GANYMEDE_MODEL_<ALIAS>")
 
 
-def check_journal(path: Path) -> Check:
+def check_postgres_journal(url: str) -> Check:
+    """A postgresql:// journal: reachable, its format, its runs. Read only: nothing is created."""
+    shown = journal_pg.redact(url)
+    try:
+        fmt, rows = journal_pg.summary(url)
+    except journal_pg.JournalDatabaseError as e:
+        return Check(FAIL, str(e), 'pip install "ganymede-flow[postgres]", and check the URL, the server and the '
+                                   'password (PGPASSWORD or ~/.pgpass keep it out of the URL)')
+    except Exception as e:                              # psycopg's errors: a missing permission, say
+        return Check(FAIL, f"journal {shown} is unreadable: {str(e).strip().splitlines()[0] if str(e).strip() else e!r}",
+                     "check the database user's permissions on the journal's schema")
+    if fmt > JOURNAL_FORMAT:
+        return Check(FAIL, f"journal {shown} uses format {fmt}, newer than this version reads ({JOURNAL_FORMAT})",
+                     "upgrade ganymede-flow and ganymede-flow-cli, or use another --journal")
+    if fmt == 0:
+        return Check(OK, f"journal {shown}: no journal there yet (its tables are created on your first run)")
+    total = sum(n for _, n in rows)
+    detail = ", ".join(f"{n} {s}" for s, n in rows)
+    waiting = dict(rows).get("suspended", 0)
+    return Check(WARN if waiting else OK, f"journal {shown} (PostgreSQL, format {fmt}): {total} run(s)"
+                 + (f" ({detail})" if detail else ""), f"{waiting} run(s) waiting for approval: `gmd runs`" if waiting else "")
+
+
+def check_journal(path) -> Check:
+    if journal_pg.is_database_url(path):
+        return check_postgres_journal(path)
+    path = Path(path)
     if not path.exists():
         return Check(OK, f"journal {path}: not created yet (it appears on your first run)")
     fmt = file_format(path)

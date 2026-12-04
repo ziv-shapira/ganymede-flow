@@ -20,8 +20,9 @@ event_decl: "event" NAME ":" union_type ESCAPED_STRING?
 // `thread.profile = value` writes it (both are NAMEs and an assignment, so they need no rule of their own)
 state_decl: "state" NAME ":" union_type "per" "thread" "=" expr
 
-// `import "lib/tickets.gmd"`: everything that file declares (and imports) becomes part of this program
-import_decl: "import" ESCAPED_STRING
+// `import "lib/tickets.gmd"`: everything that file declares (and imports) becomes part of this program;
+// `import "lib/github.gmd" as gh`: the same, its names written `gh.search`, `gh.Issue`
+import_decl: "import" ESCAPED_STRING ("as" NAME)?
 
 // ---------- types ----------
 // A text after a type or a record field describes it; it is sent to the model in the JSON Schema.

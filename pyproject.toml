@@ -36,6 +36,7 @@ Issues = "https://github.com/ziv-shapira/ganymede-flow/issues"
 [project.optional-dependencies]
 test = ["pytest"]
 encrypt = ["cryptography>=42"]        # journal encryption (GANYMEDE_JOURNAL_KEY); see docs/journal.md
+postgres = ["psycopg[binary]>=3.1"]   # a journal in PostgreSQL (journal = "postgresql://..."); see docs/journal.md
 
 [tool.setuptools]
 packages = ["ganymede_flow", "ganymede_flow.host"]

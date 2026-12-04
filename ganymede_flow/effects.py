@@ -18,6 +18,7 @@ import time
 from contextlib import contextmanager, nullcontext
 from typing import Any, Optional
 
+from . import media
 from . import nodes as N
 from .agentsettings import settings_of
 from .budget import BudgetMeter, estimate_input_tokens, strict_limits
@@ -40,10 +41,14 @@ class _BadArguments(Exception):
 
 
 def render_prompt(agent, args: dict) -> str:
-    """An agent's prompt for these arguments: its template (prompts.py) with parameters inserted."""
+    """An agent's prompt for these arguments: its template (prompts.py) with parameters inserted. An image or
+    document parameter is not written in: the text says it is attached (see media_blocks)."""
     nodes = agent.template
     if nodes is None:                    # not checked (a hand-built program): parse it now
         nodes = agent.template = prompts.parse(agent.prompt)[0]
+    kinds = {p.name: media.media_kind(p.type) for p in agent.params}
+    if any(kinds.values()):
+        args = {k: media.placeholder(k, kinds[k]) if kinds.get(k) else v for k, v in args.items()}
     try:
         return prompts.render(nodes, args, render)
     except prompts.RenderError as e:
@@ -248,7 +253,9 @@ class LiveEffects(Effects):
         else:
             question = self._render_prompt(agent, args)
             self.tracer.prompt(agent.name, question)
-            messages = self.history(agent) + [{"role": "user", "content": question}]
+            attached = self.media_blocks(agent, args)
+            content = attached + [{"type": "text", "text": question}] if attached else question
+            messages = self.history(agent) + [{"role": "user", "content": content}]
             rounds, sp = 0, {}
         model, retries = self._model(agent), 0
         options = {}                             # passed only when set, so older custom providers keep working
@@ -264,6 +271,10 @@ class LiveEffects(Effects):
             options["cache"] = True
         if self._provider_takes("arguments") and "arguments" in self._takes:    # named, not just **kwargs
             options["arguments"] = to_jsonable(args)     # the call's arguments: a mock script matches on them
+        on_text = self.tracer.text_listener(agent.name)  # someone streams the run: ask for the text as it comes
+        if on_text is not None and self._provider_takes("on_text"):
+            options["on_text"] = on_text
+        self.tracer.agent_start(agent.name, model)
         usage = Usage(sp.get("in", 0), sp.get("out", 0))
         cost_acc, ms_acc = sp.get("cost", 0), sp.get("ms", 0)
         if saved and meter:              # what the interrupted attempt already spent still counts
@@ -353,6 +364,48 @@ class LiveEffects(Effects):
         self.tracer.agent(agent.name, time.monotonic() - t0, usage, value, retries)
         self.remember(agent, args, value)
         return value
+
+    def media_blocks(self, agent, args: dict) -> list:
+        """The images and documents an agent's arguments hold, as content blocks sent before its prompt, each
+        labelled with its parameter's name. A `path` is read here, and only within the agent's `fs.read`."""
+        out = []
+        for p in agent.params:
+            kind = media.media_kind(p.type)
+            if kind is None or p.name not in args:
+                continue
+
+            def read(path: str, name=p.name) -> bytes:
+                self._may_read(agent, path, name)
+                try:
+                    return (self.root / path).read_bytes()
+                except OSError as e:
+                    raise ValueError(f"cannot read {path!r}: {e.strerror or e}") from None
+
+            try:
+                out += media.blocks_for(p.name, args[p.name], read, kind)
+            except ValueError as e:
+                raise RuntimeFlowError(f"agent `{agent.name}`, parameter `{p.name}`: {e}") from None
+        return out
+
+    def _may_read(self, agent, path: str, param: str) -> None:
+        """An agent is given a file to look at: it needs `fs.read` in its `uses`, and a scoped one must cover the
+        file (after following symbolic links), as for a tool's `path`."""
+        need = N.Cap("fs.read")
+        rel = [g for g in (self.chk.resolve(agent.uses) if agent.uses else []) if covers_kind(g, need)]
+        where = f"agent `{agent.name}` was given the file {path!r} in `{param}`"
+        if not rel:
+            raise RuntimeFlowError(f"{where}, but has no `fs.read` capability: add it to its `uses` (scoped to "
+                                   f"where such files are, e.g. `uses [fs.read(\"photos/**\")]`), or pass a `url` "
+                                   f"or `data`")
+        if any(g.scope is None for g in rel):
+            return
+        scopes, p = [g.scope for g in rel], _norm_path(path)
+        if ".." in p.split("/") or not any(fnmatch.fnmatchcase(p, sc) for sc in scopes):
+            raise RuntimeFlowError(f"{where}, which is outside its `fs.read` scope {scopes}")
+        real = _resolve_in(self.root, path)
+        if real is not None and not any(fnmatch.fnmatchcase(real, sc) for sc in scopes):
+            raise RuntimeFlowError(f"{where}, which resolves to {real!r} (through a symbolic link), outside its "
+                                   f"`fs.read` scope {scopes}")
 
     def _provider_takes(self, key: str) -> bool:
         """Does the provider's complete() accept this optional keyword (by name or through **kwargs)?"""
@@ -467,14 +520,14 @@ class LiveEffects(Effects):
                 caught = ("invalid_arguments", str(e)) if isinstance(e, _BadArguments) else failure_of(e)
                 if caught is None:
                     raise
-                self.tracer.tool(name, False, caught[1])
+                self.tracer.tool(name, False, caught[1], ms() / 1000)
                 block = {"type": "tool_result", "tool_use_id": tc.id, "content": f"Error ({caught[0]}): {caught[1]}",
                          "is_error": True}
                 if rec:
                     rec.tool_finished(sub, False, block, ms())
                 return block
             content = (result if isinstance(result, str) else render(result)) or "(ok)"
-            self.tracer.tool(name, True, short(tc.input, 48))
+            self.tracer.tool(name, True, short(tc.input, 48), ms() / 1000)
             block = {"type": "tool_result", "tool_use_id": tc.id, "content": content}
             if rec:
                 rec.tool_finished(sub, True, block, ms())
@@ -487,7 +540,7 @@ class LiveEffects(Effects):
                 approved, reason = self._approve_call(agent, tool, tc.input, sub)
                 if not approved:
                     why = f"a person declined this call{': ' + reason if reason else ''}. It did not run."
-                    self.tracer.tool(name, False, why)
+                    self.tracer.tool(name, False, why, ms() / 1000)
                     block = {"type": "tool_result", "tool_use_id": tc.id, "content": f"Error (declined): {why}",
                              "is_error": True}
                     if rec:
@@ -495,13 +548,13 @@ class LiveEffects(Effects):
                     return block
             result = self._exec(tool, tc.input, self.chk.resolve(agent.uses))
             content = render(result) or "(ok)"
-            self.tracer.tool(name, True, short(tc.input, 48))
+            self.tracer.tool(name, True, short(tc.input, 48), ms() / 1000)
             block = {"type": "tool_result", "tool_use_id": tc.id, "content": content}
             if rec:
                 rec.tool_finished(sub, True, block, ms())
             return block
         except (PermissionError, RuntimeFlowError, ValidationError, ValueError, TypeError, OSError, KeyError) as e:
-            self.tracer.tool(name, False, str(e))
+            self.tracer.tool(name, False, str(e), ms() / 1000)
             block = {"type": "tool_result", "tool_use_id": tc.id, "content": f"Error: {e}", "is_error": True}
             if rec:
                 rec.tool_finished(sub, False, block, ms())
@@ -517,7 +570,7 @@ class LiveEffects(Effects):
                 approved, reason, _ = self.recorder.decide_call(value)
             return approved, reason
         if self.auto_yes:
-            self.tracer.note(f"{tool.name} â†’ auto-approved (--yes)")
+            self.tracer.note(f"{tool.name} → auto-approved (--yes)")
             return True, None
         if not self.interactive:
             raise FlowFail(f"agent `{agent.name}` called `{tool.name}`, which needs a person's approval, but stdin is "
@@ -598,7 +651,7 @@ class LiveEffects(Effects):
                 raise RuntimeFlowError(str(e)) from None
         t0 = time.monotonic()
         result = self._exec(tool, args, held)
-        self.tracer.tool(tool.name, True, short(args, 48))
+        self.tracer.tool(tool.name, True, short(args, 48), time.monotonic() - t0)
         if self.meter:
             self.meter.add_time(int((time.monotonic() - t0) * 1000))
             self.meter.check_after()

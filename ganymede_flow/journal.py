@@ -24,6 +24,10 @@ Format versions (docs/journal.md): the file's format number is SQLite's `PRAGMA 
 the first; format 2 added thread memory, 3 events, 4 thread state. Opening a journal brings an older format up to JOURNAL_FORMAT, after copying the file to
 `<name>.format<N>.bak`; a newer format, or an SQLite file with no format number, is refused without touching
 the file. Each run also records the engine version and the language version it was started with.
+
+PostgreSQL (journal_pg.py): given a `postgresql://` URL instead of a path, the same class keeps the same tables in
+that database, through an object with sqlite3's shape. The SQL below is the subset both understand (ON CONFLICT
+DO NOTHING, not INSERT OR IGNORE; a DELETE before an INSERT, not INSERT OR REPLACE); journal_pg translates the rest.
 """
 from __future__ import annotations
 
@@ -37,6 +41,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Optional
 
+from . import journal_pg
 from .errors import GanymedeError
 from .journal_crypto import DEFAULT_KEY_ENV, HMAC_PREFIX, JournalKeyError, Sealer, is_sealed, no_key_error
 from .values import decode, encode
@@ -150,7 +155,13 @@ assert sorted(MIGRATIONS) == list(range(2, JOURNAL_FORMAT + 1)), "every format a
 
 
 def file_format(path) -> Optional[int]:
-    """The format number of an existing journal file, read without changing it; None if it is not a journal."""
+    """The format number of an existing journal file, read without changing it; None if it is not a journal.
+    A `postgresql://` URL is read too (0: no journal there yet; None: the server cannot be reached)."""
+    if journal_pg.is_database_url(path):
+        try:
+            return journal_pg.summary(path)[0]
+        except Exception:
+            return None
     try:
         db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
         try:
@@ -225,13 +236,18 @@ class Journal:
         self.key_env = key_env
         self.sealer = Sealer(key, key_env) if key else None     # refused before the file is touched
         path = str(path)
-        if path != ":memory:":
+        self.is_postgres = journal_pg.is_database_url(path)
+        if path != ":memory:" and not self.is_postgres:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.path = path
+        self.url = path if self.is_postgres else None
+        self.path = journal_pg.redact(path) if self.is_postgres else path    # shown in messages: no password
         self._lock = threading.RLock()                 # parallel `par` branches share one connection
         self.closed = False
-        self.db = sqlite3.connect(path, check_same_thread=False)
-        self.db.row_factory = sqlite3.Row
+        if self.is_postgres:
+            self.db = journal_pg.connect(path)
+        else:
+            self.db = sqlite3.connect(path, check_same_thread=False)
+            self.db.row_factory = sqlite3.Row
         try:
             self._upgrade()
         except BaseException:
@@ -291,7 +307,7 @@ class Journal:
 
     def _backup(self, found: int) -> None:
         """Keep a copy of the file as it was before migrating, so an upgrade can always be undone by hand."""
-        if self.path == ":memory:":
+        if self.path == ":memory:" or self.is_postgres:      # PostgreSQL: back it up with pg_dump (docs/journal.md)
             return
         target = Path(f"{self.path}.format{found}.bak")
         if target.exists():
@@ -559,7 +575,8 @@ class Journal:
         return row["run_id"] if row else None
 
     def claim_key(self, key: str, run_id: str) -> None:
-        self._exec("INSERT OR IGNORE INTO triggers (key, run_id, created) VALUES (?,?,?)", (key, run_id, time.time()))
+        self._exec("INSERT INTO triggers (key, run_id, created) VALUES (?,?,?) ON CONFLICT DO NOTHING",
+                   (key, run_id, time.time()))
 
     # ---------------- steps ----------------
     def get_step(self, run_id, step) -> Optional[dict]:
@@ -575,9 +592,9 @@ class Journal:
 
     def _write_step(self, run_id, step, kind, name, flow, input_hash, input_value, status, output=None) -> None:
         with self._lock, self.db:
-            self.db.execute("DELETE FROM journal WHERE run_id=? AND step=? AND sub>0", (run_id, str(step)))
+            self.db.execute("DELETE FROM journal WHERE run_id=? AND step=?", (run_id, str(step)))   # with sub-rows
             self.db.execute(
-                "INSERT OR REPLACE INTO journal (run_id, step, sub, kind, name, flow, input_hash, input, output,"
+                "INSERT INTO journal (run_id, step, sub, kind, name, flow, input_hash, input, output,"
                 " status, ts) VALUES (?,?,0,?,?,?,?,?,?,?,?)",
                 (run_id, str(step), kind, name, flow, self._key_hash(input_hash),
                  self._seal(dumps(input_value), _step_at(run_id, step, 0, "input")),
@@ -708,10 +725,12 @@ class Journal:
         return int(row["m"]) + 1
 
     def add_sub(self, run_id, step, sub, name, call_id, input_value) -> None:
-        self._exec("INSERT OR REPLACE INTO journal (run_id, step, sub, kind, name, call_id, input, status, ts)"
-                   " VALUES (?,?,?,'tool',?,?,?,'started',?)",
-                   (run_id, str(step), sub, name, call_id,
-                    self._seal(dumps(input_value), _step_at(run_id, step, sub, "input")), time.time()))
+        with self._lock, self.db:
+            self.db.execute("DELETE FROM journal WHERE run_id=? AND step=? AND sub=?", (run_id, str(step), sub))
+            self.db.execute("INSERT INTO journal (run_id, step, sub, kind, name, call_id, input, status, ts)"
+                            " VALUES (?,?,?,'tool',?,?,?,'started',?)",
+                            (run_id, str(step), sub, name, call_id,
+                             self._seal(dumps(input_value), _step_at(run_id, step, sub, "input")), time.time()))
 
     def finish_sub(self, run_id, step, sub, ok, block, duration_ms) -> None:
         text = block.get("content") if isinstance(block, dict) else str(block)
@@ -728,8 +747,9 @@ class Journal:
         """Keep a finished call's question and answer in its thread. Once per step: a replay of the same step (a
         resumed run) adds nothing, and one whose earlier session stopped before this was written adds it now."""
         # One statement, so two processes adding to the same thread cannot take the same `seq`.
-        self._exec("INSERT OR IGNORE INTO thread_memory (thread, agent, seq, run_id, step, question, answer, ts)"
-                   " SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ? FROM thread_memory WHERE thread=?",
+        self._exec("INSERT INTO thread_memory (thread, agent, seq, run_id, step, question, answer, ts)"
+                   " SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ? FROM thread_memory WHERE thread=?"
+                   " ON CONFLICT DO NOTHING",
                    (thread, agent, run_id, str(step),
                     self._seal(question, _thread_at(thread, run_id, step, "question")),
                     self._seal(answer, _thread_at(thread, run_id, step, "answer")), time.time(), thread))
@@ -840,10 +860,12 @@ class Journal:
                   source: str = "run") -> None:
         """Replace a thread's value of state `name` (plain JSON data, checked by the caller)."""
         text = json.dumps(value, ensure_ascii=False, sort_keys=True)
-        self._exec("INSERT OR REPLACE INTO thread_state (thread, name, value, run_id, step, source, ts)"
-                   " VALUES (?,?,?,?,?,?,?)",
-                   (thread, name, self._seal(text, _state_at(thread, name)), run_id,
-                    None if step is None else str(step), source, time.time()))
+        with self._lock, self.db:
+            self.db.execute("DELETE FROM thread_state WHERE thread=? AND name=?", (thread, name))
+            self.db.execute("INSERT INTO thread_state (thread, name, value, run_id, step, source, ts)"
+                            " VALUES (?,?,?,?,?,?,?)",
+                            (thread, name, self._seal(text, _state_at(thread, name)), run_id,
+                             None if step is None else str(step), source, time.time()))
 
     def _open_state(self, r: dict) -> dict:
         v = r["value"]

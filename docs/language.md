@@ -64,7 +64,7 @@ What a version promises:
 - **Numbers** are `12` or `1.5`. **Quantities**, used in budgets, are `$0.50` or a number with a unit
   (`30s`, `5min`, `60k`). A **duration** (`30s`, `5min`, `2h`, `7d`) is also the length of a wait; see
   [Waiting](#waiting-for-people-events-and-time).
-- **Keywords**: `import type caps tool agent flow needs idempotent approval uses tools model within grants let mut if else
+- **Keywords**: `import as type caps tool agent flow needs idempotent approval uses tools model within grants let mut if else
   match loop for in max par on_exceed return fail break await effect true false and or not try with
   matching min memory per thread event state test mock real expect`. Keywords cannot be used as names.
 
@@ -78,10 +78,23 @@ capability sets, events and states each have their own.
 ```
 import "lib/tickets.gmd"
 import "../shared/tools.gmd"
+import "lib/github.gmd" as gh
 ```
 
 - Brings in **everything** the named file declares, and everything that file imports in turn, as if it were
-  written here. There is no selective import and no prefix: an imported `classify` is called as `classify`.
+  written here. There is no selective import: an imported `classify` is called as `classify`.
+- With `as NAME`, the file's types, capability sets, tools, agents and flows (and those of the files it imports
+  without `as`) are written with a prefix: `gh.search(q)`, `gh.Issue`, `[gh.Issue]`, `uses gh.reading`,
+  `tools [gh.search]`, `mock gh.search(q) = ...`. Inside the file itself they keep their short names. Two files
+  imported with different names may declare the same names.
+  - Variants, events and `state`s keep their names: a variant is a value that a model or a caller writes, and
+    events and states belong to the whole program. A variant declared in two files is still one variant.
+  - Prefixes chain: in a file imported `as gh`, a file it imports `as u` is `gh.u.` from outside. A file
+    imported both ways is still one file with one set of declarations, so every spelling names the same one.
+  - The name is one word, used once per file, and not one that already names built-in functions (`list`,
+    `text`, `map`, `human`, `event`, `time`, `fs`, `net`, `shell`, `calls`); otherwise E070.
+  - Agents and flows keep the prefix in the journal, in traces, in `gmd run file.gmd gh.triage` and in mocks
+    (`{"gh.summarize": ...}`). A model calling the tool sees `gh__search`.
 - The path is relative to the importing file, uses `/`, and ends in `.gmd`. A missing file, an absolute path
   or another extension is E070.
 - A file imported more than once (directly or through other files) is read once, so diamonds and cycles are
@@ -623,6 +636,8 @@ Ganymede checks types as **sets of possible variants**. A value of type `routine
 
 - **Primitives**: `Text`, `Int`, `Float`, `Bool`, `Unit`. `Int` and `Float` are separate: write `2.0` where a
   `Float` is expected.
+- **Built-in records**: `Error` (what `try` gives), and `Image` and `Document` (see
+  [Images and documents](#images-and-documents)).
 - **Fitting**: a value fits a type when every variant it may have is in the type. `routine` fits
   `routine | urgent`; `routine | urgent` does not fit `urgent`. This is the rule behind E012 for arguments,
   assignments and `return`.
@@ -700,6 +715,43 @@ flow tally(words: [Text]) -> [Text: Int] {
   gives `T?` (`none` for a missing key), or `map.get_or` with a fallback; `m[k]` is E012. The `map.`
   helpers are under [Built-in helpers](#built-in-helpers). Loop over `map.keys(m)` or `map.values(m)`.
 - `==` compares two maps by their keys and values; order does not matter.
+
+### Images and documents
+
+`Image` and `Document` are built-in record types an agent can look at:
+
+```
+type Image    = { path: Text?, url: Text?, data: Text?, media_type: Text? }     // built in
+type Document = { path: Text?, url: Text?, data: Text?, media_type: Text? }     // built in
+
+agent describe(photo: Image, notes: [Document]) -> Text uses [fs.read("photos/**")] {
+  "Describe {photo}, using {notes}."
+}
+flow caption(p: Text) -> Text grants [fs.read] {
+  return describe(image.file(p), [document.url("https://example.com/style.pdf")])
+}
+```
+
+- A value gives **exactly one** of `path` (a file), `url` (the provider fetches it) or `data` (base64, with
+  `media_type`). Build one with the [helpers](#built-in-helpers) `image.file`, `image.url`, `image.data` and
+  the same for `document.`, or pass the JSON object as input (`{"path": "photos/cat.png"}`). A value with none
+  or several, `data` without `media_type`, or a media type the type cannot have is refused where it enters the
+  type, like any invalid value.
+- An image is PNG, JPEG, GIF or WebP; a document is PDF or plain text. Without `media_type`, a `path`'s
+  extension says which (`.png .jpg .jpeg .gif .webp .pdf .txt .md .csv`). A file or `data` may be at most
+  32 MB.
+- **What the model is sent**: a parameter of type `Image` or `Document`, optional (`Image?`) or a list of them
+  (`[Image]`, `[Image | Document]`) is not written into the prompt. `{photo}` in the prompt becomes
+  "(image `photo`, attached)", and the content goes before the prompt's text as an image or document block,
+  labelled with the parameter's name. A `none` or an empty list sends nothing.
+- **Reading files needs `fs.read`**: a `path` is read when the agent is called, relative to the run's working
+  folder, and the agent's own `uses` must hold `fs.read` covering it (a scope is matched as for a tool's
+  `path`, after following symbolic links). Otherwise the call fails the run. A `url` or `data` needs nothing.
+- The run's journal keeps the values as given (a path, not the file), and the conversation an interrupted agent
+  continues from, which does hold the content sent.
+- For budgets, an image counts as 1,600 input tokens before the call, a document by its size (10,000 for a
+  URL); the provider then reports what it really used. `memory` keeps only the prompt's text.
+- OpenAI-compatible providers get images and PDFs as content parts; they cannot fetch a document by URL.
 
 ### Limits and descriptions
 
@@ -823,6 +875,14 @@ match text.to_int(answer) {
 | `map.keys(m)` | `[Text]` | The keys, in the order they were added. |
 | `map.values(m)` | `[T]` | The values, in the same order. |
 | `map.len(m)` | `Int` | The number of keys. |
+
+**Images and documents** (see [Images and documents](#images-and-documents))
+
+| Call | Type | Meaning |
+|---|---|---|
+| `image.file(path)`, `document.file(path)` | `Image`, `Document` | A file, read when an agent is given it. |
+| `image.url(url)`, `document.url(url)` | `Image`, `Document` | A file the model provider fetches. |
+| `image.data(base64, media_type)`, `document.data(base64, media_type)` | `Image`, `Document` | The content itself. Fails the run if it is not base64 or the media type is not one the type can have. |
 
 ## Recoverable failures and reviews
 
@@ -1136,7 +1196,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E067 | An agent written in host code (`= python "m:f"`); reserved, not part of language 1. |
 | E068 | A flow that returns a value can reach its end without `return` or `fail`. |
 | E069 | An `if` condition is not a `Bool`. |
-| E070 | An `import` names a file that does not exist, or is not a relative path to a `.gmd` file; or an agent's `file "path"` names a prompt file that does not exist, is not UTF-8, is a `.gmd` file, or is not a relative path. |
+| E070 | An `import` names a file that does not exist, or is not a relative path to a `.gmd` file, or imports `as` a name that has dots, names built-in functions or is used by another import of the same file; or an agent's `file "path"` names a prompt file that does not exist, is not UTF-8, is a `.gmd` file, or is not a relative path. |
 | E071 | `try` in front of something it has nothing to catch in, such as `list.len`, `human.review` or building a variant (`rejected("x")`). |
 | E072 | An operand of `and`, `or` or `not` is not a `Bool`. |
 | E073 | `<`, `<=`, `>` or `>=` on values that are not both `Int` or both `Float`. |

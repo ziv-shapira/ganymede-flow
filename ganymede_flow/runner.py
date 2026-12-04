@@ -12,6 +12,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
+from . import telemetry
 from .budget import BudgetMeter
 from .effects import NO_EDIT, LiveEffects
 from .host import HostSettings, make_bridge
@@ -304,16 +305,24 @@ def execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, o
     inner.interp = interp                   # runs flows an agent calls as tools
     run = journal.get_run(run_id) or {}
     fx.thread = run.get("thread")
+    resumed = bool(journal.steps(run_id))
     journal.set_status(run_id, "running")
+    spans = telemetry.attach(tracer)            # OpenTelemetry spans from the run's events, when configured
+    tracer.run_started(run_id, flow.name, resumed)
     with _RUNNING_LOCK:
         _RUNNING[run_id] = inner
     try:
-        outcome = _execute(journal, run_id, interp, inner, fx, run, flow, args)
+        try:
+            outcome = _execute(journal, run_id, interp, inner, fx, run, flow, args)
+        finally:
+            with _RUNNING_LOCK:
+                _RUNNING.pop(run_id, None)
+        if outcome.status != "cancelled" and journal.is_cancelled(run_id):     # cancelled while it ran
+            outcome = Outcome(run_id, "cancelled", EXIT_CANCELLED, message="run was cancelled", replayed=fx.replayed)
+        tracer.run_finished(outcome.status, outcome.result, outcome.message)
     finally:
-        with _RUNNING_LOCK:
-            _RUNNING.pop(run_id, None)
-    if outcome.status != "cancelled" and journal.is_cancelled(run_id):     # cancelled while it ran
-        return Outcome(run_id, "cancelled", EXIT_CANCELLED, message="run was cancelled", replayed=fx.replayed)
+        if spans is not None:
+            spans.detach()
     return outcome
 
 

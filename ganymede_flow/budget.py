@@ -275,6 +275,16 @@ class BudgetMeter:
 
 
 def estimate_input_tokens(system: str, messages: list) -> int:
-    """A deliberately pessimistic token count (characters / 3) used only for the pre-call worst case."""
+    """A deliberately pessimistic token count (characters / 3) used only for the pre-call worst case. Images and
+    documents count as media.tokens_of says, not by the length of their base64."""
     import json
-    return int(math.ceil((len(system) + len(json.dumps(messages, ensure_ascii=False))) / 3))
+
+    from .media import is_media_block, tokens_of
+    extra, plain = 0, []
+    for m in messages:
+        content = m.get("content") if isinstance(m, dict) else None
+        if isinstance(content, list) and any(map(is_media_block, content)):
+            extra += sum(tokens_of(b) for b in content if is_media_block(b))
+            m = {**m, "content": [b for b in content if not is_media_block(b)]}
+        plain.append(m)
+    return extra + int(math.ceil((len(system) + len(json.dumps(plain, ensure_ascii=False))) / 3))

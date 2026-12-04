@@ -11,6 +11,10 @@
 
     reply = ganymede_flow.run("my-app", "triage", "I was charged twice!", auto_approve=True)   # one call, value or raise
 
+    for event in app.stream("triage", "I was charged twice!"):      # the run's events as they happen
+        if event["type"] == "text":
+            print(event["text"], end="")                         # the model's text, as it is written
+
 Nothing here prompts on the console or prints unless you pass `trace=True`; a run that needs a person comes
 back `suspended` and you decide when to resume it. Runs are journaled exactly like CLI runs (in the project's
 journal by default), so `gmd runs`, `gmd show` and `gmd serve` see them too.
@@ -21,10 +25,12 @@ import copy
 import difflib
 import json
 import os
+import queue
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Callable, Iterator, Optional, Union
 
 from . import nodes as N
 from .checker import Checker
@@ -43,7 +49,7 @@ from .parser import parse
 def _parse(source: str):
     # looked up on each call, so tests can substitute `api.parse`
     return parse(source)
-from .project import Manifest, discover
+from .project import Manifest, discover, journal_location
 from .providers import MockProvider, build_provider
 from .testing import FlowFailed, FlowTester, TestResult  # noqa: F401  (public: ganymede_flow.TestResult, ...)
 from .errors import MockError  # noqa: F401  (public: ganymede_flow.MockError)
@@ -112,6 +118,9 @@ class Project:
 
     Model access, in order: `provider` (any object with the provider interface), `mock` (a dict or the path of
     a JSON script, as for --mock), `api_key`, else the ANTHROPIC_API_KEY environment variable.
+
+    Journal: `journal` (a file, ":memory:", or a postgresql:// URL), else the GANYMEDE_JOURNAL environment variable,
+    else `journal` in ganymede.toml, else .ganymede/journal.db.
     """
 
     def __init__(self, path: Union[str, os.PathLike] = ".", *, api_key: Optional[str] = None, provider=None,
@@ -127,11 +136,8 @@ class Project:
         self._api_key, self._provider, self._model = api_key, provider, model
         self._mock = self._load_mock(mock)
         self._trace = trace
-        if journal is None:
-            jp = (self.manifest.journal_path() if self.manifest and self.manifest.journal_path()
-                  else self.root / DEFAULT_JOURNAL)
-        else:
-            jp = journal if str(journal) == ":memory:" else Path(journal)
+        # journal=, else GANYMEDE_JOURNAL, else ganymede.toml, else the default; a postgresql:// URL stays a string
+        jp = journal_location(journal, self.manifest, self.root / DEFAULT_JOURNAL)
         env = self.manifest.journal_key_env if self.manifest else DEFAULT_KEY_ENV
         self.journal = Journal(jp, os.environ.get(env) or None, env)    # encrypted when that variable is set
         self._files: dict = {}
@@ -247,12 +253,13 @@ class Project:
             raise GanymedeUsageError("no model access: pass api_key=, provider= or mock=, or set ANTHROPIC_API_KEY")
         return provider
 
-    def _tracer(self) -> Tracer:
+    def _tracer(self, on_event=None) -> Tracer:
+        listeners = [on_event] if on_event is not None else []
         if self._trace is True:
-            return Tracer(stream=sys.stderr)
+            return Tracer(stream=sys.stderr, listeners=listeners)
         if self._trace:
-            return Tracer(stream=self._trace)                    # a file-like object to write the trace to
-        return Tracer(enabled=False)
+            return Tracer(stream=self._trace, listeners=listeners)   # a file-like object to write the trace to
+        return Tracer(enabled=False, listeners=listeners)
 
     def _opts(self, **extra) -> RunOptions:
         m = self.manifest
@@ -272,13 +279,46 @@ class Project:
         a = awaiting(self.journal, run_id)
         return None if a is None else {k: to_jsonable(v) for k, v in a.items() if k != "type"}
 
+    def stream(self, flow: str, *args, **kwargs) -> Iterator[dict]:
+        """Start a run like `run()`, and yield its events as they happen (docs/streaming.md): plain dicts with a
+        "type", ending with {"type": "finished", "status", "result", "message"}. Each agent's text arrives in
+        pieces ({"type": "text", "agent", "text"}) as the model writes it. A problem `run()` would raise before
+        the run starts is raised from the first `next()`. Stopping early does not stop the run: it goes on in
+        the background, as it would after `run()`."""
+        events: queue.Queue = queue.Queue()
+        end = object()
+        failure: list = []
+
+        def work():
+            try:
+                self.run(flow, *args, on_event=events.put, **kwargs)
+            except BaseException as e:          # noqa: BLE001 - handed to the caller below
+                failure.append(e)
+            finally:
+                events.put(end)
+
+        worker = threading.Thread(target=work, daemon=True, name=f"ganymede-run-{flow}")
+        worker.start()
+        while True:
+            ev = events.get()
+            if ev is end:
+                break
+            yield ev
+        worker.join()
+        if failure:
+            raise failure[0]
+
     def run(self, flow: str, *args, file: Optional[str] = None, auto_approve: bool = False,
-            thread: Optional[str] = None, **kwargs) -> RunResult:
+            thread: Optional[str] = None, on_event: Optional[Callable[[dict], None]] = None,
+            **kwargs) -> RunResult:
         """Start a run and carry it as far as it goes: to a result, a failure, or a pause for a person.
 
         `thread="..."` starts it in a thread: agents with `memory N per thread` remember what they were asked and
         answered in earlier runs with the same thread id (a user or conversation id, say). A flow that may call
-        such an agent needs one."""
+        such an agent needs one.
+
+        `on_event=f` calls `f(event)` with each of the run's events as it happens, on the thread that made it
+        (see `stream()` and docs/streaming.md); model text is then streamed from the provider."""
         entry, decl = self._find(flow, file)
         values = self._args(decl, entry.chk, args, kwargs)
         m = self.manifest
@@ -292,12 +332,13 @@ class Project:
             raise GanymedeUsageError(str(e)) from None
         base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
         outcome = start_run(self.journal, entry.chk, decl, values, entry.stored, entry.path, base,
-                            self._provider_now(), self._tracer(), self._opts(auto_yes=auto_approve, thread=thread))
+                            self._provider_now(), self._tracer(on_event),
+                            self._opts(auto_yes=auto_approve, thread=thread))
         return self._result(outcome)
 
     def resume(self, run_id: str, *, approve: Optional[bool] = None, rerun: bool = False,
                by: str = "python", reason: Optional[str] = None, edit: Any = NO_EDIT,
-               answer: Any = NO_EDIT) -> RunResult:
+               answer: Any = NO_EDIT, on_event: Optional[Callable[[dict], None]] = None) -> RunResult:
         """Continue a run: answer its pending approval (approve=True/False, with an optional `reason` for a
         rejection, which `human.review` hands to the flow), or retry one that errored.
 
@@ -314,7 +355,7 @@ class Project:
             raise GanymedeUsageError("edit= approves the review with a changed value; it cannot go with approve=False")
         try:
             outcome = resume_run(self.journal, run_id, lambda source: self._stored(run), self._provider_now(),
-                                 self._tracer(),
+                                 self._tracer(on_event),
                                  self._opts(decision=approve, decision_source=f"api:{by}", rerun=rerun, reason=reason,
                                             edit=to_jsonable(edit) if edit is not NO_EDIT else NO_EDIT,
                                             answer=to_jsonable(answer) if answer is not NO_EDIT else NO_EDIT))

@@ -3,7 +3,8 @@ helpers"). A map is a dict with Text keys, in the order they were first added.
 
 Nothing here is journaled, calls out or can be mocked: a helper gives the same answer for the same arguments, so
 a replay recomputes it. The checker types each call (checker.Checker.helper_call); this module runs them. They
-never fail for a value of the right type, except that an Int result must fit in 64 bits (as for arithmetic).
+never fail for a value of the right type, except that an Int result must fit in 64 bits (as for arithmetic), and
+`image.data` / `document.data` need base64 and a media type an image or document can have (media.py).
 `text.of`, `list.len`, `list.append` and `list.contains` came first and live with the checker and interpreter.
 """
 from __future__ import annotations
@@ -12,6 +13,7 @@ import math
 import re
 from typing import Any
 
+from . import media
 from .values import Variant
 
 INT_MIN, INT_MAX = -(2 ** 63), 2 ** 63 - 1
@@ -28,6 +30,7 @@ HELPERS = {
     "math.to_float": 1,
     "map.get": 2, "map.get_or": 3, "map.has": 2, "map.set": 3, "map.remove": 2,
     "map.keys": 1, "map.values": 1, "map.len": 1,
+    **media.HELPERS,                 # `image.file(p)`, `document.url(u)`, ...: build an Image or a Document
 }
 
 _INT = re.compile(r"[+-]?[0-9]+")
@@ -134,4 +137,6 @@ def call(name: str, args: list, *, as_float: bool = False) -> Any:
     ValueError only for an Int result outside 64 bits."""
     if name == "list.sum":
         return _sum(args[0], as_float)
+    if name in media.HELPERS:
+        return media.run_helper(name, args)
     return _IMPL[name](*args)

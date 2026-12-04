@@ -55,8 +55,9 @@ token:
 | `GET /health` | none | `200` |
 | `GET /flows` | admin | `200` |
 | `GET /runs` | admin | `200` |
-| `POST /runs` | admin | `202`, or `200` for a repeated `Idempotency-Key` |
+| `POST /runs` | admin | `202`, or `200` for a repeated `Idempotency-Key` or with `"stream": true` |
 | `GET /runs/{run_id}` | admin, approver | `200` |
+| `GET /runs/{run_id}/stream` | admin | `200`, [server-sent events](#get-runsrun_idstream) |
 | `POST /runs/{run_id}/approve` | admin, approver | `202` |
 | `POST /runs/{run_id}/resume` | admin | `202` |
 | `POST /runs/{run_id}/answer` | admin, approver | `202` |
@@ -124,6 +125,9 @@ is clamped to 1–500.
   `"duplicate": true` instead of starting another.
 - The response is a [run summary](#run-summary) with status `queued`. The run continues in the background;
   poll `GET /runs/{run_id}` to follow it.
+- With `"stream": true`, the response is instead the run's [events](#get-runsrun_idstream) as they happen,
+  from the first, ending with `finished`. A repeated `Idempotency-Key` streams the run it started. Anything
+  but `true` or `false` is `400 bad_request`.
 
 ### `GET /runs/{run_id}`
 
@@ -138,6 +142,32 @@ For the admin, a [run summary](#run-summary) plus its steps (for the approver, s
 that step. `error` is set only for steps with status `error`, `breach` or `caught` (a failure a `try` turned
 into a value).
 
+### `GET /runs/{run_id}/stream`
+
+The run's events from now on, as [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
+(`Content-Type: text/event-stream`). Each event is one `event:` line naming its type and one `data:` line holding
+it as JSON:
+
+```text
+event: agent_start
+data: {"type": "agent_start", "run_id": "run_1a2b3c4d", "agent": "classify", "model": "claude-sonnet-5-5"}
+
+event: text
+data: {"type": "text", "run_id": "run_1a2b3c4d", "agent": "classify", "text": "Billing"}
+
+event: finished
+data: {"type": "finished", "run_id": "run_1a2b3c4d", "status": "done", "result": "billing", "message": ""}
+```
+
+- The event types and their fields are listed in [streaming.md](streaming.md#events). `text` carries the
+  model's words as they are generated.
+- The stream ends after `finished`, whose `status` is the run's: `done`, `suspended`, `failed`, `error`,
+  `cancelled` and so on. A run that is not being worked on when the stream is opened (finished, or waiting for
+  an approval) gets its `finished` event at once. A resumed run is a new stream.
+- A comment line (`: keep-alive`) is sent every 15 seconds when nothing else is, so proxies do not close a quiet
+  stream. Proxies that buffer (nginx) are told not to with `X-Accel-Buffering: no`.
+- Events are not stored: open the stream before the part you want to see, or start the run with
+  `POST /runs` and `"stream": true` to miss nothing. Closing the connection does not stop the run.
 ### `POST /runs/{run_id}/approve`
 
 ```json

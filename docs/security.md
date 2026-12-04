@@ -83,6 +83,18 @@ what it says. But each is a place where a stronger guarantee could be wrongly as
    its owner can read it. On Windows it takes the project folder's permissions, as the journal does. Set the
    variable to choose your own token.
 9. **There is no TLS, rate limiting or CORS.** Use a reverse proxy for anything exposed.
+10. **Images and documents are read by the engine, not by a tool.** An agent given an `Image` or `Document`
+    with a `path` reads that file itself, so the agent must hold `fs.read` for it (a scoped grant must cover the
+    path, and a symbolic link that leads outside the scope is refused). The file's bytes then go to the model
+    provider, as a prompt's text does. A `url` is passed to the provider, which fetches it: Ganymede does not
+    check the host, since no request is made from your machine.
+11. **The event stream shows what the model writes.** `GET /runs/{run_id}/stream` sends each agent's text as it
+    is generated, before it is checked, so it needs the admin token; the approver token cannot open it.
+    OpenTelemetry traces carry no prompts or answers, only names, counts and times, plus the first 500
+    characters of a failed run's message ([observability.md](observability.md)).
+12. **A PostgreSQL journal is as sensitive as the file.** Anyone with the database user's rights can read and
+    change what the journal holds, and the same encryption key protects it the same way. Give that user rights
+    only on the journal's schema, and keep its password out of the URL (`PGPASSWORD`, `~/.pgpass`).
 
 ## Review of 2026-12-03
 

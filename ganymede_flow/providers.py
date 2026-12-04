@@ -10,13 +10,15 @@ another API translates on the way in and out.
 
 Optional keywords of `complete()`, passed only when an agent sets them, so a provider written for an older
 version keeps working: `temperature`, `thinking` (tokens of extended thinking) and `cache` (mark the stable
-prefix of the request for the provider's prompt cache).
+prefix of the request for the provider's prompt cache), and `on_text` (called with each piece of the reply's
+text as it is generated: the request is then streamed; only passed when someone listens to the run's events).
 """
 from __future__ import annotations
 
 import copy
 import json
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -81,6 +83,137 @@ def _post(url: str, body: dict, headers: dict, timeout: float, retries: int, wha
     raise ProviderError("no response from provider")
 
 
+def _open(url: str, body: dict, headers: dict, timeout: float, retries: int, what: str):
+    """POST and return the open response, retrying as _post does: a streamed request is retried only until it is
+    answered, never once its stream has begun."""
+    data = json.dumps(body).encode("utf-8")
+    for attempt in range(retries):
+        req = urllib.request.Request(url, data=data, method="POST",
+                                     headers={"content-type": "application/json", "accept": "text/event-stream",
+                                              **headers})
+        try:
+            return urllib.request.urlopen(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")
+            if e.code in RETRY_STATUS and attempt < retries - 1:
+                time.sleep(2 ** attempt)
+                continue
+            raise ProviderError(f"{what} {e.code}: {_api_message(detail)}") from None
+        except urllib.error.URLError as e:
+            if attempt < retries - 1:
+                time.sleep(2 ** attempt)
+                continue
+            raise ProviderError(f"network error: {e.reason}") from None
+    raise ProviderError("no response from provider")
+
+
+def sse_events(lines):
+    """The `data:` payloads of a server-sent-events stream, each read as JSON (a "[DONE]" ends it)."""
+    data: list = []
+    for raw in lines:
+        line = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+        line = line.rstrip("\r\n")
+        if line.startswith("data:"):
+            data.append(line[5:].removeprefix(" "))
+        elif line == "" and data:
+            text, data = "\n".join(data), []
+            if text.strip() == "[DONE]":
+                return
+            try:
+                yield json.loads(text)
+            except ValueError:
+                continue
+    if data and "\n".join(data).strip() != "[DONE]":
+        try:
+            yield json.loads("\n".join(data))
+        except ValueError:
+            pass
+
+
+def _stream(url, body, headers, timeout, retries, what):
+    resp = _open(url, body, headers, timeout, retries, what)
+    try:
+        yield from sse_events(resp)
+    except (OSError, urllib.error.URLError) as e:
+        raise ProviderError(f"network error while streaming: {getattr(e, 'reason', e)}") from None
+    finally:
+        resp.close()
+
+
+def collect_anthropic(events, on_text) -> dict:
+    """A streamed Messages API reply put back together as the payload a plain request returns."""
+    blocks: dict = {}
+    usage: dict = {}
+    stop = "end_turn"
+    for ev in events:
+        t = ev.get("type")
+        if t == "message_start":
+            usage.update((ev.get("message") or {}).get("usage") or {})
+        elif t == "content_block_start":
+            b = dict(ev.get("content_block") or {})
+            if b.get("type") == "tool_use":
+                b["_json"] = ""
+            blocks[ev.get("index", len(blocks))] = b
+        elif t == "content_block_delta":
+            b, d = blocks.setdefault(ev.get("index", 0), {"type": "text", "text": ""}), ev.get("delta") or {}
+            dt = d.get("type")
+            if dt == "text_delta":
+                b["text"] = b.get("text", "") + d.get("text", "")
+                if on_text is not None and d.get("text"):
+                    on_text(d["text"])
+            elif dt == "input_json_delta":
+                b["_json"] = b.get("_json", "") + d.get("partial_json", "")
+            elif dt == "thinking_delta":
+                b["thinking"] = b.get("thinking", "") + d.get("thinking", "")
+            elif dt == "signature_delta":
+                b["signature"] = b.get("signature", "") + d.get("signature", "")
+        elif t == "message_delta":
+            stop = (ev.get("delta") or {}).get("stop_reason") or stop
+            usage.update({k: v for k, v in (ev.get("usage") or {}).items() if v is not None})
+        elif t == "error":
+            err = ev.get("error") or {}
+            raise ProviderError(f"Anthropic API stream error: {err.get('message') or err}")
+    content = []
+    for _, b in sorted(blocks.items()):
+        if b.get("type") == "tool_use":
+            raw = b.pop("_json", "")
+            try:
+                b["input"] = json.loads(raw) if raw else (b.get("input") or {})
+            except ValueError:
+                b["input"] = {}
+        content.append(b)
+    return {"content": content, "usage": usage, "stop_reason": stop}
+
+
+def collect_openai(events, on_text) -> dict:
+    """A streamed chat completions reply put back together as the payload a plain request returns."""
+    text, calls, finish, usage, seen = [], {}, None, None, False
+    for ev in events:
+        if ev.get("usage"):
+            usage = ev["usage"]
+        for ch in ev.get("choices") or []:
+            seen = True
+            d = ch.get("delta") or {}
+            if d.get("content"):
+                text.append(d["content"])
+                if on_text is not None:
+                    on_text(d["content"])
+            for tc in d.get("tool_calls") or []:
+                c = calls.setdefault(tc.get("index", 0), {"id": "", "type": "function",
+                                                          "function": {"name": "", "arguments": ""}})
+                c["id"] = tc.get("id") or c["id"]
+                fn = tc.get("function") or {}
+                c["function"]["name"] += fn.get("name") or ""
+                c["function"]["arguments"] += fn.get("arguments") or ""
+            finish = ch.get("finish_reason") or finish
+    if not seen:
+        return {"choices": [], "usage": usage}
+    msg = {"content": "".join(text) or None}
+    if calls:
+        msg["tool_calls"] = [c for _, c in sorted(calls.items())]
+    return {"choices": [{"message": msg, "finish_reason": finish}], "usage": usage or {}}
+
+
 def _api_message(detail: str) -> str:
     try:
         err = json.loads(detail)["error"]
@@ -96,7 +229,7 @@ class AnthropicProvider:
         self.api_key, self.url, self.timeout, self.retries = api_key, url, timeout, retries
 
     def complete(self, *, model, system, messages, tools=None, max_tokens=4096, label="",
-                 temperature=None, thinking=None, cache=False) -> ModelTurn:
+                 temperature=None, thinking=None, cache=False, on_text=None) -> ModelTurn:
         model = model.removeprefix("anthropic:")
         body = {"model": model, "max_tokens": max_tokens, "messages": messages,
                 "system": [{"type": "text", "text": system}] if cache else system}
@@ -109,6 +242,10 @@ class AnthropicProvider:
         if cache:
             _mark_cache(body)
         headers = {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}
+        if on_text is not None:                  # someone watches the run: stream the reply as it is written
+            body["stream"] = True
+            events = _stream(self.url, body, headers, self.timeout, self.retries, "Anthropic API")
+            return _parse(collect_anthropic(events, on_text))
         return _parse(_post(self.url, body, headers, self.timeout, self.retries, "Anthropic API"))
 
 
@@ -158,7 +295,7 @@ class OpenAIProvider:
             timeout, retries
 
     def complete(self, *, model, system, messages, tools=None, max_tokens=4096, label="",
-                 temperature=None, thinking=None, cache=False) -> ModelTurn:
+                 temperature=None, thinking=None, cache=False, on_text=None) -> ModelTurn:
         if thinking:
             raise ProviderError(f"agent `{label}` sets `thinking`, which the OpenAI-compatible provider does not "
                                 f"support; remove it or use an Anthropic model")
@@ -168,8 +305,12 @@ class OpenAIProvider:
                                                                "parameters": t["input_schema"]}} for t in tools]
         if temperature is not None:
             body["temperature"] = temperature
-        payload = _post(self.url, body, {"authorization": f"Bearer {self.api_key}"}, self.timeout, self.retries,
-                        "OpenAI-compatible API")
+        headers = {"authorization": f"Bearer {self.api_key}"}
+        if on_text is not None:
+            body["stream"], body["stream_options"] = True, {"include_usage": True}
+            events = _stream(self.url, body, headers, self.timeout, self.retries, "OpenAI-compatible API")
+            return parse_openai(collect_openai(events, on_text))
+        payload = _post(self.url, body, headers, self.timeout, self.retries, "OpenAI-compatible API")
         return parse_openai(payload)
 
 
@@ -191,7 +332,7 @@ def to_openai_messages(system: str, messages: list) -> list:
                 msg["tool_calls"] = calls
             out.append(msg)
             continue
-        texts = []
+        texts, parts = [], []
         for b in content:
             if b.get("type") == "tool_result":
                 c = b.get("content", "")
@@ -199,9 +340,29 @@ def to_openai_messages(system: str, messages: list) -> list:
                             "content": c if isinstance(c, str) else json.dumps(c)})
             elif b.get("type") == "text":
                 texts.append(b["text"])
-        if texts:
+                parts.append({"type": "text", "text": b["text"]})
+            elif b.get("type") in ("image", "document"):
+                parts.append(_openai_part(b))
+        if len(parts) > len(texts):                     # images or documents: content parts, in order
+            out.append({"role": "user", "content": parts})
+        elif texts:
             out.append({"role": "user", "content": "".join(texts)})
     return out
+
+
+def _openai_part(b: dict) -> dict:
+    """An image or document block (media.py) as a chat completions content part."""
+    src = b.get("source") or {}
+    if src.get("type") == "text":
+        return {"type": "text", "text": src.get("data", "")}
+    if b["type"] == "image":
+        url = src["url"] if src.get("type") == "url" else f"data:{src['media_type']};base64,{src['data']}"
+        return {"type": "image_url", "image_url": {"url": url}}
+    if src.get("type") == "url":
+        raise ProviderError("the OpenAI-compatible provider cannot take a document by `url`; pass its `path` or "
+                            "`data` instead")
+    return {"type": "file", "file": {"filename": "document.pdf",
+                                     "file_data": f"data:{src['media_type']};base64,{src['data']}"}}
 
 
 def parse_openai(payload: dict) -> ModelTurn:
@@ -336,7 +497,14 @@ class MockProvider:
                 queue.pop(0)
 
     def complete(self, *, model, system, messages, tools=None, max_tokens=4096, label="", arguments=None,
-                 **options) -> ModelTurn:
+                 on_text=None, **options) -> ModelTurn:
+        turn = self._complete(model, system, messages, tools, max_tokens, label, arguments, options)
+        if on_text is not None and turn.text:        # streamed a word at a time, as a real model would
+            for piece in re.findall(r"\S+\s*|\s+", turn.text):
+                on_text(piece)
+        return turn
+
+    def _complete(self, model, system, messages, tools, max_tokens, label, arguments, options) -> ModelTurn:
         with self._lock:
             self.calls.append({"label": label, "model": model, "system": system, "tools": tools,
                                "max_tokens": max_tokens, "options": dict(options), "arguments": arguments,

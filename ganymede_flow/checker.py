@@ -60,6 +60,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
+from . import media
 from . import nodes as N
 from . import prompts as templates
 from .agentsettings import parse_settings
@@ -147,8 +148,9 @@ is_list, is_map = N.is_list, N.is_map
 
 
 def is_type_name(name: str) -> bool:
-    """Types start with a capital letter (`Text`, `Ticket`); variants with a lowercase one (`urgent`)."""
-    return name[:1].isupper()
+    """Types start with a capital letter (`Text`, `Ticket`); variants with a lowercase one (`urgent`). A type from
+    an import with `as` is written `gh.Issue`: its last part decides."""
+    return name.rsplit(".", 1)[-1][:1].isupper()
 
 
 @dataclass
@@ -254,6 +256,8 @@ class Checker:
     def collect(self):
         self.types["Error"] = ERROR_TYPE
         self.known.add("Error")
+        self.types[media.IMAGE], self.types[media.DOCUMENT] = media.IMAGE_TYPE, media.DOCUMENT_TYPE
+        self.known.update(media.MEDIA)
         self.variants.update(ERROR_KINDS)
         self.variants.update(("approved", "timed_out", "not_a_number", "none"))
         self.known.add("none")
@@ -273,7 +277,7 @@ class Checker:
                     self.err("E003", "`Error` is built in and cannot be declared", d.pos, len(d.name),
                              help="choose another name; `Error` is what `try` gives back when a call fails")
                     continue
-                if d.name in PRIMITIVES:
+                if d.name in PRIMITIVES or d.name in media.MEDIA:
                     self.err("E003", f"`{d.name}` is a built-in type and cannot be declared", d.pos, len(d.name),
                              help="choose another name")
                     continue
@@ -1842,6 +1846,10 @@ class Checker:
             return None
 
         group = name.split(".")[0]
+        if group in ("image", "document"):           # `image.file(p)`, `document.data(b64, "application/pdf")`
+            for i in range(arity):
+                want(i, TEXT)
+            return frozenset({media.IMAGE if group == "image" else media.DOCUMENT})
         if group == "map":
             if ts[0] is not None and (not ts[0] or not all(map(is_map, ts[0]))):
                 bad(0, "a map", "write one as `[\"key\": value]`, or `[:]` for an empty one")

@@ -30,7 +30,7 @@ from ganymede_flow.modules import compile_text
 from ganymede_flow.stdlib import HELPERS
 from ganymede_flow.parser import GanymedeSyntaxError, MissingDependency  # noqa: F401  (re-exported for tests)
 
-KEYWORDS = ["import", "type", "caps", "tool", "agent", "flow", "needs", "uses", "tools", "model", "within", "grants",
+KEYWORDS = ["import", "as", "type", "caps", "tool", "agent", "flow", "needs", "uses", "tools", "model", "within", "grants",
             "idempotent", "let", "mut", "if", "else", "match", "loop", "for", "in", "max", "par", "on_exceed",
             "return", "fail", "await", "effect", "true", "false", "python", "ts", "mcp",
             "and", "or", "not", "try", "with", "break", "matching", "min", "memory", "per", "thread", "event", "state", "approval",

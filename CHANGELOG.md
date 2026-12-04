@@ -16,15 +16,38 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 ## 0.15.0 - unreleased
 
 New in language version 1, with nothing removed: a program that checked clean before still does and means the
-same, except that `per`, `thread`, `event`, `state`, `approval`, `test`, `mock`, `real` and `expect` are now keywords, so a `.gmd`
+same, except that `per`, `thread`, `event`, `state`, `approval`, `test`, `mock`, `real`, `expect` and `as` are now keywords, so a `.gmd`
 file that uses any of them as a name must rename it, and a prompt that contains `{{` or a template tag
 (`{end}`, `{else}`, `{for x in y}`, `{if x}`) as plain text now reads it differently (see prompts below). **The journal format is now 4**: an older journal is upgraded the first time this version
 opens it, after a copy is saved as `journal.db.format<N>.bak`, and an older `gmd` cannot open it afterwards.
 Runs started before resume as they were. The HTTP API (1) is unchanged; its additions are optional, and a run's
 `status` may now also be `cancelled`. In the Python API, a custom
 `provider=` keeps working; it is offered new optional keywords only if its `complete()` accepts them. The Python
-API adds `Project.test()`, `Project.eval()`, `TestResult` and `EvalResult`.
+API adds `Project.test()`, `Project.eval()`, `Project.stream()`, `on_event=` on `run()` and `resume()`,
+`TestResult` and `EvalResult`.
 
+- **Import a file under a name**: `import "lib/github.gmd" as gh` keeps that file's names apart from yours:
+  you write `gh.search(q)`, `gh.Issue`, `tools [gh.search]`, so two libraries can both have a `search`. A plain
+  `import` works as before.
+- **Show agents images and documents**: give an agent a parameter of the new built-in type `Image` or
+  `Document` (or a list of them) and the model sees the picture or the PDF, not a file name. Make one with
+  `image.file("photos/cat.png")`, `image.url(...)`, `document.file(...)` and so on, or pass
+  `{"path": "..."}` as input. Reading a file needs `fs.read` in the agent's `uses`. `Image`, `Document`,
+  `image.` and `document.` are new built-in names.
+- **Watch a run as it happens**: `gmd run ... --stream` prints the run's events as JSON lines (each agent call,
+  the model's words as it writes them, each tool call, and how the run ended). `gmd serve` streams them as
+  server-sent events from `GET /runs/{id}/stream`, or from `POST /runs` with `"stream": true`, and Python has
+  `for event in app.stream(flow, ...)`. See [docs/streaming.md](docs/streaming.md).
+- **OpenTelemetry traces**: set `OTEL_EXPORTER_OTLP_ENDPOINT` and every run is sent to your collector (Jaeger,
+  Tempo, Honeycomb, ...) as a trace with a span per agent and tool call, token counts included. Nothing to
+  install, and no prompts or answers are sent. See [docs/observability.md](docs/observability.md).
+- **Keep the journal in PostgreSQL**: `pip install "ganymede-flow[postgres]"`, then set
+  `GANYMEDE_JOURNAL=postgresql://...` (or `journal = "postgresql://..."` in `ganymede.toml`, or `--journal`).
+  Several `gmd serve` processes, on several machines, can share it. Everything works as with the SQLite file,
+  encryption included; `gmd doctor` checks the connection. A password in the URL is never shown. See
+  [docs/journal.md](docs/journal.md#a-journal-in-postgresql).
+- `GANYMEDE_JOURNAL` names the journal (a file or a URL) ahead of `ganymede.toml`.
+- Fixed: with `--yes`, the trace line of an agent's tool call that needs approval showed `â†’` instead of an arrow.
 - **Approve an agent's risky tool calls**: mark a tool `approval` (`needs [net] approval = python
   "billing:refund"`) and each call an agent's model makes to it waits for a person, who sees the agent, the
   tool and the arguments, and approves or rejects as for `human.approve` (at the terminal, `gmd resume

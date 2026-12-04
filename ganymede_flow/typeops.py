@@ -17,6 +17,7 @@ import json
 import re
 from typing import Any, Optional
 
+from . import media
 from . import nodes as N
 from .values import Variant, short
 
@@ -523,6 +524,10 @@ class TypeEnv:
                         continue
                     raise ValidationError(f"{path}: missing field `{f}` of {name}")
                 out[f] = self.validate(tx, raw[f], f"{path}.{f}", depth + 1)
+            if name in media.MEDIA and self.types.get(name) is media.TYPES[name]:
+                why = media.problem(name, out)
+                if why is not None:
+                    raise ValidationError(f"{path}: {why}")
             return out
         return self.validate(d.variants, raw, path, depth + 1)
 

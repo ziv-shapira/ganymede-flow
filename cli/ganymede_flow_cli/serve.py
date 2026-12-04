@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import json
 import os
+import queue
 import sys
 import threading
 import time
@@ -108,6 +109,46 @@ class Service:
         self._idle = threading.Condition(self._lock)
         self._pool = ThreadPoolExecutor(max_workers=self.cfg.max_concurrent_runs, thread_name_prefix="flow-run")
         self._hooks = {h.name: h for h in self.cfg.hooks}
+        self._watchers: dict = {}           # run id -> queues of clients streaming its events (GET /runs/{id}/stream)
+
+    # ---------------------------------------------------------------- streaming a run's events
+    def watch(self, run_id: str, events: Optional[queue.Queue] = None) -> queue.Queue:
+        """A queue that gets the run's events from now on (see ganymede_flow/trace.py), ending with its
+        `finished` event. A run that is not being worked on gets one `finished` event at once, from the journal."""
+        events = events if events is not None else queue.Queue()
+        with self._lock:
+            run = self.journal.get_run(run_id)
+            if run is None:
+                raise ServiceError(404, "unknown_run", f"no run `{run_id}`")
+            if run_id in self._active or run["status"] in ("queued", "running"):
+                self._watchers.setdefault(run_id, []).append(events)
+                return events
+        events.put(self._finished_event(run_id))
+        return events
+
+    def unwatch(self, run_id: str, events: queue.Queue) -> None:
+        with self._lock:
+            qs = self._watchers.get(run_id, [])
+            if events in qs:
+                qs.remove(events)
+            if not qs:
+                self._watchers.pop(run_id, None)
+
+    def _finished_event(self, run_id: str) -> dict:
+        s = self.summary(run_id)
+        return {"type": "finished", "run_id": run_id, "status": s["status"], "result": s["result"],
+                "message": s["error"] or ""}
+
+    def _publish(self, run_id: str, event: dict) -> None:
+        with self._lock:
+            qs = list(self._watchers.get(run_id, ()))
+            if event.get("type") == "finished":
+                self._watchers.pop(run_id, None)       # the stream ends here; a resumed run is a new stream
+        for q in qs:
+            q.put(event)
+
+    def _tracer(self, run_id: str) -> Tracer:
+        return Tracer(enabled=False, listeners=[lambda event: self._publish(run_id, event)])
 
     # ---------------------------------------------------------------- the flows we serve
     def _scan(self) -> dict:
@@ -198,7 +239,10 @@ class Service:
 
     # ---------------------------------------------------------------- starting runs
     def start(self, flow_name: str, args, *, file: Optional[str] = None, trigger: str = "api",
-              idempotency_key: Optional[str] = None, thread: Optional[str] = None) -> dict:
+              idempotency_key: Optional[str] = None, thread: Optional[str] = None,
+              events: Optional[queue.Queue] = None) -> dict:
+        """Queue a run of a flow. With `events`, that queue gets the run's events from its very first one (it is
+        watching before the run can start)."""
         entry, flow = self._find(flow_name, file)
         values = self.coerce_args(flow, entry.chk, args)
         try:
@@ -214,6 +258,8 @@ class Service:
             if idempotency_key:
                 existing = self.journal.get_key(idempotency_key)
                 if existing:
+                    if events is not None:
+                        self.watch(existing, events)
                     return {**self.summary(existing), "duplicate": True}
             run_id = new_run_id()
             base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
@@ -224,6 +270,8 @@ class Service:
             self.journal.set_status(run_id, "queued")
             if idempotency_key:
                 self.journal.claim_key(idempotency_key, run_id)
+            if events is not None:
+                self._watchers.setdefault(run_id, []).append(events)
             self._submit(run_id, lambda: self._run_new(run_id, entry, flow, values, base))
         return self.summary(run_id)
 
@@ -234,7 +282,7 @@ class Service:
                           **(m.run_limits if m else {}), **extra)
 
     def _run_new(self, run_id, entry, flow, values, base) -> None:
-        execute_run(self.journal, run_id, entry.chk, flow, values, self.provider_factory(), Tracer(enabled=False),
+        execute_run(self.journal, run_id, entry.chk, flow, values, self.provider_factory(), self._tracer(run_id),
                     base, self._opts())
 
     def _loader(self, source: str) -> Checker:
@@ -246,7 +294,7 @@ class Service:
 
     def _run_resume(self, run_id, decision, who, rerun, reason=None, edit=NO_EDIT, answer=NO_EDIT) -> None:
         resume_run(self.journal, run_id, self._loader, self.provider_factory(),
-                   Tracer(enabled=False),
+                   self._tracer(run_id),
                    self._opts(decision=decision, decision_source=who, rerun=rerun, reason=reason, edit=edit,
                               answer=answer))
 
@@ -267,6 +315,13 @@ class Service:
                 with self._idle:
                     self._active.discard(run_id)
                     self._idle.notify_all()
+                    left = run_id in self._watchers          # it stopped without its `finished` event
+                if left:
+                    try:
+                        self._publish(run_id, self._finished_event(run_id))
+                    except Exception:  # noqa: BLE001
+                        self._publish(run_id, {"type": "finished", "run_id": run_id, "status": "error",
+                                               "result": None, "message": "the run stopped unexpectedly"})
         self._pool.submit(job)
 
     # ---------------------------------------------------------------- reading runs

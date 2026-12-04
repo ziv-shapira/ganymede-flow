@@ -12,6 +12,10 @@ with ganymede_flow.load("my-app") as app:
         print(r.awaiting["asking"])
         r = app.resume(r.run_id, approve=True)
     print(r.status, r.result)
+
+    for event in app.stream("triage", "Where is my order?"):   # the same, as it happens
+        if event["type"] == "text":
+            print(event["text"], end="", flush=True)
 ```
 
 ## What is public
@@ -60,7 +64,7 @@ stops for a person and `auto_approve` is false.
 | `api_key` | The Anthropic API key. Defaults to `ANTHROPIC_API_KEY`. Other providers in `ganymede.toml` `[providers]` read their own variables. |
 | `mock` | Scripted model answers instead of a model: a dict, or the path of a JSON file, as for `gmd run --mock`. |
 | `provider` | **Experimental.** An object that answers model calls in place of the built-in provider. Its interface is internal and may change in a minor release. |
-| `journal` | The journal file, or `":memory:"`. Defaults to the project's (`.ganymede/journal.db`). It is encrypted when `GANYMEDE_JOURNAL_KEY` (or the variable `[run] journal_key_env` names) is set; see [journal.md § Encryption](journal.md#encryption). |
+| `journal` | The journal file, `":memory:"`, or a `postgresql://` URL ([journal.md § A journal in PostgreSQL](journal.md#a-journal-in-postgresql)). Defaults to `GANYMEDE_JOURNAL` if it is set, else the project's (`[run] journal`, else `.ganymede/journal.db`). It is encrypted when `GANYMEDE_JOURNAL_KEY` (or the variable `[run] journal_key_env` names) is set; see [journal.md § Encryption](journal.md#encryption). |
 | `model` | A model alias or id that overrides every agent's, like `gmd run --model`. |
 | `trace` | `True` prints progress to stderr; a file-like object receives it instead. Off by default: nothing is printed and nothing prompts. |
 
@@ -76,8 +80,9 @@ that sets `temperature` or `thinking` fails with a provider error on a provider 
 
 | Member | Returns | Meaning |
 |---|---|---|
-| `run(flow, *args, file=None, auto_approve=False, thread=None, **kwargs)` | `RunResult` | Start a run and carry it as far as it goes: a result, a failure, or a pause for a person. Arguments go by position or by name, not both. `thread="..."` starts it in a thread, so agents with `memory N per thread` remember earlier runs of that thread; a flow that may call one needs it (`GanymedeUsageError` otherwise). |
-| `resume(run_id, *, approve=None, rerun=False, by="python", reason=None, edit=..., answer=...)` | `RunResult` | Answer a pending approval or review (`approve=True` / `False`), or continue a run that errored or whose timed wait is over. `reason` explains a rejection: it is recorded, and a `human.review` hands it to the flow. `edit=value` approves a pending `human.review` with a changed value (JSON-shaped: dicts, lists, str, numbers, bool, None); the flow gets `edited(value)`. An edit that does not fit the reviewed value's type raises `GanymedeUsageError` and the run keeps waiting. `answer=value` answers a pending `human.ask` the same way: checked first, so an answer that does not fit raises `GanymedeUsageError` and the run keeps waiting. `rerun=True` re-runs an interrupted, non-idempotent tool call. `by` is recorded as who decided. A cancelled run is not resumed: the result has status `cancelled`. |
+| `run(flow, *args, file=None, auto_approve=False, thread=None, on_event=None, **kwargs)` | `RunResult` | Start a run and carry it as far as it goes: a result, a failure, or a pause for a person. Arguments go by position or by name, not both. `thread="..."` starts it in a thread, so agents with `memory N per thread` remember earlier runs of that thread; a flow that may call one needs it (`GanymedeUsageError` otherwise). `on_event=f` calls `f(event)` with each of the run's [events](streaming.md#events) as it happens, model text included; an `f` that raises is dropped, and the run goes on. |
+| `stream(flow, *args, file=None, auto_approve=False, thread=None, **kwargs)` | iterator of `dict` | Start a run as `run` does, and yield its [events](streaming.md#events) as they happen, ending with `{"type": "finished", ...}`. A problem `run` would raise before the run starts is raised from the first `next()`. Leaving the loop early does not stop the run. |
+| `resume(run_id, *, approve=None, rerun=False, by="python", reason=None, edit=..., answer=..., on_event=None)` | `RunResult` | Answer a pending approval or review (`approve=True` / `False`), or continue a run that errored or whose timed wait is over. `reason` explains a rejection: it is recorded, and a `human.review` hands it to the flow. `edit=value` approves a pending `human.review` with a changed value (JSON-shaped: dicts, lists, str, numbers, bool, None); the flow gets `edited(value)`. An edit that does not fit the reviewed value's type raises `GanymedeUsageError` and the run keeps waiting. `answer=value` answers a pending `human.ask` the same way: checked first, so an answer that does not fit raises `GanymedeUsageError` and the run keeps waiting. `rerun=True` re-runs an interrupted, non-idempotent tool call. `by` is recorded as who decided. A cancelled run is not resumed: the result has status `cancelled`. `on_event` is as for `run`. |
 | `signal(run_id, event, value=None)` | `RunResult` | Send `event` (declared `event NAME: Type` in the run's source) to a run, with a value that fits its type. A run waiting for it in `event.wait` continues now, and the result says how far it got; otherwise the event is kept until the run waits for it, and the result is its current state. `GanymedeUsageError` if the run has ended, does not declare the event, or the value does not fit (then nothing is kept). |
 | `cancel(run_id)` | `RunResult` | Cancel a run for good: a waiting run at once, a running one at its next step (tool workers it runs in this process are stopped at once). `GanymedeUsageError` if it had already ended. |
 | `get(run_id)` | `RunResult` | A run's current state, without running anything. |

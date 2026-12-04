@@ -190,6 +190,8 @@ def _decl(t: Tree):
             return N.TypeDecl(str(c[0]), None, fields, _pos(c[0]), doc, docs, dups)
         return N.TypeDecl(str(c[0]), _union(body), None, _pos(c[0]), doc)
     if k == "import_decl":
+        if len(c) > 1:
+            return N.ImportDecl(_unquote(c[0]), _pos(c[0]), str(c[1]), _pos(c[1]))
         return N.ImportDecl(_unquote(c[0]), _pos(c[0]))
     if k == "caps_decl":
         return N.CapsDecl(str(c[0]), _capspec(c[1]), _pos(c[0]))

@@ -169,6 +169,8 @@ class FlowDecl:
 class ImportDecl:
     path: str                          # as written: relative to the importing file, ending in .gmd
     pos: Pos = NOPOS
+    alias: Optional[str] = None        # `import "lib/github.gmd" as gh`: its names are written `gh.search`
+    alias_pos: Pos = NOPOS
 
 
 @dataclass

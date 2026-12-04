@@ -22,11 +22,11 @@
         { "name": "variable.other.interpolated.ganymede", "match": "\\{[A-Za-z_][\\w.]*\\}" }
       ]
     },
-    { "name": "storage.type.declaration.ganymede", "match": "\\b(import|type|caps|tool|agent|flow|event|state|test|mock)\\b" },
+    { "name": "storage.type.declaration.ganymede", "match": "\\b(import|as|type|caps|tool|agent|flow|event|state|test|mock)\\b" },
     { "name": "keyword.other.clause.ganymede", "match": "\\b(needs|uses|tools|model|within|grants|idempotent|approval|python|ts|mcp|matching|min|memory|per|thread|real)\\b" },
     { "name": "keyword.control.ganymede", "match": "\\b(let|mut|if|else|match|loop|for|in|max|par|on_exceed|return|fail|break|await|effect|try|and|or|not|with|expect)\\b" },
     { "name": "constant.language.boolean.ganymede", "match": "\\b(true|false|none)\\b" },
-    { "name": "support.function.builtin.ganymede", "match": "\\b(human\\.(approve|review|ask)|event\\.wait|time\\.sleep|calls|list\\.(len|append|contains|slice|concat|reverse|sort|unique|sum|min|max)|text\\.(of|len|lower|upper|trim|contains|starts_with|ends_with|replace|split|join|slice|to_int|to_float)|math\\.(min|max|abs|round|floor|ceil|to_float)|map\\.(get_or|get|has|set|remove|keys|values|len))\\b" },
+    { "name": "support.function.builtin.ganymede", "match": "\\b(human\\.(approve|review|ask)|event\\.wait|time\\.sleep|calls|list\\.(len|append|contains|slice|concat|reverse|sort|unique|sum|min|max)|text\\.(of|len|lower|upper|trim|contains|starts_with|ends_with|replace|split|join|slice|to_int|to_float)|math\\.(min|max|abs|round|floor|ceil|to_float)|map\\.(get_or|get|has|set|remove|keys|values|len)|(image|document)\\.(file|url|data))\\b" },
     { "name": "support.type.primitive.ganymede", "match": "\\b(Text|Int|Float|Bool|Unit)\\b" },
     { "name": "constant.numeric.quantity.ganymede", "match": "\\$[0-9]+(\\.[0-9]+)?|\\b[0-9]+(\\.[0-9]+)?(ms|s|min|h|k|m)?\\b" },
     { "name": "entity.name.type.ganymede", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" },

@@ -4,8 +4,11 @@
     GET  /flows                     admin
     GET  /runs?status=&limit=&thread=   admin
     POST /runs                      admin     {"flow": "triage", "args": [...] | {...}, "file": "src/x.gmd"?,
-                                               "thread": "user-42"?}
+                                               "thread": "user-42"?, "stream": true?}
                                               header Idempotency-Key: dedupes client retries
+                                              with "stream": true, the answer is the run's events (as below)
+    GET  /runs/{id}/stream          admin     the run's events from now on, as server-sent events, ending with
+                                              `finished` (at once, for a run that is not being worked on)
     GET  /threads                   admin     threads and what they hold
     GET  /threads/{id}?agent=       admin     what a thread remembers: memory and state
     DELETE /threads/{id}?agent=&state=   admin   forget it, or one agent's memory or one state (its runs stay)
@@ -32,6 +35,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import queue
 import re
 import traceback
 from dataclasses import dataclass
@@ -78,6 +82,16 @@ class Auth:
         return None
 
 
+KEEPALIVE = 15             # seconds between keep-alive comments on a quiet event stream
+
+
+@dataclass
+class _Stream:
+    """What a handler returns to answer with a run's events instead of one JSON body."""
+    run_id: str
+    events: queue.Queue
+
+
 _RUN_ID = r"(run_[0-9a-f]{8})"
 ROUTES = [
     ("GET", re.compile(r"^/health$"), None),
@@ -85,6 +99,7 @@ ROUTES = [
     ("GET", re.compile(r"^/runs$"), {ADMIN}),
     ("POST", re.compile(r"^/runs$"), {ADMIN}),
     ("GET", re.compile(rf"^/runs/{_RUN_ID}$"), {ADMIN, APPROVER}),
+    ("GET", re.compile(rf"^/runs/{_RUN_ID}/stream$"), {ADMIN}),
     ("POST", re.compile(rf"^/runs/{_RUN_ID}/approve$"), {ADMIN, APPROVER}),
     ("POST", re.compile(rf"^/runs/{_RUN_ID}/resume$"), {ADMIN}),
     ("POST", re.compile(rf"^/runs/{_RUN_ID}/answer$"), {ADMIN, APPROVER}),
@@ -162,6 +177,37 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
         def _error(self, status: int, code: str, message: str) -> None:
             self._send(status, {"error": {"code": code, "message": message}})
 
+        def _send_stream(self, stream: "_Stream") -> None:
+            """Server-sent events: `event: <type>` and `data: <the event as JSON>` per event, until the run's
+            `finished` event; a comment every KEEPALIVE seconds keeps proxies from closing a quiet stream. The
+            connection closes after it (no Content-Length)."""
+            self._drain()
+            self.close_connection = True
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Accel-Buffering", "no")         # nginx: pass each event on at once
+            self.send_header("Connection", "close")
+            self.end_headers()
+            try:
+                while True:
+                    try:
+                        event = stream.events.get(timeout=KEEPALIVE)
+                    except queue.Empty:
+                        self.wfile.write(b": keep-alive\n\n")
+                        self.wfile.flush()
+                        continue
+                    data = json.dumps(event, ensure_ascii=False)
+                    self.wfile.write(f"event: {event.get('type')}\ndata: {data}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+                    if event.get("type") == "finished":
+                        return
+            except OSError:                                      # the client went away; the run goes on
+                return
+            finally:
+                service.unwatch(stream.run_id, stream.events)
+
         def _read_body(self) -> bytes:
             if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
                 raise ServiceError(411, "length_required", "chunked bodies are not supported; send Content-Length")
@@ -208,7 +254,10 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
                         if role not in roles:
                             raise ServiceError(403, "forbidden", f"the `{role}` token cannot do this")
                     status, payload = self._handle(method, url, match, role)
-                    self._send(status, payload)
+                    if isinstance(payload, _Stream):
+                        self._send_stream(payload)
+                    else:
+                        self._send(status, payload)
                 except ServiceError as e:
                     self._error(e.status, e.code, e.message)
                 except JournalKeyError as e:            # names the variable to set, never the key
@@ -261,8 +310,15 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
                     raise ServiceError(400, "bad_request", "`file` must be a string")
                 if thread is not None and not isinstance(thread, str):
                     raise ServiceError(400, "bad_thread", "`thread` must be a string")
+                stream = body.get("stream", False)
+                if not isinstance(stream, bool):
+                    raise ServiceError(400, "bad_request", "`stream` must be true or false")
+                events = queue.Queue() if stream else None
                 run = service.start(name, body.get("args", []), file=file, trigger="api",
-                                    idempotency_key=self.headers.get("Idempotency-Key"), thread=thread)
+                                    idempotency_key=self.headers.get("Idempotency-Key"), thread=thread,
+                                    events=events)
+                if stream:                                 # answer with the run's events, from its first one
+                    return 200, _Stream(run["run_id"], events)
                 return (200 if run.get("duplicate") else 202), run
             if path == "/threads":
                 return 200, {"threads": service.threads()}
@@ -316,6 +372,8 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
             if path.endswith("/cancel"):
                 self._json_body()
                 return 200, service.cancel(run_id)
+            if path.endswith("/stream"):
+                return 200, _Stream(run_id, service.watch(run_id))
             if role != ADMIN:                              # the approver sees only what it is asked to approve
                 return 200, service.approver_view(run_id)
             return 200, service.get_run(run_id)

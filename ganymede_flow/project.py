@@ -5,7 +5,7 @@
     language = "1"                      # the language version (docs/language.md); absent means "1"
 
     [run]
-    journal = ".ganymede/journal.db"        # relative to the manifest's directory
+    journal = ".ganymede/journal.db"        # relative to the manifest's directory, or "postgresql://..." (docs/journal.md)
     journal_key_env = "GANYMEDE_JOURNAL_KEY"  # with this variable set, run contents are encrypted (docs/journal.md)
     max_tokens = 4096                   # output tokens allowed per model call
     max_rounds = 8                      # model calls one agent may make
@@ -85,17 +85,20 @@
 """
 from __future__ import annotations
 
+import os
 import re
 import tomllib
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
 
 from .budget import Price, _parse_one, wait_seconds
 from .errors import GanymedeError
+from .journal_pg import is_database_url
 
 MANIFEST_NAME = "ganymede.toml"
+JOURNAL_ENV = "GANYMEDE_JOURNAL"         # names the journal (a path or a postgresql:// URL), ahead of ganymede.toml
 LANGUAGE_VERSIONS = ("1",)               # language versions this engine can check and run (docs/language.md)
 LANGUAGE_DEFAULT = "1"                  # what a project without `language`, or a lone .gmd file, is written in
 RUN_LIMITS = ("max_tokens", "max_rounds", "max_retries", "max_parallel")
@@ -178,12 +181,28 @@ class Manifest:
     def root(self) -> Path:
         return self.path.parent
 
-    def journal_path(self) -> Optional[Path]:
-        return (self.root / self.journal) if self.journal else None
+    def journal_path(self) -> Union[None, str, Path]:
+        """run.journal: a path relative to this file, or a postgresql:// URL as it is."""
+        if not self.journal:
+            return None
+        return self.journal if is_database_url(self.journal) else self.root / self.journal
 
     def host_dirs(self) -> list:
         return [self.root / p for p in self.host_paths]
 
+
+def journal_location(explicit=None, manifest: Optional["Manifest"] = None, default=None, env=None):
+    """Where a command's journal is: `explicit` (--journal, journal=), else the GANYMEDE_JOURNAL variable, else
+    run.journal in ganymede.toml, else `default`. A postgresql:// URL is returned as the string it is; anything else
+    is a Path (`explicit` and the variable are relative to the current folder, run.journal to the manifest)."""
+    env = os.environ if env is None else env
+    for given in (explicit, env.get(JOURNAL_ENV) or None):
+        if given is not None:
+            given = str(given)
+            return given if given == ":memory:" or is_database_url(given) else Path(given)
+    if manifest is not None and manifest.journal_path() is not None:
+        return manifest.journal_path()
+    return default
 
 def find_manifest(start: Path) -> Optional[Path]:
     start = start.resolve()

@@ -14,6 +14,7 @@ from pathlib import Path
 from . import __version__
 from ganymede_flow import __version__ as ENGINE_VERSION
 from ganymede_flow import nodes as N
+from ganymede_flow import telemetry
 from ganymede_flow.budget import fmt_cost
 from ganymede_flow.errors import InvalidEdit
 from ganymede_flow.doctor import (FAIL, Check, check_api_key, check_flow_file, check_host_mode, check_journal, check_lark, check_manifest,
@@ -25,7 +26,8 @@ from ganymede_flow.journal import Journal, JournalFormatError, ThreadError, load
 from ganymede_flow.journal_crypto import DEFAULT_KEY_ENV, JournalKeyError, new_key
 from ganymede_flow.modules import compile_file, compile_stored
 from ganymede_flow.parser import MissingDependency, parse
-from ganymede_flow.project import LANGUAGE_DEFAULT, Manifest, ManifestError, ServeConfig, discover
+from ganymede_flow.journal_pg import JournalDatabaseError, is_database_url
+from ganymede_flow.project import LANGUAGE_DEFAULT, Manifest, ManifestError, ServeConfig, discover, journal_location
 from ganymede_flow.providers import MockProvider, build_provider
 from ganymede_flow.runner import RunOptions, cancel_run, deliver_event, require_thread, resume_run, start_run
 from ganymede_flow.scaffold import ScaffoldError, create_project
@@ -56,12 +58,9 @@ def _manifest(start: Path):
         raise SystemExit(f"error: {e}")
 
 
-def _journal_path(args, manifest) -> Path:
-    if getattr(args, "journal", None):
-        return Path(args.journal)
-    if manifest is not None and manifest.journal_path() is not None:
-        return manifest.journal_path()
-    return Path(DEFAULT_JOURNAL)
+def _journal_path(args, manifest):
+    """--journal, else GANYMEDE_JOURNAL, else ganymede.toml, else the default: a Path, or a postgresql:// URL."""
+    return journal_location(getattr(args, "journal", None), manifest, Path(DEFAULT_JOURNAL))
 
 
 _OPEN_JOURNALS: list = []        # every journal a command opens; main() closes them all, even on errors
@@ -80,10 +79,10 @@ def _open_journal(args, manifest, must_exist: bool = False) -> Journal:
             journal = Journal(":memory:", key, env)
         else:
             path = _journal_path(args, manifest)
-            if must_exist and not path.exists():
+            if must_exist and not is_database_url(path) and not Path(path).exists():
                 raise SystemExit(f"no journal at {path} (use --journal PATH, or run from your project folder)")
             journal = Journal(path, key, env)
-    except (JournalFormatError, JournalKeyError) as e:
+    except (JournalFormatError, JournalKeyError, JournalDatabaseError) as e:
         raise SystemExit(f"error: {e}") from None
     _OPEN_JOURNALS.append(journal)
     return journal
@@ -184,8 +183,7 @@ def cmd_doctor(args) -> int:
     checks.append(check_models(manifest, os.environ))
     checks.append(check_host_mode(_host_settings(manifest, start.resolve())))
     root = manifest.root if manifest else start.resolve()
-    checks.append(check_journal(manifest.journal_path() if manifest and manifest.journal_path()
-                                else start.resolve() / DEFAULT_JOURNAL))
+    checks.append(check_journal(journal_location(None, manifest, start.resolve() / DEFAULT_JOURNAL)))
 
     files = flow_files(root)
     lark_ok = next(c for c in checks if c.text.startswith("lark")).status != FAIL
@@ -274,12 +272,14 @@ def _provider(args, manifest=None):
     return provider
 
 
-def _report(outcome, tracer: Tracer, journaled: bool) -> int:
+def _report(outcome, tracer: Tracer, journaled: bool, streamed: bool = False) -> int:
     o, p = outcome, _prog()
+    telemetry.flush()                               # traces still being sent, before this process ends
     if o.status == "done":
         tracer.summary(True, "done")
         out = to_jsonable(o.result)
-        print(out if isinstance(out, str) else json.dumps(out, indent=2, ensure_ascii=False))
+        if not streamed:                            # with --stream, the `finished` event holds it
+            print(out if isinstance(out, str) else json.dumps(out, indent=2, ensure_ascii=False))
     elif o.status == "suspended":
         print(f"\n⏸ suspended: {o.message}", file=sys.stderr)
         until = f" until {_when(o.until)}" if o.until else ""
@@ -355,12 +355,23 @@ def cmd_run(args) -> int:
     provider = _provider(args, manifest)
 
     journal = _open_journal(args, manifest)
-    tracer = Tracer(enabled=not args.quiet, prompts=args.prompts)
+    tracer = _cli_tracer(args)
     base_dirs = (manifest.host_dirs() if manifest else []) + [path.resolve().parent, path.resolve().parent.parent,
                                                               Path.cwd()]
     opts = _run_options(args, manifest, path.resolve().parent, thread=args.thread)
     outcome = start_run(journal, chk, flow, values, unit.stored, path, base_dirs, provider, tracer, opts)
-    return _report(outcome, tracer, journaled=not args.no_journal)
+    return _report(outcome, tracer, journaled=not args.no_journal, streamed=args.stream)
+
+
+def _cli_tracer(args) -> Tracer:
+    """The trace on stderr; with --stream, also every event as a JSON line on stdout."""
+    tracer = Tracer(enabled=not args.quiet, prompts=args.prompts)
+    if getattr(args, "stream", False):
+        def line(event: dict) -> None:
+            sys.stdout.write(json.dumps(event, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+        tracer.listeners.append(line)
+    return tracer
 
 
 # ---------------------------------------------------------------- resume
@@ -402,13 +413,13 @@ def cmd_resume(args) -> int:
     if args.answer is not None:                     # `--answer VALUE`: for a pending human.ask
         edit.update(answer=args.answer, answer_is_text=True)
     opts = _run_options(args, manifest, Path.cwd(), rerun=args.rerun, decision=decision, reason=reason, **edit)
-    tracer = Tracer(enabled=not args.quiet, prompts=args.prompts)
+    tracer = _cli_tracer(args)
     try:
         outcome = resume_run(journal, args.run_id, loader, _provider(args, manifest), tracer, opts)
     except InvalidEdit as e:
         what = "answer" if args.answer is not None else "edit"
         raise SystemExit(f"{what} refused, the run is still waiting: {e}")
-    return _report(outcome, tracer, journaled=True)
+    return _report(outcome, tracer, journaled=True, streamed=args.stream)
 
 
 def _stored_loader(run):
@@ -917,7 +928,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="command")
 
     def journal_opt(p):
-        p.add_argument("--journal", help=f"journal database (default: from ganymede.toml, else {DEFAULT_JOURNAL})")
+        p.add_argument("--journal", help=f"journal: a file, or a postgresql:// URL (default: GANYMEDE_JOURNAL, else ganymede.toml, else {DEFAULT_JOURNAL})")
 
     n = sub.add_parser("new", help="create a project that runs with just an API key (or --mock)")
     n.add_argument("path")
@@ -987,6 +998,9 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--no-journal", action="store_true", help="do not persist this run (cannot be resumed)")
     r.add_argument("--thread", metavar="ID",
                    help="run in this thread: agents with `memory N per thread` remember its earlier runs")
+    r.add_argument("--stream", action="store_true",
+                   help="write the run's events to stdout as JSON lines as they happen (model text included), "
+                        "ending with a `finished` event that holds the result")
     journal_opt(r)
     r.set_defaults(fn=cmd_run)
 
@@ -1009,6 +1023,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--quiet", action="store_true")
     s.add_argument("--prompts", action="store_true", help="show each agent's prompt as it is sent")
     s.add_argument("--model")
+    s.add_argument("--stream", action="store_true", help="write the run's events to stdout as JSON lines (as for run)")
     journal_opt(s)
     s.set_defaults(fn=cmd_resume)
 
