@@ -236,6 +236,12 @@ agent coder(plan: Plan) -> Diff
     cleared: `gmd threads` lists threads, `gmd threads show ID` shows what one remembers, and
     `gmd threads clear ID` (optionally `--agent NAME`) forgets it. The runs themselves stay. Python and HTTP
     have the same (see their docs).
+  - **Forgetting idle threads.** With `thread_ttl = "30d"` under `[run]` in `ganymede.toml` (a time in `s`,
+    `min`, `h` or `d`), a thread is forgotten once it has been idle that long: nothing added to it, no run of it
+    started or changed, and no run of it still waiting (running, queued or suspended, since a waiting run
+    expects its memory to be there when it goes on). It happens when a run starts in the thread, so that run
+    starts fresh, and every 10 minutes while `gmd serve` runs. `gmd threads expire` (or `--idle 30d` without
+    the setting, and `--dry-run` to list them) and `expire_threads()` in Python do it at once. Its runs stay.
   - Memory is kept per agent name. Two flows that call the same agent in one thread share its memory.
 
 #### Prompts

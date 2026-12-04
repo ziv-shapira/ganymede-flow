@@ -762,6 +762,41 @@ class Journal:
             e["agents"].sort()
         return sorted(out.values(), key=lambda e: -(e["last"] or 0))
 
+    def idle_threads(self, idle_seconds: float, now: Optional[float] = None, thread: Optional[str] = None) -> list:
+        """Threads (only `thread`, if given) that remember something and have been idle for longer than
+        `idle_seconds`: no exchange added and no run of theirs created or changed since, and no run of theirs
+        still waiting (running, queued or suspended), which would expect the memory to be there when it goes
+        on. Needs no key."""
+        sql, params = self._idle_sql(idle_seconds, now, thread)
+        with self._lock:
+            return sorted(r[0] for r in self.db.execute(sql, params))
+
+    @staticmethod
+    def _idle_sql(idle_seconds: float, now: Optional[float], thread: Optional[str]) -> tuple:
+        cutoff = (time.time() if now is None else now) - idle_seconds
+        where = "WHERE m.thread = ? " if thread is not None else ""
+        sql = (f"SELECT m.thread FROM thread_memory m {where}GROUP BY m.thread HAVING MAX(m.ts) < ?"
+               " AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.thread = m.thread"
+               " AND (r.updated >= ? OR r.status IN ('running', 'queued', 'suspended')))")
+        return sql, ([thread] if thread is not None else []) + [cutoff, cutoff]
+
+    def expire_threads(self, idle_seconds: float, now: Optional[float] = None, thread: Optional[str] = None) -> dict:
+        """Forget what idle threads remember (see `idle_threads`), as `clear_thread` does: {thread: exchanges
+        deleted}. Their runs stay. Each delete checks again that the thread is idle, in the same statement, so a
+        run another process starts in it meanwhile keeps its memory."""
+        out = {}
+        for t in self.idle_threads(idle_seconds, now, thread):
+            sql, params = self._idle_sql(idle_seconds, now, t)
+            with self._lock, self.db:
+                n = self.db.execute(f"DELETE FROM thread_memory WHERE thread = ? AND thread IN ({sql})",
+                                    [t, *params]).rowcount
+            if n:
+                out[t] = n
+        if any(out.values()):
+            with self._lock:
+                self.db.execute("VACUUM")
+        return out
+
     def clear_thread(self, thread, agent: Optional[str] = None) -> int:
         """Forget what a thread remembers (one agent's part, with `agent`): returns how many exchanges were
         deleted. Runs keep their record, steps included; only the memory later runs would see goes. The file is

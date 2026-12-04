@@ -25,6 +25,11 @@ Runs started before resume as they were. The HTTP API (1) is unchanged; its addi
 `provider=` keeps working; it is offered new optional keywords only if its `complete()` accepts them. The Python
 API adds `Project.test()`, `Project.eval()`, `TestResult` and `EvalResult`.
 
+- **Idle threads are forgotten**: `thread_ttl = "30d"` under `[run]` in `ganymede.toml` forgets what a thread
+  remembers once it has been idle that long (nothing added, no run started or changed, and no run of it still
+  waiting). A run that starts in such a thread starts fresh, and `gmd serve` sweeps every 10 minutes.
+  `gmd threads expire` does it at once (`--idle 30d` without the setting, `--dry-run` to list them), and so does
+  `app.expire_threads()` in Python. The runs themselves stay in the journal.
 - **Prompts that read like prompts**: a `"""` text block runs over several lines, keeps `"` as it is and drops
   its common indentation, so a long prompt no longer needs `\n` escapes. `{ file "prompts/classify.md" }` reads
   an agent's prompt from a file next to the `.gmd` file; it is checked like an inline prompt and stored with the

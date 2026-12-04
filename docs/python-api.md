@@ -85,6 +85,7 @@ that sets `temperature` or `thinking` fails with a provider error on a provider 
 | `threads()` | `list[dict]` | Every thread with runs or memory, most recently used first: `thread`, `runs`, `exchanges`, `agents`, `last` (Unix time). |
 | `thread_memory(thread, agent=None)` | `list[dict]` | What a thread remembers, oldest first (one agent's part, with `agent`): `agent`, `run_id`, `question`, `answer`, `ts`. Each agent is shown only its own last `N`. |
 | `clear_thread(thread, agent=None)` | `int` | Forget what a thread remembers (one agent's part, with `agent`); returns how many exchanges were deleted. Its runs stay. |
+| `expire_threads(idle=None, *, dry_run=False)` | `list[str]` | Forget every thread idle for longer than `idle` (a time like `"30d"`, or seconds; default: `[run] thread_ttl`, else `GanymedeUsageError`) and return their ids; `dry_run=True` only returns them. A thread is idle when nothing was added to it, no run of it started or changed since, and none of its runs is still waiting. Its runs stay. |
 | `check()` | `dict[Path, list[Diagnostic]]` | Every file's diagnostics. Empty lists mean clean. |
 | `flows()` | `list[str]` | Names of the flows in files that check cleanly. |
 | `estimate(flow, *, file=None)` | `dict` | The flow's static worst case: `calls`, `input_tokens`, `output_tokens`, `cost_usd` (`None` without prices) and `seconds`. |

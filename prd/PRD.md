@@ -212,6 +212,7 @@ the tool*, not left to discipline:
 | R-RUN-11 | With a journal key, a run is resumed (or approved) only when every content value in it is sealed and every replay hash keyed, so a value put into the file by someone without the key is never replayed; a run from before the key was set resumes after `gmd journal encrypt`. Security review of 2026-12-03, finding 14. | Shipped 0.14.0 |
 | R-RUN-12 | Journal format 2 keeps thread memory (R-AGT-11): each run's `thread` and `thread_upto`, and a `thread_memory` table with one row per finished call of a `per thread` agent, added once per step (replay adds a row only if it is missing). With a key, questions and answers are sealed and bound to their thread, run and step; a plain row is refused rather than given to a model; `encrypt` and `rekey` cover the table. Clearing a thread deletes its rows and `VACUUM`s the file. Format 1 files migrate forward with their runs (tested on a real format 1 file). | Built |
 | R-RUN-13 | Journal format 3: an `events` table keeps events sent to a run until an `event.wait` takes them (the oldest not taken; taking is recorded with the step, so replay takes the same one), and each suspended run's `wake_at` (readable without the key) says when its earliest timed wait ends. Event values are sealed like other content. `cancelled` is a final status that nothing running the run can overwrite; a running run stops at its next step, and tool workers it runs in the same process are stopped at once. Format 2 files migrate forward (tested on a real format 2 file). | Built |
+| R-RUN-14 | `[run] thread_ttl` (a time in `s`, `min`, `h` or `d`) forgets what a thread remembers once it has been idle that long: no exchange added and no run of it created or changed since, and no run of it running, queued or suspended. Checked for a thread when a run starts in it (so the run starts fresh) and swept every 10 minutes by `gmd serve`; each delete re-checks idleness in the same statement and rebuilds the file (`VACUUM`). Runs stay. | Built |
 
 ### 5.7 Command line (`gmd`)
 
@@ -225,6 +226,7 @@ the tool*, not left to discipline:
 | R-CLI-6 | `gmd resume RUN --answer VALUE` answers a `human.ask` (the text as typed for `Text`, JSON otherwise; refused if it does not fit). `gmd signal RUN NAME [VALUE \| --value-file F]` sends an event and continues the run if it waits for it. `gmd cancel RUN` cancels a run; resuming it exits with code 11. A suspended run's report says what it waits for and how to continue it. | Built |
 | R-CLI-7 | `gmd test [FILES] [-k NAME] [--quiet]` runs the `test` declarations of the project's `.gmd` files (or the files given), prints each result and why a failure failed, and exits 1 if a test fails or a file with tests does not check (0 when there are none). `gmd eval FILE FLOW --cases F.jsonl --score FLOW [--budget USD] [--baseline F] [--out F] [--mock F] [--model M]` runs the flow once per case (a JSON object whose keys name its parameters), journaled, scores each result with a flow returning `Float` that gets its parameters by name from the case plus `result`, and reports each case, the mean (a failed case scores 0.0), failures and cost. It refuses to start if the worst case of the flow and scorer times the cases exceeds `--budget`, or cannot be priced when a budget is given; a run that stops to wait is cancelled; `--out` saves the scores and `--baseline` compares per case, exiting 1 if the mean drops. | Built |
 | R-CLI-8 | `gmd run`, `resume` and `signal` take `--prompts` to print each agent's prompt as sent; `gmd show RUN --prompts` renders each agent step's prompt from the run's stored source and the step's input. | Built |
+| R-CLI-9 | `gmd threads expire [--idle TIME] [--dry-run]` forgets every thread idle longer than `--idle`, else `[run] thread_ttl` (refused with neither), and lists them; `--dry-run` only lists. | Built |
 
 ### 5.8 HTTP server (`gmd serve`) — spec: [http-api.md](../docs/http-api.md)
 
@@ -255,6 +257,7 @@ the tool*, not left to discipline:
 | R-PY-6 | `Project.run(..., thread=None)` starts a run in a thread (`GanymedeUsageError` when it is invalid or missing but needed); `runs(thread=)`, `threads()`, `thread_memory(thread, agent=None)` and `clear_thread(thread, agent=None)` (R-AGT-11). | Built |
 | R-PY-7 | `Project.resume(..., answer=value)` answers a `human.ask` (`GanymedeUsageError` if it does not fit; the run keeps waiting); `signal(run_id, event, value=None)` sends an event and continues the run if it waits for it; `cancel(run_id)` cancels a run. `RunResult.awaiting` carries `kind` and, for timed waits, `until`; `status` may be `cancelled`. | Built |
 | R-PY-8 | `Project.test(name=None, *, file=None)` → `list[TestResult]` (`GanymedeCheckError` for a file with tests that does not check); `Project.eval(flow, cases, *, score, file=None, budget=None, baseline=None)` → `EvalResult` (`mean`, `failures`, `cost_usd`, `cases`, `changes()`, `save()`), as `gmd eval`; `GanymedeUsageError` when it cannot start. `TestResult` and `EvalResult` are public. | Built |
+| R-PY-9 | `Project.expire_threads(idle=None, *, dry_run=False)` → the thread ids forgotten (or that would be), `idle` a time like `"30d"` or seconds, default `[run] thread_ttl`; `GanymedeUsageError` with neither or a bad value. | Built |
 
 ### 5.10 Editor support
 
@@ -329,7 +332,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~P-6~~ Per-agent model settings, providers and prompt caching | Built | Retired; moved to §5 (R-AGT-6 to R-AGT-8, R-CHK-16); see the decisions below. |
 | ~~P-7~~ Agents and flows as tools, and tool descriptions | Built | Retired; moved to §5 (R-AGT-9, R-AGT-10); see the decisions below. |
 | ~~P-8~~ Memory that lasts across runs (threads) | Built | Retired; moved to §5 (R-AGT-11, R-RUN-12, R-CLI-5, R-SRV-11, R-PY-6); see the decisions below. Journal format 2. |
-| Forget idle threads after a time (`[run] thread_ttl`) | Proposed | Left out of P-8: threads are cleared on demand. Threads hold personal data, so expiry is worth adding. |
+| ~~Forget idle threads after a time (`[run] thread_ttl`)~~ | Built | Moved to §5 (R-RUN-14, R-CLI-9, R-PY-9); see the decisions below. |
 | Typed key-value state per thread | Proposed | Beyond conversation memory: facts a flow reads and writes for a thread. A possible follow-up to P-8. |
 | ~~P-9~~ Waiting for input, events and time; cancelling runs | Built | Retired; moved to §5 (R-LANG-26, R-CHK-17, R-RUN-13, R-CLI-6, R-SRV-12, R-PY-7); see the decisions below. Journal format 3. |
 | Webhooks that send events to runs | Proposed | Left out of P-9: a `[serve.hooks.NAME]` that maps a delivery to `event NAME` and a field naming the run. Events come from `POST /runs/{id}/events/{name}`, `gmd signal` and `signal()` for now. |
@@ -348,6 +351,22 @@ of single tool calls inside an agent, image and document inputs, MCP tools, stre
 Postgres journal) are left for later proposals. A new sketch keeps the existing guarantees: the checker still
 proves capabilities only shrink, `gmd estimate` still shows a worst case, and a resumed run still replays rather
 than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
+
+### Decisions taken for thread expiry (now R-RUN-14, R-CLI-9, R-PY-9)
+
+- **Idle, not old**: a whole thread is forgotten once nothing has happened in it for `thread_ttl`, rather than
+  each exchange expiring on its own age. A conversation in use keeps all of its last N exchanges, and one that
+  stopped goes entirely, which is what a retention rule usually asks for.
+- **A waiting run keeps its thread**: a run that is running, queued or suspended was started with the thread's
+  memory as it stood (R-AGT-11), so the thread is not idle until it ends, however long it waits. A run that
+  errored or was interrupted does not hold it: it can still be resumed, but what it sees of the thread is
+  then whatever is left.
+- **When**: when a run starts in the thread, so it never sees memory past the limit, even without `gmd serve`;
+  every 10 minutes in `gmd serve`; and on demand (`gmd threads expire`, `expire_threads()`). There is no
+  background process otherwise. The delete repeats the idle test in the same SQL statement, so a run another
+  process starts meanwhile keeps its memory.
+- **Off by default**, as before: without `thread_ttl`, threads stay until cleared. No journal format change, and
+  nothing new over HTTP: `gmd serve` applies the setting itself.
 
 ### Decisions taken for P-11 (retired; now R-LANG-28, R-CHK-19, R-CLI-8)
 
@@ -711,3 +730,4 @@ than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
 | 2026-12-04 | Built P-9: R-LANG-26, R-CHK-17, R-RUN-13, R-CLI-6, R-SRV-12 and R-PY-7 added as Built, the P-9 sketch replaced by the decisions taken (events are declared; journal format 3; cooperative cancel). Webhooks that send events added to §9 as a proposal; §8 updated. |
 | 2026-12-04 | Built P-10: R-LANG-27, R-CHK-18, R-AGT-12, R-CLI-7 and R-PY-8 added as Built, R-CLI-1 updated, the P-10 sketch replaced by the decisions taken (people and events mocked with `mock`; reachability checked; scorers are flows). A Python testing helper and richer scorers added to §9 as proposals. |
 | 2026-12-04 | Built P-11: R-LANG-28, R-CHK-19 and R-CLI-8 added as Built, the P-11 sketch replaced by the decisions taken (`file` and `end` are not keywords; `{if}` takes only a `Bool`; `{{` escapes). Matching on variants in templates added to §9 as a proposal. The proposal-sketch introduction now says P-6 to P-11 are all built. |
+| 2026-12-04 | Built thread expiry: R-RUN-14, R-CLI-9 and R-PY-9 added as Built, the §9 row retired with the decisions taken (whole threads go when idle; waiting runs keep them). |

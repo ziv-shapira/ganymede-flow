@@ -63,8 +63,8 @@ what it says. But each is a place where a stronger guarantee could be wrongly as
    read it, so use this mode behind TLS.
 6. **The journal holds everything a run handled**: arguments, results, model conversations and tool inputs,
    the answers people give to `human.ask`, the values of events sent to runs, and what `memory N per thread`
-   agents remember across runs, which stays until it is cleared
-   (`gmd threads clear`). Unless you set a journal key, that is plain text, created with your default file
+   agents remember across runs, which stays until it is cleared (`gmd threads clear`) or, with `[run]
+   thread_ttl` set, until the thread has been idle that long. Unless you set a journal key, that is plain text, created with your default file
    permissions. With `GANYMEDE_JOURNAL_KEY` set it is encrypted ([journal.md § Encryption](journal.md#encryption)).
    Still readable: run ids, thread ids, flow and event names, statuses and times (when a waiting run wakes,
    too), step names and kinds (so tool and agent names), file paths, token counts and costs. The key protects a journal file that is copied or stolen, not one read by a

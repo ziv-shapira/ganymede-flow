@@ -11,6 +11,7 @@
     max_rounds = 8                      # model calls one agent may make
     max_retries = 2                     # validation retries per agent
     max_parallel = 8                    # `par` branches and `par for` items running at the same time
+    thread_ttl = "30d"                  # forget what a thread remembers once it has been idle this long (s, min, h, d)
 
     [models]                            # aliases for `model fast` / `model large` in .gmd files
     default = "claude-sonnet-5-5"
@@ -74,7 +75,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 
-from .budget import Price, _parse_one
+from .budget import Price, _parse_one, wait_seconds
 from .errors import GanymedeError
 
 MANIFEST_NAME = "ganymede.toml"
@@ -84,7 +85,7 @@ RUN_LIMITS = ("max_tokens", "max_rounds", "max_retries", "max_parallel")
 ESTIMATE_KEYS = ("input_tokens", "tool_result_tokens", "tools_per_round", "model_seconds", "tool_seconds")
 SERVE_KEYS = {"host", "port", "max_concurrent_runs", "resume_interrupted", "token_env", "approver_token_env",
               "max_body_bytes", "hooks", "schedules"}
-KNOWN_KEYS = {"project": {"name", "language"}, "run": {"journal", "journal_key_env", *RUN_LIMITS}, "serve": SERVE_KEYS, "host": {"paths", "mode", "python", "node", "timeout_seconds", "env"},
+KNOWN_KEYS = {"project": {"name", "language"}, "run": {"journal", "journal_key_env", "thread_ttl", *RUN_LIMITS}, "serve": SERVE_KEYS, "host": {"paths", "mode", "python", "node", "timeout_seconds", "env"},
               "estimate": set(ESTIMATE_KEYS)}
 
 
@@ -144,6 +145,7 @@ class Manifest:
     serve: ServeConfig = field(default_factory=ServeConfig)
     prices: dict = field(default_factory=dict)        # model id -> Price
     run_limits: dict = field(default_factory=dict)    # max_tokens / max_rounds / max_retries / max_parallel
+    thread_ttl: Optional[float] = None                # seconds a thread may stay idle before it is forgotten
     estimate: dict = field(default_factory=dict)      # assumptions for `gmd estimate`
     capabilities: dict = field(default_factory=dict)  # made-up kind -> [Cap] of fs/net/shell grants (W006)
     providers: dict = field(default_factory=dict)     # name -> ProviderConfig, from [providers.NAME]
@@ -240,6 +242,14 @@ def load_manifest(path: Path) -> Manifest:
         v = positive_int(run, key, f"run.{key}", 0 if key == "max_retries" else 1)
         if v is not None:
             m.run_limits[key] = v
+    ttl = run.get("thread_ttl")
+    if ttl is not None:
+        try:
+            m.thread_ttl = wait_seconds(ttl) if isinstance(ttl, str) else None
+        except ValueError:
+            m.thread_ttl = None
+        if m.thread_ttl is None:
+            raise ManifestError(f'{path}: run.thread_ttl must be a time with a unit (s, min, h or d), like "30d"')
     est = section("estimate")
     for key in ESTIMATE_KEYS:
         v = positive_int(est, key, f"estimate.{key}", 0)

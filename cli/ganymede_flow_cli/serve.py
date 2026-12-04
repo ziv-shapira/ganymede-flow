@@ -42,7 +42,8 @@ from ganymede_flow.typeops import TypeEnv, ValidationError, variants_from_json
 from ganymede_flow.values import to_jsonable
 
 ACTIVE_STATUSES = ("queued", "running", "suspended")
-SIGNATURE_TOLERANCE = 300      # seconds a timestamped webhook may be off from the server's clock, either way
+THREAD_SWEEP_SECONDS = 600     # how often `gmd serve` forgets threads idle past [run] thread_ttl
+SIGNATURE_TOLERANCE = 300     # seconds a timestamped webhook may be off from the server's clock, either way
 
 
 class ServiceError(Exception):
@@ -201,6 +202,8 @@ class Service:
                     return {**self.summary(existing), "duplicate": True}
             run_id = new_run_id()
             base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
+            if thread is not None and m is not None and m.thread_ttl:    # forgotten before a new run sees it
+                self.journal.expire_threads(m.thread_ttl, thread=thread)
             self.journal.create_run(run_id, flow.name, values, entry.unit.stored, str(entry.path), base, trigger=trigger,
                                     language=m.language if m else "1", thread=thread)
             self.journal.set_status(run_id, "queued")
@@ -420,12 +423,30 @@ class Service:
                 woken.append(run_id)
         return woken
 
-    def wake_forever(self, stop: threading.Event, interval: float = 1.0) -> None:
+    def expire_threads(self) -> dict:
+        """Forget every thread idle for longer than [run] thread_ttl ({} without one): {thread: exchanges}."""
+        m = self.manifest
+        if m is None or not m.thread_ttl:
+            return {}
+        gone = self.journal.expire_threads(m.thread_ttl)
+        if gone:
+            self.log(f"forgot {len(gone)} idle thread(s) (run.thread_ttl)")
+        return gone
+
+    def wake_forever(self, stop: threading.Event, interval: float = 1.0,
+                     expire_every: float = THREAD_SWEEP_SECONDS) -> None:
+        last_sweep = 0.0
         while not stop.wait(interval):
             try:
                 self.wake_due()
             except Exception as e:  # noqa: BLE001  (the waker must keep going)
                 self.log(f"waking runs failed: {type(e).__name__}: {e}")
+            if time.monotonic() - last_sweep >= expire_every:
+                last_sweep = time.monotonic()
+                try:
+                    self.expire_threads()
+                except Exception as e:  # noqa: BLE001
+                    self.log(f"forgetting idle threads failed: {type(e).__name__}: {e}")
 
     # ---------------------------------------------------------------- webhooks
     @staticmethod

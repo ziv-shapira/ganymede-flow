@@ -57,6 +57,7 @@ class RunOptions:
     answer: Any = NO_EDIT               # an answer for a pending `human.ask`
     answer_is_text: bool = False        # `answer` is text as typed (`gmd resume --answer`): plain for Text, else JSON
     answer_step: Optional[str] = None   # the step the answer was checked against (set by resume_run)
+    thread_ttl: Optional[float] = None  # [run] thread_ttl in seconds: a run starting in a thread idle longer forgets it
 
 
 @dataclass
@@ -76,6 +77,8 @@ class Outcome:
 def start_run(journal: Journal, chk, flow, args: dict, source: str, file_path, base_dirs,
               provider, tracer: Tracer, opts: RunOptions) -> Outcome:
     require_thread(chk, flow, opts.thread)
+    if opts.thread is not None and opts.thread_ttl:     # an idle thread is forgotten before a new run sees it
+        journal.expire_threads(opts.thread_ttl, thread=opts.thread)
     run_id = new_run_id()
     journal.create_run(run_id, flow.name, args, source, str(file_path) if file_path else None, base_dirs,
                        language=opts.language, thread=opts.thread)

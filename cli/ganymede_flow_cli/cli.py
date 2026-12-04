@@ -140,6 +140,7 @@ def _run_options(args, manifest, fallback_cwd=None, **extra) -> RunOptions:
                       host=_host_settings(manifest, fallback_cwd or Path.cwd()),
                       language=manifest.language if manifest else LANGUAGE_DEFAULT,
                       capabilities=manifest.capabilities if manifest else None,
+                      thread_ttl=manifest.thread_ttl if manifest else None,
                       **(manifest.run_limits if manifest else {}), **extra)
 
 
@@ -487,7 +488,10 @@ def cmd_runs(args) -> int:
 
 # ---------------------------------------------------------------- threads
 def cmd_threads(args) -> int:
-    journal = _open_journal(args, _manifest(Path.cwd()), must_exist=True)
+    manifest = _manifest(Path.cwd())
+    journal = _open_journal(args, manifest, must_exist=True)
+    if args.action == "expire":
+        return _expire_threads(args, manifest, journal)
     if args.action == "list":
         rows = journal.list_threads()
         if not rows:
@@ -510,6 +514,31 @@ def cmd_threads(args) -> int:
     n = journal.clear_thread(args.thread, args.agent)       # clear
     what = f"agent `{args.agent}` in thread `{args.thread}`" if args.agent else f"thread `{args.thread}`"
     print(f"forgot {_plural(n, 'exchange')} of {what}; its runs stay in the journal")
+    return 0
+
+
+def _expire_threads(args, manifest, journal) -> int:
+    from ganymede_flow.budget import wait_seconds
+    if args.idle:
+        try:
+            idle, said = wait_seconds(args.idle), args.idle
+        except ValueError as e:
+            raise SystemExit(f"error: --idle: {e}")
+    elif manifest is not None and manifest.thread_ttl:
+        idle, said = manifest.thread_ttl, "run.thread_ttl"
+    else:
+        raise SystemExit('error: say how long a thread may be idle: --idle 30d, or thread_ttl = "30d" under [run] '
+                         "in ganymede.toml")
+    if args.dry_run:
+        idle_now = journal.idle_threads(idle)
+        for t in idle_now:
+            print(t)
+        print(f"{_plural(len(idle_now), 'thread')} idle for longer than {said} would be forgotten")
+        return 0
+    gone = journal.expire_threads(idle)
+    for t, n in gone.items():
+        print(f"{t}  ({_plural(n, 'exchange')})")
+    print(f"forgot {_plural(len(gone), 'thread')} idle for longer than {said}; their runs stay in the journal")
     return 0
 
 
@@ -978,10 +1007,13 @@ def build_parser() -> argparse.ArgumentParser:
     l.set_defaults(fn=cmd_runs)
 
     t = sub.add_parser("threads", help="list threads, show what one remembers, or make it forget")
-    t.add_argument("action", nargs="?", default="list", choices=["list", "show", "clear"],
-                   help="list: every thread; show ID: what it remembers; clear ID: forget it (its runs stay)")
+    t.add_argument("action", nargs="?", default="list", choices=["list", "show", "clear", "expire"],
+                   help="list: every thread; show ID: what it remembers; clear ID: forget it (its runs stay); "
+                        "expire: forget every thread idle longer than run.thread_ttl (or --idle)")
     t.add_argument("thread", nargs="?", metavar="ID")
     t.add_argument("--agent", help="only this agent's part of the thread")
+    t.add_argument("--idle", metavar="TIME", help="for expire: how long a thread may be idle (30d, 12h, ...)")
+    t.add_argument("--dry-run", action="store_true", help="for expire: list the threads it would forget")
     journal_opt(t)
     t.set_defaults(fn=cmd_threads)
 

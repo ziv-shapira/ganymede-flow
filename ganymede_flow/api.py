@@ -258,7 +258,7 @@ class Project:
         return RunOptions(interactive=False, model=self._model, models=m.models if m else None,
                           prices=m.prices if m else None, host=settings_for(m, self.root),
                           language=m.language if m else "1", capabilities=m.capabilities if m else None,
-                          **(m.run_limits if m else {}), **extra)
+                          thread_ttl=m.thread_ttl if m else None, **(m.run_limits if m else {}), **extra)
 
     def _result(self, outcome) -> RunResult:
         r = RunResult(outcome.run_id, outcome.status, to_jsonable(outcome.result) if outcome.status == "done" else None,
@@ -452,6 +452,29 @@ class Project:
         """Forget what a thread remembers (only `agent`'s part, if given); returns how many exchanges were
         deleted. Its runs stay in the journal."""
         return self.journal.clear_thread(thread, agent)
+
+    def expire_threads(self, idle: Union[None, str, float] = None, *, dry_run: bool = False) -> list:
+        """Forget what every thread idle for longer than `idle` remembers (a time like "30d", or seconds; default:
+        ganymede.toml run.thread_ttl) and return their ids; with dry_run=True, only return them. A thread is idle
+        when nothing was added to it and no run of it started or changed since, and none of its runs is still
+        waiting. Its runs stay."""
+        from .budget import wait_seconds
+        if idle is None:
+            if not (self.manifest and self.manifest.thread_ttl):
+                raise GanymedeUsageError('pass idle= ("30d"), or set thread_ttl under [run] in ganymede.toml')
+            seconds = self.manifest.thread_ttl
+        elif isinstance(idle, str):
+            try:
+                seconds = wait_seconds(idle)
+            except ValueError as e:
+                raise GanymedeUsageError(f"idle: {e}") from None
+        elif isinstance(idle, (int, float)) and not isinstance(idle, bool) and idle > 0:
+            seconds = float(idle)
+        else:
+            raise GanymedeUsageError("idle is a time like \"30d\", or a positive number of seconds")
+        if dry_run:
+            return self.journal.idle_threads(seconds)
+        return sorted(self.journal.expire_threads(seconds))
 
     def estimate(self, flow: str, *, file: Optional[str] = None) -> dict:
         """The flow's static worst case (see `gmd estimate`): calls, tokens, cost in USD (None if a model has no

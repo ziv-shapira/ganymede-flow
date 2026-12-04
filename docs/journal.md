@@ -92,7 +92,8 @@ the question and answer. A run is shown only rows up to its `thread_upto`, plus 
 steps when it resumes), so what it remembers does not depend on when it is resumed. A row is added once per
 step: replaying a step adds nothing, unless the earlier session stopped before adding it.
 
-Rows stay until `gmd threads clear` deletes them; that also rebuilds the file (`VACUUM`), so the deleted text
+Rows stay until `gmd threads clear` deletes them, or until the thread has been idle for longer than `[run]
+thread_ttl` (see [language.md](language.md#agent)); either also rebuilds the file (`VACUUM`), so the deleted text
 does not linger in it. With a key, the question and answer are encrypted and bound to their thread, run and
 step, a plain row is refused rather than shown to a model, and `encrypt` and `rekey` cover the table.
 
