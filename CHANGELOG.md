@@ -25,6 +25,10 @@ Runs started before resume as they were. The HTTP API (1) is unchanged; its addi
 `provider=` keeps working; it is offered new optional keywords only if its `complete()` accepts them. The Python
 API adds `Project.test()`, `Project.eval()`, `TestResult` and `EvalResult`.
 
+- **Prompt templates match variants**: `{if t.urgency == high}...{end}` includes a section when a value is
+  that variant, and `{if t.urgency != low}` when it is not. `{else if ...}` chains conditions, closed by one
+  `{end}`. A comparison with a variant the value cannot be, or with a value that is not a variant, is the
+  new check E098. Before, a flow had to turn the variant into a `Bool` for the prompt.
 - **Webhooks can send events**: a `[[serve.hooks]]` entry with `event = "paid"` and `run_field =
   "metadata.run_id"` sends event `paid` to the run its JSON body names, so a payment provider or CI system
   can wake the run waiting for it with `event.wait`, with nothing in between. `value_field` picks the event's

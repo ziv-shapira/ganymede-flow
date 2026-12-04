@@ -273,9 +273,25 @@ agent classify(message: Text) -> Ticket
   a list). Inside, `{x}` and `{x.field}` are the item. Loops may nest.
 - **`{if flag}...{end}`**, with an optional `{else}...` before `{end}`, includes a section when a `Bool`
   parameter or field is true (E097 if it is not a `Bool`); `{if not flag}` when it is false.
-- **Tags pair up**: a `{for}` or `{if}` without its `{end}`, or an `{end}` or `{else}` with nothing to close, is
-  E096.
-- **A tag alone on its line** (`{for ...}`, `{if ...}`, `{else}`, `{end}`) takes the whole line with it, so a
+- **`{if t.urgency == high}...{end}`** includes a section when a value is that variant, and
+  **`{if t.urgency != low}`** when it is not. The value's type must be a set of variants that has this one
+  (E098: `{if t.summary == high}` on a `Text`, or a misspelled `{if t.urgency == hihg}`). A variant with a
+  payload matches by name.
+- **`{else if ...}`** tries another condition when the ones before it were false, and one `{end}` closes the
+  whole chain:
+
+  ```
+  {if t.urgency == high}
+  Page the on-call engineer.
+  {else if t.urgency == normal}
+  Reply today.
+  {else}
+  Reply this week.
+  {end}
+  ```
+- **Tags pair up**: a `{for}` or `{if}` without its `{end}`, or an `{end}`, `{else}` or `{else if}` with nothing
+  to close, is E096.
+- **A tag alone on its line** (`{for ...}`, `{if ...}`, `{else if ...}`, `{else}`, `{end}`) takes the whole line with it, so a
   template laid out one tag per line leaves no blank lines behind.
 - **`{{`** is a literal `{`. Any other `{` that does not start a tag or a name, as in JSON examples, is text.
 - **`file "path"`** reads the prompt from a UTF-8 file, relative to the `.gmd` file that declares the agent and
@@ -892,6 +908,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E095 | `expect` outside a test, or on something that is not a `Bool`; `calls(name)` outside a test, or on something that is not an agent, tool, flow or mockable built-in. |
 | E096 | A prompt's template tags do not pair up: a `{for}` or `{if}` never closed with `{end}`, or an `{end}` or `{else}` with nothing open (or a second `{else}`). |
 | E097 | A prompt's `{for}` over something that is not a list, or `{if}` on something that is not a `Bool`. |
+| E098 | A prompt's `{if x == v}` or `{if x != v}` where `x` is not a variant value, or its type has no variant `v`. |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true, because of the types or a declared range (`priority > 5` with `priority: Int in 1..5`). |
 | W005 | A `match` arm that never runs: it comes after `_`, or names a variant an earlier arm matches. |

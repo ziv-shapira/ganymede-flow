@@ -35,6 +35,7 @@ Capability rules (all static, nothing is inferred):
         name that is not called
   E096  a prompt template whose tags do not pair up: `{for}`/`{if}` never closed, `{else}`/`{end}` with nothing open
   E097  a prompt's `{for}` over something that is not a list, or `{if}` on something that is not a Bool
+  E098  a prompt's `{if x == v}` (or `!=`) where `x` is not a variant value, or has no variant `v`
   W007  a `mock` or `real` that nothing the test runs can reach
   W006  a tool needs a made-up kind (`db.write`) that ganymede.toml [capabilities] does not map to fs/net/shell
         grants, so nothing limits the tool while it runs
@@ -692,7 +693,8 @@ class Checker:
 
     def check_prompt(self, a: N.AgentDecl) -> None:
         """A prompt is a template (prompts.py): its tags are well formed (E096), it inserts only parameters and
-        loop variables (E050) and their fields (E018), `{for}` goes over a list and `{if}` tests a Bool (E097)."""
+        loop variables (E050) and their fields (E018), `{for}` goes over a list and `{if}` tests a Bool (E097),
+        and `{if x == v}` compares a variant value with one of its variants (E098)."""
         nodes, errors = templates.parse(a.prompt)
         a.template = nodes
         for e in errors:
@@ -728,6 +730,19 @@ class Checker:
                     return None
                 return self.elems(t) if t is not None else None
             t = path_type(n.cond, at, n.length, scope)
+            if n.variant is not None:
+                if t is None:
+                    return None
+                test = n.tag[1:-1]
+                if not t or not all(m in self.variants for m in t):
+                    self.err("E098", f"prompt of `{a.name}`: `{{{test}}}` compares with a variant, but `{n.cond}` "
+                                     f"is {fmt_t(t)}", at, n.length,
+                             help="compare a value whose type is a set of variants, like `low | high`")
+                elif n.variant not in t:
+                    self.err("E098", f"prompt of `{a.name}`: `{{{test}}}` can never be true: {fmt_t(t)} has no "
+                                     f"variant `{n.variant}`", at, n.length,
+                             help=self.dym(n.variant, sorted(t)) or f"variants: {fmt_t(t)}")
+                return None
             if t is not None and t != BOOL:
                 self.err("E097", f"prompt of `{a.name}`: `{{if}}` needs a Bool, but `{n.cond}` is {fmt_t(t)}",
                          at, n.length, help="test a Bool parameter or field; compute one in the flow if needed")

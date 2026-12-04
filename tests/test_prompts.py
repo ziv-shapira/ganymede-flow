@@ -1,5 +1,6 @@
 """Prompt authoring (P-11): `\"\"\"` text over several lines, prompts read from files (`{ file "path" }`), and
-prompt templates (`{for}`, `{if}`, `{else}`, `{end}`, `{{`), with their checks (E070, E096, E097) and
+prompt templates (`{for}`, `{if}` on a Bool or a variant, `{else if}`, `{else}`, `{end}`, `{{`), with their checks
+(E070, E096, E097, E098) and
 `--prompts` in `gmd run` and `gmd show`."""
 import contextlib
 import io
@@ -119,6 +120,57 @@ def test_for_needs_a_list_and_if_a_bool_e097():
     assert "E097" in codes('agent a(n: Int) -> Text { "{for x in n}{x}{end}" }\n')
     assert "E097" in codes('agent a(s: Text) -> Text { "{if s}y{end}" }\n')
     assert "E097" not in codes('agent a(s: [Text], b: Bool) -> Text { "{for x in s}{x}{end}{if not b}n{end}" }\n')
+
+
+VARIANTS = '''
+type Urgency = low | normal | high
+type Ticket = { urgency: Urgency, summary: Text }
+agent a(t: Ticket, ts: [Ticket], b: Bool) -> Text
+  { """
+    {if t.urgency == high}
+    Page someone.
+    {else if t.urgency == normal}
+    Reply today.
+    {else if not b}
+    Reply this week.
+    {else}
+    No rush.
+    {end}
+    {for x in ts}{if x.urgency != low}!{end}{end}
+    """ }
+'''
+
+
+def test_if_matches_variants():
+    from ganymede_flow.values import Variant
+    a = agent(VARIANTS, "a")
+
+    def show(u, b=False, others=()):
+        return render_prompt(a, {"t": {"urgency": Variant(u), "summary": "s"}, "b": b,
+                                 "ts": [{"urgency": Variant(o), "summary": "s"} for o in others]})
+    assert show("high", others=["low", "high", "normal"]) == "Page someone.\n!!"
+    assert show("normal") == "Reply today.\n"
+    assert show("low") == "Reply this week.\n"
+    assert show("low", b=True) == "No rush.\n"
+
+
+def test_else_if_pairs_up_e096():
+    assert codes('agent a(b: Bool, c: Bool) -> Text { "{if b}1{else if c}2{end}" }\n') == []
+    assert codes('agent a(b: Bool, c: Bool) -> Text { "{if b}1{else if c}2{else}3{end}{if c}4{end}" }\n') == []
+    assert "E096" in codes('agent a(b: Bool, c: Bool) -> Text { "{else if c}2{end}" }\n')
+    assert "E096" in codes('agent a(b: Bool, c: Bool) -> Text { "{if b}1{else}2{else if c}3{end}" }\n')
+    assert "E096" in codes('agent a(b: Bool, c: Bool) -> Text { "{if b}1{else if c}2" }\n')
+    assert "E097" in codes('agent a(b: Bool, c: Text) -> Text { "{if b}1{else if c}2{end}" }\n')
+
+
+def test_if_compares_only_variants_it_can_be_e098():
+    base = 'type U = low | high\ntype R = { u: U, s: Text, p: done(Text) | open }\n'
+    assert codes(base + 'agent a(r: R) -> Text { "{if r.u == high}x{end}{if r.p != open}y{end}" }\n') == []
+    assert "E098" in codes(base + 'agent a(r: R) -> Text { "{if r.u == hihg}x{end}" }\n')
+    assert "E098" in codes(base + 'agent a(r: R) -> Text { "{if r.s == high}x{end}" }\n')
+    assert "E098" in codes(base + 'agent a(r: R, n: Int) -> Text { "{if n != low}x{end}" }\n')
+    e = [d for d in compile_text(base + 'agent a(r: R) -> Text { "{if r.u == hihg}x{end}" }\n').diagnostics][0]
+    assert "has no variant `hihg`" in e.message and "high" in e.help
 
 
 def test_loop_variables_are_in_scope_only_inside_their_loop():

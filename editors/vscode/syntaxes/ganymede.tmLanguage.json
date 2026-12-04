@@ -7,7 +7,7 @@
       "name": "string.quoted.triple.ganymede",
       "begin": "\"\"\"", "end": "\"\"\"",
       "patterns": [
-        { "name": "keyword.control.template.ganymede", "match": "\\{(for\\s+[A-Za-z_]\\w*\\s+in\\s+[A-Za-z_][\\w.]*|if\\s+(not\\s+)?[A-Za-z_][\\w.]*|else|end)\\}" },
+        { "name": "keyword.control.template.ganymede", "match": "\\{(for\\s+[A-Za-z_]\\w*\\s+in\\s+[A-Za-z_][\\w.]*|(else\\s+)?if\\s+(not\\s+[A-Za-z_][\\w.]*|[A-Za-z_][\\w.]*(\\s*(==|!=)\\s*[A-Za-z_]\\w*)?)|else|end)\\}" },
         { "name": "constant.character.escape.ganymede", "match": "\\{\\{" },
         { "name": "variable.other.interpolated.ganymede", "match": "\\{[A-Za-z_][\\w.]*\\}" }
       ]
@@ -17,7 +17,7 @@
       "begin": "\"", "end": "\"",
       "patterns": [
         { "name": "constant.character.escape.ganymede", "match": "\\\\." },
-        { "name": "keyword.control.template.ganymede", "match": "\\{(for\\s+[A-Za-z_]\\w*\\s+in\\s+[A-Za-z_][\\w.]*|if\\s+(not\\s+)?[A-Za-z_][\\w.]*|else|end)\\}" },
+        { "name": "keyword.control.template.ganymede", "match": "\\{(for\\s+[A-Za-z_]\\w*\\s+in\\s+[A-Za-z_][\\w.]*|(else\\s+)?if\\s+(not\\s+[A-Za-z_][\\w.]*|[A-Za-z_][\\w.]*(\\s*(==|!=)\\s*[A-Za-z_]\\w*)?)|else|end)\\}" },
         { "name": "constant.character.escape.ganymede", "match": "\\{\\{" },
         { "name": "variable.other.interpolated.ganymede", "match": "\\{[A-Za-z_][\\w.]*\\}" }
       ]

@@ -116,6 +116,7 @@ the tool*, not left to discipline:
 | R-LANG-26 | Waits: `human.ask(question)` gives a person's answer, of the type where it goes (typed `let`, assigned variable, parameter, `return`), checked like a review edit (R-LANG-24): one that does not fit is refused and the run keeps waiting. `event NAME: Type "doc"?` declares an event; `event.wait("NAME", d)` gives `received(T) \| timed_out`; `time.sleep(d)` waits. A duration `d` is a number with `s`, `min`, `h` or `d`, more than zero, and only the length of a wait. A wait suspends the run in the journal; its end is fixed when first reached. `event` is a keyword. | Built |
 | R-LANG-27 | Tests: `test "name" { mock... real... stmt* }` declarations run their body like a flow returning `Unit` that may call any flow, with no model, network or journal. `mock NAME(params) = value` or `{ block }` answers every call of an agent or tool, or of `human.approve`, `human.review`, `human.ask` or `event.wait` (giving the values a person or event would); `real T1, T2` runs tools in the sandbox. `expect cond` fails the test when false, showing both sides of a comparison; `calls(name)` counts calls so far. A mock's answer is checked against the call's type (shape before the run, limits and people's answers when it runs). Budgets apply, each mocked agent call counting as one call with no tokens or cost; `time.sleep` takes no time. `test`, `mock`, `real` and `expect` are keywords. | Built |
 | R-LANG-28 | Prompt authoring: `"""..."""` text blocks span lines with no escapes, the line after the opening quotes and the closing quotes' own line dropped and common indentation removed, wherever a string goes. An agent's body may be `{ file "path" }`: a UTF-8 file relative to the declaring `.gmd` file (not a `.gmd`), read and checked like an inline prompt and stored with the run's source, so a resume uses the prompt it started with; `file` is not a keyword. Prompts are templates: `{name.field}` inserts, `{for x in list}...{end}` repeats, `{if flag}` / `{if not flag}` ... `{else}` ... `{end}` include on a `Bool`, `{{` is a literal `{`, and a tag alone on its line takes the line. | Built |
+| R-LANG-29 | Prompt templates match variants: `{if path == variant}` and `{if path != variant}` include a section when a value is (or is not) that variant, matched by name, payload or not; `{else if COND}` chains another condition (any `{if}` form) before an optional `{else}`, and one `{end}` closes the chain. | Built |
 | R-LANG-10 | `and`, `or`, `not` and `try` are keywords and `Error` is a built-in type, in language version 1 (a deliberate break while there are no users; see §9). | Shipped 0.9.0 |
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
@@ -154,6 +155,7 @@ the tool*, not left to discipline:
 | R-CHK-17 | `human.ask` with nothing saying its answer's type is E089; a duration anywhere but a wait's length, a wait's length that is not a duration, or a zero duration is E090; `event.wait` on an undeclared event, or one not named by a text literal, is E091. | Built |
 | R-CHK-18 | Tests: a `mock` or `real` of a flow, an undeclared name, a built-in, an agent marked `real`, or a name given twice is E092; anything a test may reach through the flows it calls that would call a model, tool, person or event, and is neither mocked nor `real`, is E093; a mock that calls anything is E094; `expect` outside a test or on a non-`Bool`, and `calls()` outside a test or on a name it cannot count, are E095; a mock or `real` nothing reaches is W007. A mock names all of the call's parameters or none (E014) and ends every path with `return` (E068). | Built |
 | R-CHK-19 | Prompt templates: unpaired `{for}` / `{if}` / `{else}` / `{end}` are E096; `{for}` over a non-list or `{if}` on a non-`Bool` is E097; names not in scope (parameters, loop variables) are E050 and unknown fields E018, positioned inside text blocks and prompt files; a prompt file that is missing, not UTF-8, a `.gmd` file or not a relative path is E070. | Built |
+| R-CHK-20 | A prompt's `{if x == v}` / `{if x != v}` where `x`'s type is not wholly variants, or has no variant `v`, is E098 (an error, where a flow's `==` with an impossible variant is only W004: a template has nothing else to go wrong). `{else if}` pairs up under E096 and its condition is checked like `{if}`'s. | Built |
 
 ### 5.3 Agents and models
 
@@ -341,7 +343,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | A Python testing helper for pytest | Proposed | Left out of P-10, which keeps tests in the language: `ganymede_flow.testing` with mocks given as Python functions, for application developers. |
 | Scorers and judges beyond one flow | Proposed | Left out of P-10: an eval takes one scorer flow (which may call a judge agent). Several named scores per case, and repeated runs per case to measure variance, would follow. |
 | ~~P-11~~ Prompt authoring: multiline text, prompt files and templates | Built | Retired; moved to §5 (R-LANG-28, R-CHK-19, R-CLI-8); see the decisions below. |
-| Matching on variants in prompt templates | Proposed | Left out of P-11: `{match t.urgency}{high}...{end}`, or `{if t.urgency == high}`. `{if}` takes only a `Bool` for now. |
+| ~~Matching on variants in prompt templates~~ | Built | Moved to §5 (R-LANG-29, R-CHK-20); see the decisions below. |
 
 ### Proposal sketches
 
@@ -352,6 +354,17 @@ of single tool calls inside an agent, image and document inputs, MCP tools, stre
 Postgres journal) are left for later proposals. A new sketch keeps the existing guarantees: the checker still
 proves capabilities only shrink, `gmd estimate` still shows a worst case, and a resumed run still replays rather
 than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
+
+### Decisions taken for matching on variants in templates (now R-LANG-29, R-CHK-20)
+
+- **`{if x == v}` and `{else if}`, not `{match}`**: the comparison reads like a flow's `==`, and `{else if}`
+  covers the several-variant case a `{match}` would have. A template stays one construct for choosing and one
+  for repeating. No payload binding: a template that needs the payload inserts the field it is in.
+- **Only variants**: `{if lang == "en"}` on a `Text` or comparisons of numbers are not templates' business; a
+  flow computes a `Bool` or a variant for them.
+- **An error, not a warning**: E098 for a variant the value cannot be. In a flow such a comparison is W004
+  because the code around it may still mean something; in a prompt it can only be a typo.
+- **No keyword change**: `else if` and `==` inside a tag are template syntax, read only inside prompts.
 
 ### Decisions taken for webhooks that send events (now R-SRV-13)
 
@@ -748,3 +761,4 @@ than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
 | 2026-12-04 | Built P-11: R-LANG-28, R-CHK-19 and R-CLI-8 added as Built, the P-11 sketch replaced by the decisions taken (`file` and `end` are not keywords; `{if}` takes only a `Bool`; `{{` escapes). Matching on variants in templates added to §9 as a proposal. The proposal-sketch introduction now says P-6 to P-11 are all built. |
 | 2026-12-04 | Built thread expiry: R-RUN-14, R-CLI-9 and R-PY-9 added as Built, the §9 row retired with the decisions taken (whole threads go when idle; waiting runs keep them). |
 | 2026-12-04 | Built webhooks that send events: R-SRV-13 added as Built, the §9 row retired with the decisions taken (`event` on a hook; the body names the run; `flow` narrows it). |
+| 2026-12-04 | Built matching on variants in prompt templates: R-LANG-29 and R-CHK-20 added as Built, the §9 row retired with the decisions taken (`{if x == v}` and `{else if}` rather than `{match}`; E098 is an error). |
