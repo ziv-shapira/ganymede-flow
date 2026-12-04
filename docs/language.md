@@ -66,12 +66,12 @@ What a version promises:
   [Waiting](#waiting-for-people-events-and-time).
 - **Keywords**: `import type caps tool agent flow needs idempotent uses tools model within grants let mut if else
   match loop for in max par on_exceed return fail break await effect true false and or not try with
-  matching min memory per thread event test mock real expect`. Keywords cannot be used as names.
+  matching min memory per thread event state test mock real expect`. Keywords cannot be used as names.
 
 ## Declarations
 
 A file is a sequence of declarations, in any order. Tools, agents and flows share one namespace; types,
-capability sets and events each have their own.
+capability sets, events and states each have their own.
 
 ### `import`
 
@@ -143,6 +143,49 @@ Something from outside that a run can wait for with `event.wait("payment_receive
 value it brings. The type is checked like any other (E002), and a value sent to a run must fit it, limits
 included, or it is refused. The text after the type describes it. See
 [Waiting](#waiting-for-people-events-and-time).
+
+### `state`
+
+```
+type Profile = { name: Text, plan: free | pro, escalations: Int in 0..100 }
+
+state profile: Profile per thread = { name: "", plan: free, escalations: 0 }
+
+flow support(message: Text) -> Text {
+  let p = thread.profile                       // what the thread holds now, or the default
+  if p.escalations >= 3 { return handoff(message, p) }
+  thread.profile = { p with escalations: p.escalations + 1 }
+  return answer(message, p)
+}
+```
+
+Facts a thread keeps across its runs, such as a customer's plan or how often they escalated, where
+[`memory N per thread`](#agent) keeps a conversation. A state has a name, a type and a default.
+
+- **Reading.** `thread.NAME` is the value the run's thread holds when it is read, or the default if nothing was
+  written yet; `thread.NAME.field` reads one field. Reads are live: a run resumed after a wait sees what the
+  thread holds then, not what it held when the run started.
+- **Writing.** `thread.NAME = e` replaces the whole value, which must fit the type, limits included (E012). One
+  field cannot be written alone (E099): write `{ thread.NAME with field: e }`. When runs of one thread write
+  the same state at the same time, the last write wins.
+- **Journaled.** Each read and write is a step, so a resumed run gets the value it read before and does not
+  write again.
+- **The default** is a plain value of the type: it cannot call anything or read a state (E099). An unknown
+  `thread.NAME` is E099 too.
+- **A thread is required.** A flow that may read or write a state, directly or through the flows and agents'
+  `tools` it calls, is refused a run without a thread, as for `memory N per thread`. Without the journal
+  (`--no-journal`) such a run fails at its first read or write.
+- **Flows only.** Agents see state only when a flow passes it as an argument, and mocks cannot use it (E094).
+- **A stored value that no longer fits.** If the type changed since a value was written, a read fails the run
+  with an error naming the state. Clear it (`gmd threads clear ID --state NAME`) or set a new value, then
+  resume the run.
+- **From outside.** `gmd threads show ID` lists a thread's state with its memory, `gmd threads clear ID`
+  forgets both (`--state NAME` only one state). Python has `thread_state()`, `set_thread_state()` and
+  `clear_thread(..., state=)`, and HTTP has `GET` and `DELETE /threads/{id}` and
+  `PUT /threads/{id}/state/{name}`. A value set from outside is checked against the declared type.
+  Idle threads forget their state with their memory (`thread_ttl`), and a write counts as activity.
+- **In tests**, every state starts at its default and writes are kept for that test only, so `expect` can read
+  them: `expect thread.profile.escalations == 1`. `FlowTester.run(..., state={...})` sets starting values.
 
 ### `tool`
 
@@ -234,7 +277,7 @@ agent coder(plan: Plan) -> Diff
   - Runs of one thread may run at the same time; each adds its exchanges in the order they finish.
   - What a thread remembers is kept in the journal, encrypted with it when a key is set, and stays until it is
     cleared: `gmd threads` lists threads, `gmd threads show ID` shows what one remembers, and
-    `gmd threads clear ID` (optionally `--agent NAME`) forgets it. The runs themselves stay. Python and HTTP
+    `gmd threads clear ID` (optionally `--agent NAME` or `--state NAME`) forgets it, state included. The runs themselves stay. Python and HTTP
     have the same (see their docs).
   - **Forgetting idle threads.** With `thread_ttl = "30d"` under `[run]` in `ganymede.toml` (a time in `s`,
     `min`, `h` or `d`), a thread is forgotten once it has been idle that long: nothing added to it, no run of it
@@ -417,6 +460,7 @@ flow triage(message: Text) -> Text
 | `let x = e` / `let mut x = e` | Bind a name. Only `mut` bindings can be reassigned. |
 | `let x: T = e` | Bind with a declared type, which `e` must fit (E012). Needed when the value is narrower than what will be assigned later, e.g. `let mut done: [Text] = []`. |
 | `x = e` | Reassign a `mut` binding; the new value must fit its type (E012, E015). |
+| `thread.NAME = e` | Replace the run's thread's value of a [`state`](#state); it must fit the state's type (E012). |
 | `if e { ... } else { ... }` | `e` must be a `Bool` (E069). `else` is optional. To branch on variants, use `match`. |
 | `match e { variant => stmt  variant(x) => stmt  _ => stmt }` | Must cover every variant, or have `_` (E013). `variant(x)` binds the payload (E082 if the variant has none), and `Record(r)` binds a record member of the union. An arm after `_`, or for a variant matched above, never runs (W005). An arm body is one statement, often a block `{ ... }`. |
 | `loop max N { ... }` | Runs the body `N` times. `max N` is required (E020). Leave early with `break`, `return` or `fail`. |
@@ -745,6 +789,8 @@ test "urgent tickets wait for approval" {
   test fails there and says what each side of a comparison was.
 - **`calls(name)`** is how many times the test has called `name` so far: an agent, tool, flow, `human.approve`,
   `human.review`, `human.ask`, `event.wait` or `time.sleep`. Outside a test it is E095.
+- **State** (`state ... per thread`) starts at its default in each test, and what the test writes is kept for
+  that test only. `expect thread.NAME == ...` reads it.
 - **Budgets apply**: each mocked agent call counts as one call that costs nothing and takes no tokens, so a
   `within { calls: N }` is tested, and `cost` and `tokens` budgets are not.
 - **A test fails** when an `expect` is false, when a failure nothing catches ends it (a `fail`, a rejection, a
@@ -905,11 +951,12 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E091 | `event.wait` on an event that is not declared with `event NAME: Type`, or whose name is not a text literal. |
 | E092 | A `mock` or `real` line names what it cannot: a flow, something not declared, a built-in such as `text.of`, an agent marked `real`, or a name mocked or marked twice in one test. |
 | E093 | A test may call an agent, tool, `human.*` or `event.wait`, directly or through the flows it calls, that it neither mocks nor marks `real`. |
-| E094 | A mock calls an agent, tool, flow or person; a mock only computes its answer. |
+| E094 | A mock calls an agent, tool, flow or person, or uses `thread.NAME`; a mock only computes its answer. |
 | E095 | `expect` outside a test, or on something that is not a `Bool`; `calls(name)` outside a test, or on something that is not an agent, tool, flow or mockable built-in. |
 | E096 | A prompt's template tags do not pair up: a `{for}` or `{if}` never closed with `{end}`, or an `{end}` or `{else}` with nothing open (or a second `{else}`). |
 | E097 | A prompt's `{for}` over something that is not a list, or `{if}` on something that is not a `Bool`. |
 | E098 | A prompt's `{if x == v}` or `{if x != v}` where `x` is not a variant value, or its type has no variant `v`. |
+| E099 | `thread.NAME` where no `state NAME` is declared; a write to one field of a state (it is written whole); or a state's default that calls something or reads a state. |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true, because of the types or a declared range (`priority > 5` with `priority: Int in 1..5`). |
 | W005 | A `match` arm that never runs: it comes after `_`, or names a variant an earlier arm matches. |

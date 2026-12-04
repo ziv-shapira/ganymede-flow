@@ -115,6 +115,15 @@ class Effects:
     def time_sleep(self, seconds: float) -> None:
         raise NotImplementedError
 
+    def state_read(self, name: str, check) -> tuple:
+        """The run's thread's value of state `name`: (True, value checked against `check`, an EditType), or
+        (False, None) if nothing was written yet (the caller then uses the declared default)."""
+        raise NotImplementedError
+
+    def state_write(self, name: str, value: Any) -> None:
+        """Replace the thread's value of state `name` with `value` (plain JSON data, already checked)."""
+        raise NotImplementedError
+
     # `par` support: wrappers that need structural step ids (the journal) override these.
     def par_begin(self, n: int) -> Any:
         return None
@@ -611,6 +620,12 @@ class LiveEffects(Effects):
 
     def time_sleep(self, seconds: float) -> None:
         raise FlowFail("`time.sleep` needs the journal, so the run can wait", catchable=False)
+
+    def state_read(self, name: str, check) -> tuple:
+        raise FlowFail(f"`thread.{name}` needs the journal, where a thread's state is kept", catchable=False)
+
+    def state_write(self, name: str, value: Any) -> None:
+        raise FlowFail(f"`thread.{name}` needs the journal, where a thread's state is kept", catchable=False)
 
     def _ask_or_fail(self, value: Any, ask_reason: bool, what: str, edit=None) -> tuple:
         """Without a journal a run cannot wait, so nobody answering ends it (and no `try` may hide that)."""

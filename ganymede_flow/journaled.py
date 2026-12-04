@@ -31,9 +31,10 @@ from typing import Any, Optional
 
 from .effects import NO_EDIT, NO_EVENT, Effects, LiveEffects, NoOneThere, declined_message, review_verdict
 from .errors import (AmbiguousEffect, BudgetExceeded, Cancelled, FlowFail, RecordedFailure, ReplayMismatch,
-                     RuntimeFlowError, Suspended, failure_of)
+                     RuntimeFlowError, StateMismatch, Suspended, failure_of)
 from .journal import Journal, digest, loads
 from .trace import Tracer
+from .typeops import ValidationError
 from .values import short, to_jsonable
 
 
@@ -336,6 +337,47 @@ class JournaledEffects(Effects):
         self.j.pend(self.run_id, p["step"], "time", "time.sleep", self._flow(), p["hash"], p["input"],
                     {"until": until})
         raise Suspended(self.run_id, p["step"], None, kind="time", until=until)
+
+    # ------------------------------------------------------------------ thread state
+    def _state_thread(self, name: str) -> str:
+        if self.thread is None:             # require_thread refuses this before the run is created
+            raise FlowFail(f"`thread.{name}` needs a thread: start the run with one", catchable=False)
+        return self.thread
+
+    def state_read(self, name: str, check) -> tuple:
+        """Live: what the thread holds now, journaled so a replay sees the same value. A stored value that no longer
+        fits the declared type fails the run (nothing is recorded, so it can be resumed once the value is fixed)."""
+        p = self._prepare("state", f"thread.{name}", {"read": name})
+        if p["done"]:
+            out = loads(p["row"]["output"])
+            self._replay(p, shown=out["value"] if out["found"] else "(default)")
+            return (True, self._fits(name, check, out["value"])) if out["found"] else (False, None)
+        thread = self._state_thread(name)
+        found, raw = self.j.get_state(thread, name)
+        value = self._fits(name, check, raw) if found else None
+        self._finish_wait(p, {"found": found, "value": raw})
+        self.tracer.note(f"thread.{name} → {short(raw, 60) if found else '(default)'}")
+        return found, value
+
+    def _fits(self, name: str, check, raw) -> Any:
+        try:
+            return check.check(raw)
+        except ValidationError as e:
+            t = self.thread
+            raise StateMismatch(
+                f"thread `{t}` holds a value of state `{name}` that no longer fits its type ({e}). Clear it with "
+                f"`gmd threads clear {t} --state {name}` or set a new one (`PUT /threads/{t}/state/{name}`, "
+                f"`set_thread_state`), then resume the run") from None
+
+    def state_write(self, name: str, value: Any) -> None:
+        p = self._prepare("state", f"thread.{name}", {"write": value})
+        if p["done"]:
+            self._replay(p, shown="written")
+            return
+        thread = self._state_thread(name)
+        self.j.set_state(thread, name, value, run_id=self.run_id, step=p["step"])
+        self._finish_wait(p, {"written": True})
+        self.tracer.note(f"thread.{name} = {short(value, 60)}")
 
     def _decide(self, name: str, value: Any, edit=None) -> tuple:
         """A person's decision on `value`: (approved, reason, edited), journaled, replayed, or waited for.

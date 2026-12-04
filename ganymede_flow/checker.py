@@ -36,6 +36,8 @@ Capability rules (all static, nothing is inferred):
   E096  a prompt template whose tags do not pair up: `{for}`/`{if}` never closed, `{else}`/`{end}` with nothing open
   E097  a prompt's `{for}` over something that is not a list, or `{if}` on something that is not a Bool
   E098  a prompt's `{if x == v}` (or `!=`) where `x` is not a variant value, or has no variant `v`
+  E099  `thread.NAME` where no `state NAME` is declared, a write to one field of a state (it is written whole), or
+        a state's default that is not a plain value (it calls something, or reads a state)
   W007  a `mock` or `real` that nothing the test runs can reach
   W006  a tool needs a made-up kind (`db.write`) that ganymede.toml [capabilities] does not map to fs/net/shell
         grants, so nothing limits the tool while it runs
@@ -173,6 +175,7 @@ class Checker:
         self.list_elems: dict = {}     # canonical list type name, e.g. "[routine | urgent]" -> its element set
         self.loops = 0                 # how many `loop`/`for` bodies enclose the statement being checked
         self.events: dict = {}         # event name -> EventDecl
+        self.states: dict = {}         # state name -> StateDecl (`state profile: Profile per thread = ...`)
         # The declared type (list[Variant], limits kept) of where the expression being checked goes, if it is
         # written down: a typed `let`, an assignment, a `return`, a parameter. Read once by `expr` and cleared,
         # so only the outermost expression sees it; `human.ask` takes its answer type from it.
@@ -212,6 +215,8 @@ class Checker:
                                           f"`{v.name[:1].lower() + v.name[1:]}({v.payload})`")
             if isinstance(d, N.EventDecl):
                 self.check_type(d.type, d.pos)
+            if isinstance(d, N.StateDecl):
+                self.check_state(d)
             if isinstance(d, N.CapsDecl):
                 self.resolve(d.spec, seen=(d.name,))
             elif isinstance(d, N.ToolDecl):
@@ -243,6 +248,9 @@ class Checker:
         for d in self.program.decls:
             if isinstance(d, N.EventDecl):
                 self._define(self.events, d, "event")
+                continue
+            if isinstance(d, N.StateDecl):
+                self._define(self.states, d, "state")
                 continue
             if isinstance(d, N.TestDecl):
                 self._define(self.tests, d, "test")
@@ -912,9 +920,81 @@ class Checker:
             return self.ends(s.body) and (s.on_exceed is None or self.ends(s.on_exceed))
         return False                                # `loop max N` may run out; `par` binds only
 
+    # ---------- state (`state NAME: T per thread = ...`) ----------
+    def check_state(self, d: N.StateDecl) -> None:
+        """Its type exists, and its default is a plain value of that type (E099 if it calls or reads anything)."""
+        self.check_type(d.type, d.pos)
+        declared = self.type_set(d.type)
+        effects: set = set()
+        self._calls_in(d.default, effects)
+        effects = {n for n in effects if n not in self.payloads}
+        if effects:
+            self.err("E099", f"the default of state `{d.name}` must be a plain value, but it uses "
+                             f"{', '.join(f'`{n}`' for n in sorted(effects))}", d.pos, len(d.name),
+                     help="write the value itself, like `{ name: \"\", visits: 0 }`; a flow can write the real one")
+            return
+        self.dest = d.type
+        t = self.expr(d.default, {}, declared)
+        self.check_literal(d.default, d.type, {})
+        if t is not None and not self.fits(t, declared):
+            self.err("E012", f"state `{d.name}` is declared {fmt_t(declared)}, but its default is {fmt_t(t)}",
+                     d.pos, len(d.name))
+
+    def state_decl(self, e) -> Optional[N.StateDecl]:
+        """The `state` that `thread.NAME` (read or written) names, or None after reporting E099."""
+        d = self.states.get(e.state)
+        if d is None:
+            names = sorted(self.states)
+            self.err("E099", f"`thread.{e.state}`: no `state {e.state}` is declared", e.pos, len(e.name),
+                     help=self.dym(e.state, names) or (f"declared states: {', '.join(names)}" if names else
+                                                       f"declare it: `state {e.state}: Type per thread = value`"))
+        if self.in_mock is not None:
+            self.err("E094", f"mock of `{self.in_mock.name}` uses `thread.{e.state}`: mocks only compute their "
+                             f"answer", e.pos, len(e.name), help="give the value the mock should answer directly")
+        return d
+
+    def state_write(self, s: N.StateWrite, env) -> None:
+        d = self.state_decl(s)
+        if s.path:
+            self.err("E099", f"`{s.name} = ...` writes one field of state `{s.state}`, but a state is written "
+                             f"whole", s.pos, len(s.name),
+                     help=f"write `thread.{s.state} = {{ thread.{s.state} with {s.path[0]}: ... }}`")
+        declared = self.type_set(d.type) if d is not None else None
+        s.checked_type, s.checked_decl = declared, d.type if d is not None else None
+        self.dest = s.checked_decl if not s.path else None
+        t = self.expr(s.value, env, declared if not s.path else None)
+        if d is None or s.path:
+            return
+        self.check_literal(s.value, d.type, env)
+        if t is not None and not self.fits(t, declared):
+            self.err("E012", f"state `{s.state}` is {fmt_t(declared)}, but is assigned {fmt_t(t)}",
+                     s.pos, len(s.name))
+
+    def state_in(self, node) -> Optional[str]:
+        """A state that `node` may read or write, directly or through the flows it calls (and the flows agents
+        may call as tools), or None. A run that may touch one needs a thread."""
+        todo, seen = set(), set()
+        self._calls_in(node, todo)
+        while todo:
+            name = todo.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            if name.startswith("thread."):
+                return name[len("thread."):]
+            d = self.callables.get(name)
+            if isinstance(d, N.FlowDecl):
+                self._calls_in(d.body, todo)
+            elif isinstance(d, N.AgentDecl):
+                todo.update(d.tools)
+        return None
+
     # ---------- recursion ----------
     def _calls_in(self, node, out: set) -> None:
-        """Names of everything called anywhere inside a statement or expression."""
+        """Names of everything called anywhere inside a statement or expression; a state read or written counts as
+        `thread.NAME`."""
+        if isinstance(node, (N.StateRead, N.StateWrite)):
+            out.add(f"thread.{node.state}")
         if isinstance(node, list):
             for x in node:
                 self._calls_in(x, out)
@@ -1019,6 +1099,8 @@ class Checker:
     def stmt(self, s, env):
         if isinstance(s, N.Let):
             env[s.name] = Var(self.let_type(s, env), s.mut, s.type)
+        elif isinstance(s, N.StateWrite):
+            self.state_write(s, env)
         elif isinstance(s, N.Assign):
             v = env.get(s.name)
             s.checked_type = v.type if v is not None else None
@@ -1396,6 +1478,14 @@ class Checker:
         return None
 
     def ident(self, e: N.Ident, env):
+        if isinstance(e, N.StateRead):
+            d = self.state_decl(e)
+            if d is None:
+                return None
+            t = self.type_set(d.type)
+            for seg in e.path:
+                t = self.field_type(t, seg, e)
+            return t
         root, *path = e.name.split(".")
         if root in env:
             t = env[root].type
@@ -1435,7 +1525,8 @@ class Checker:
     def eq(self, e: N.Eq, env):
         lt = self.expr(e.left, env)
         r = e.right
-        if isinstance(r, N.Ident) and r.name.split(".")[0] not in env and r.name not in self.variants:
+        if isinstance(r, N.Ident) and not isinstance(r, N.StateRead) and r.name.split(".")[0] not in env \
+                and r.name not in self.variants:
             if lt is not None:
                 self.warn("W004", f"comparison is never true: {fmt_t(lt)} has no variant `{r.name}`",
                           r.pos, len(r.name), help=f"variants: {fmt_t(lt)}")

@@ -163,6 +163,16 @@ class EventDecl:
 
 
 @dataclass
+class StateDecl:
+    """`state profile: Profile per thread = {...}`: a value each thread keeps across its runs, read as
+    `thread.profile` and written with `thread.profile = value` (P-12)."""
+    name: str
+    type: list                         # list[Variant]
+    default: object                    # an expression: the value before anything is written
+    pos: Pos = NOPOS
+
+
+@dataclass
 class Mock:
     """`mock classify(m) = value` or `mock classify(m) { ... return value }` in a test: what a call of an agent, a
     tool, a person (`human.approve`, `human.review`, `human.ask`) or `event.wait` gives instead of running."""
@@ -201,6 +211,14 @@ class Program:
 class Ident:
     name: str                          # may be dotted: "plan.risk"
     pos: Pos = NOPOS
+
+
+@dataclass
+class StateRead(Ident):
+    """`thread.profile` (or `thread.profile.plan`): the thread's value of a declared `state`. `name` is the whole
+    dotted name as written; `state` is the state's name and `path` the fields after it."""
+    state: str = ""
+    path: list = field(default_factory=list)
 
 
 @dataclass
@@ -356,6 +374,14 @@ class Assign:
     pos: Pos = NOPOS
     checked_type: Optional[frozenset] = None   # the binding's type, set by the checker for run time
     checked_decl: Optional[list] = None        # the binding's declared type as written (with limits), likewise
+
+
+@dataclass
+class StateWrite(Assign):
+    """`thread.profile = value`: replaces the thread's value of a declared `state`. `path` is non-empty only for
+    `thread.profile.plan = ...`, which the checker refuses (a state is written whole)."""
+    state: str = ""
+    path: list = field(default_factory=list)
 
 
 @dataclass

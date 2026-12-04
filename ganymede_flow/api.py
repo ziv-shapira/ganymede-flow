@@ -34,7 +34,7 @@ from .effects import NO_EDIT
 from .errors import GanymedeError, InvalidEdit
 from .estimate import EstimateConfig, Estimator, missing_prices
 from .host import settings_for
-from .journal import Journal, ThreadError, loads
+from .journal import Journal, ThreadError, check_thread_id, loads
 from .journal_crypto import DEFAULT_KEY_ENV
 from .modules import Unit, compile_file, compile_stored
 from .parser import parse
@@ -48,8 +48,8 @@ from .providers import MockProvider, build_provider
 from .testing import FlowFailed, FlowTester, TestResult  # noqa: F401  (public: ganymede_flow.TestResult, ...)
 from .errors import MockError  # noqa: F401  (public: ganymede_flow.MockError)
 from .evals import EvalResult  # noqa: F401  (public: ganymede_flow.EvalResult)
-from .runner import (RunOptions, awaiting, cancel_run, deliver_event, require_thread, resume_run,
-                     start_run)
+from .runner import (RunOptions, StateError, awaiting, cancel_run, check_state_value, deliver_event, require_thread,
+                     resume_run, start_run)
 from .trace import Tracer
 from .typeops import TypeEnv, ValidationError
 from .values import to_jsonable
@@ -454,10 +454,27 @@ class Project:
         return [{k: r[k] for k in ("run_id", "flow", "status", "trigger", "created", "thread")}
                 for r in self.journal.list_runs(status, limit, thread)]
 
-    # ---------------------------------------------------------------- threads (`memory N per thread`)
+    # ---------------------------------------------------------------- threads (`memory N per thread`, `state`)
     def threads(self) -> list:
-        """Every thread in the journal: {thread, runs, exchanges, agents, last}, most recently used first."""
+        """Every thread in the journal: {thread, runs, exchanges, agents, state, last}, most recently used first
+        (`state`: the names of the states it holds)."""
         return self.journal.list_threads()
+
+    def thread_state(self, thread: str) -> dict:
+        """The state a thread holds, by name, as plain Python data. A state never written is not listed: it reads
+        as its declared default."""
+        return {s["name"]: s["value"] for s in self.journal.thread_state(thread)}
+
+    def set_thread_state(self, thread: str, name: str, value: Any) -> None:
+        """Set a thread's value of `state name` (before its first run, say), checked against the type the
+        project declares for it: GanymedeUsageError if no file declares it, the value does not fit, or the thread
+        id is invalid. The value replaces the whole state, as a write in a flow does."""
+        try:
+            check_thread_id(thread)
+            stored = check_state_value((f.chk for f in (self._file(p) for p in self._paths()) if f.ok), name, value)
+        except (StateError, ThreadError) as e:
+            raise GanymedeUsageError(str(e)) from None
+        self.journal.set_state(thread, name, stored, source="python")
 
     def thread_memory(self, thread: str, agent: Optional[str] = None) -> list:
         """What a thread remembers, oldest first: {agent, run_id, question, answer, ts} (one agent's, with
@@ -465,13 +482,14 @@ class Project:
         return [{k: e[k] for k in ("agent", "run_id", "question", "answer", "ts")}
                 for e in self.journal.thread_exchanges(thread, agent)]
 
-    def clear_thread(self, thread: str, agent: Optional[str] = None) -> int:
-        """Forget what a thread remembers (only `agent`'s part, if given); returns how many exchanges were
-        deleted. Its runs stay in the journal."""
-        return self.journal.clear_thread(thread, agent)
+    def clear_thread(self, thread: str, agent: Optional[str] = None, *, state: Optional[str] = None) -> int:
+        """Forget what a thread remembers, memory and state (only agent `agent`'s memory and state `state`, when
+        either is given); returns how many exchanges and state values were deleted. Its runs stay."""
+        return sum(self.journal.clear_thread(thread, agent, state))
 
     def expire_threads(self, idle: Union[None, str, float] = None, *, dry_run: bool = False) -> list:
-        """Forget what every thread idle for longer than `idle` remembers (a time like "30d", or seconds; default:
+        """Forget what every thread idle for longer than `idle` remembers, memory and state (a time like "30d", or
+        seconds; default:
         ganymede.toml run.thread_ttl) and return their ids; with dry_run=True, only return them. A thread is idle
         when nothing was added to it and no run of it started or changed since, and none of its runs is still
         waiting. Its runs stay."""

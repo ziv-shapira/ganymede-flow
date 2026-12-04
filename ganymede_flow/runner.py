@@ -6,6 +6,7 @@ the .gmd file mid-run can never corrupt a replay.
 from __future__ import annotations
 
 import dataclasses
+import difflib
 import json
 import threading
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from .interp import Interpreter
 from .journal import FINAL, Journal, ThreadError, check_thread_id, loads, new_run_id
 from .project import LANGUAGE_DEFAULT, LANGUAGE_VERSIONS
 from .trace import Tracer
+from .values import to_jsonable
 
 EXIT_OK, EXIT_FAIL, EXIT_INVALID, EXIT_PROVIDER, EXIT_RUNTIME, EXIT_REPLAY, EXIT_BUDGET, EXIT_SUSPENDED = (
     0, 2, 3, 4, 5, 6, 7, 10)
@@ -88,14 +90,51 @@ def start_run(journal: Journal, chk, flow, args: dict, source: str, file_path, b
 
 def require_thread(chk, flow, thread: Optional[str]) -> None:
     """Refuse, before a run is created, a thread id that cannot be used, or a missing one when the flow may call
-    a `memory N per thread` agent: without a thread there is nowhere to keep, or find, what it remembers."""
+    a `memory N per thread` agent or use a `state ... per thread`: without a thread there is nowhere to keep, or
+    find, what it remembers."""
     check_thread_id(thread)
     if thread is None:
+        how = (f"pass --thread ID (Python: thread=, HTTP: \"thread\"), the same id for every run that should share "
+               f"what it remembers")
         agent = chk.memory_agent_in(flow.body, per_thread=True)
         if agent is not None:
             raise ThreadError(f"flow `{flow.name}` may call agent `{agent}`, which has `memory ... per thread`, so "
-                              f"it needs a thread: pass --thread ID (Python: thread=, HTTP: \"thread\"), the same "
-                              f"id for every run that should share what it remembers")
+                              f"it needs a thread: {how}")
+        state = chk.state_in(flow.body)
+        if state is not None:
+            raise ThreadError(f"flow `{flow.name}` may use `thread.{state}`, a state kept per thread, so it needs "
+                              f"a thread: {how}")
+
+
+class StateError(GanymedeError):
+    """A thread state value set from outside was refused: `code` is unknown_state (no such `state` is declared)
+    or bad_state (the value does not fit its type)."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+def check_state_value(checkers, name: str, value: Any) -> Any:
+    """A value for state `name` set from outside (`set_thread_state`, `PUT /threads/{id}/state/{name}`), checked
+    against every declaration of it in `checkers` (the project's checked files), as plain JSON data to store."""
+    checkers = list(checkers)
+    decls = [(chk, chk.states[name]) for chk in checkers if name in chk.states]
+    if not decls:
+        names = sorted({n for chk in checkers for n in chk.states})
+        near = difflib.get_close_matches(name, names, n=1)
+        raise StateError("unknown_state", f"no `state {name}` is declared"
+                         + (f"; did you mean `{near[0]}`?" if near else f"; states: {', '.join(names) or '(none)'}"))
+    out, seen = None, set()
+    for chk, decl in decls:
+        if id(decl) in seen:
+            continue
+        seen.add(id(decl))
+        try:
+            out = to_jsonable(EditType(chk.tenv, variants_to_json(decl.type)).check(value))
+        except ValidationError as e:
+            raise StateError("bad_state", f"state `{name}`: {e}") from None
+    return out
 
 
 def resume_run(journal: Journal, run_id: str, loader: Callable, provider, tracer: Tracer,

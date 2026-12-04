@@ -16,15 +16,25 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 ## 0.15.0 - unreleased
 
 New in language version 1, with nothing removed: a program that checked clean before still does and means the
-same, except that `per`, `thread`, `event`, `test`, `mock`, `real` and `expect` are now keywords, so a `.gmd`
+same, except that `per`, `thread`, `event`, `state`, `test`, `mock`, `real` and `expect` are now keywords, so a `.gmd`
 file that uses any of them as a name must rename it, and a prompt that contains `{{` or a template tag
-(`{end}`, `{else}`, `{for x in y}`, `{if x}`) as plain text now reads it differently (see prompts below). **The journal format is now 3**: an older journal is upgraded the first time this version
+(`{end}`, `{else}`, `{for x in y}`, `{if x}`) as plain text now reads it differently (see prompts below). **The journal format is now 4**: an older journal is upgraded the first time this version
 opens it, after a copy is saved as `journal.db.format<N>.bak`, and an older `gmd` cannot open it afterwards.
 Runs started before resume as they were. The HTTP API (1) is unchanged; its additions are optional, and a run's
 `status` may now also be `cancelled`. In the Python API, a custom
 `provider=` keeps working; it is offered new optional keywords only if its `complete()` accepts them. The Python
 API adds `Project.test()`, `Project.eval()`, `TestResult` and `EvalResult`.
 
+- **State per thread**: declare facts a conversation keeps across runs, with a type and a default
+  (`state profile: Profile per thread = { plan: free, visits: 0 }`), read them with `thread.profile` and
+  replace them with `thread.profile = ...`. Reads see the thread's current value and are journaled, so a resumed
+  run replays what it read; writes are checked against the type, limits included. If you change the type and a
+  stored value no longer fits, the run stops with an error saying how to clear or set it. See a thread's state
+  with `gmd threads show ID`, `thread_state()` or `GET /threads/{id}`; set it with `set_thread_state()` or
+  `PUT /threads/{id}/state/{name}`; forget it with `gmd threads clear ID [--state NAME]`, `clear_thread()` or
+  `DELETE /threads/{id}`, which now forget state as well as memory. In tests, state starts at its defaults and
+  `expect thread.profile.visits == 1` works; `FlowTester.run(..., state={...})` sets starting values. This is
+  journal format 4.
 - **Evals with several scores and repeated runs**: `gmd eval ... --score exact --score tone` scores every
   result with each scorer flow and reports each one's mean as well as the overall mean (`score=["exact",
   "tone"]` in Python). `--repeat 5` runs each case five times and reports how much each score varies between

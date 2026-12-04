@@ -7,8 +7,9 @@
                                                "thread": "user-42"?}
                                               header Idempotency-Key: dedupes client retries
     GET  /threads                   admin     threads and what they hold
-    GET  /threads/{id}?agent=       admin     what a thread remembers
-    DELETE /threads/{id}?agent=     admin     forget it (its runs stay)
+    GET  /threads/{id}?agent=       admin     what a thread remembers: memory and state
+    DELETE /threads/{id}?agent=&state=   admin   forget it, or one agent's memory or one state (its runs stay)
+    PUT  /threads/{id}/state/{name} admin     {"value": <the state's new value>}
     GET  /runs/{id}                 admin or approver   (admin: with the journal's steps; approver: see approver_view)
     POST /runs/{id}/approve         admin or approver   {"approved": true | false, "reason": "..." (optional),
                                                          "value": <a changed value for a human.review> (optional)}
@@ -92,6 +93,7 @@ ROUTES = [
     ("GET", re.compile(r"^/threads$"), {ADMIN}),
     ("GET", re.compile(r"^/threads/([^/]+)$"), {ADMIN}),
     ("DELETE", re.compile(r"^/threads/([^/]+)$"), {ADMIN}),
+    ("PUT", re.compile(r"^/threads/([^/]+)/state/([A-Za-z_][A-Za-z0-9_]*)$"), {ADMIN}),
     ("POST", re.compile(r"^/hooks/([A-Za-z0-9_-]+)$"), "hook"),
 ]
 
@@ -231,9 +233,9 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
                 raise ServiceError(403, "bad_host", "without tokens (--no-auth), requests must address the server "
                                                     "as localhost or 127.0.0.1")
             ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-            if method == "POST" and ctype != "application/json":
-                raise ServiceError(415, "unsupported_media_type", "without tokens (--no-auth), POST requests must "
-                                                                  "send Content-Type: application/json")
+            if method in ("POST", "PUT") and ctype != "application/json":
+                raise ServiceError(415, "unsupported_media_type", f"without tokens (--no-auth), {method} requests "
+                                                                  f"must send Content-Type: application/json")
 
         def _handle(self, method, url, match, role):
             path = url.path
@@ -266,9 +268,16 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
                 return 200, {"threads": service.threads()}
             if path.startswith("/threads/"):
                 thread = unquote(match.group(1))
-                agent = parse_qs(url.query).get("agent", [None])[0]
+                if method == "PUT":
+                    body = self._json_body()
+                    if "value" not in body:
+                        raise ServiceError(400, "bad_request", '`value` (the new value) is required, e.g. '
+                                                               '{"value": {"plan": "pro"}}')
+                    return 200, service.set_thread_state(thread, match.group(2), body["value"])
+                q = parse_qs(url.query)
+                agent = q.get("agent", [None])[0]
                 if method == "DELETE":
-                    return 200, service.clear_thread(thread, agent)
+                    return 200, service.clear_thread(thread, agent, q.get("state", [None])[0])
                 return 200, service.thread(thread, agent)
             if path.startswith("/hooks/"):
                 return 202, service.trigger_hook(match.group(1), self._read_body(),

@@ -32,7 +32,7 @@ from ganymede_flow.parser import GanymedeSyntaxError, MissingDependency  # noqa:
 KEYWORDS = ["import", "type", "caps", "tool", "agent", "flow", "needs", "uses", "tools", "model", "within", "grants",
             "idempotent", "let", "mut", "if", "else", "match", "loop", "for", "in", "max", "par", "on_exceed",
             "return", "fail", "await", "effect", "true", "false", "python", "ts",
-            "and", "or", "not", "try", "with", "break", "matching", "min", "memory", "per", "thread", "event",
+            "and", "or", "not", "try", "with", "break", "matching", "min", "memory", "per", "thread", "event", "state",
             "test", "mock", "real", "expect"]
 BUILTINS = ["human.approve", "human.review", "human.ask", "event.wait", "time.sleep",
             "list.len", "list.append", "list.contains", "text.of", "calls"]
@@ -62,8 +62,8 @@ BUDGET_KEYS = ["cost", "time", "calls", "tokens"]
 
 # LSP enums
 SEV = {"error": 1, "warning": 2}
-SYM_FUNCTION, SYM_STRUCT, SYM_CONSTANT, SYM_ENUM = 12, 23, 14, 10
-CK_KEYWORD, CK_FUNCTION, CK_STRUCT, CK_ENUM_MEMBER, CK_CONSTANT, CK_MODULE = 14, 3, 22, 20, 21, 9
+SYM_FUNCTION, SYM_STRUCT, SYM_CONSTANT, SYM_ENUM, SYM_VARIABLE = 12, 23, 14, 10, 13
+CK_KEYWORD, CK_FUNCTION, CK_STRUCT, CK_ENUM_MEMBER, CK_CONSTANT, CK_MODULE, CK_VARIABLE = 14, 3, 22, 20, 21, 9, 6
 
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 
@@ -198,6 +198,8 @@ def describe(decl) -> str:
         sig, extra = f"caps {decl.name} = {_fmt_caps(decl.spec)}", []
     elif isinstance(decl, N.EventDecl):
         sig, extra = f"event {decl.name}: {_fmt_type(decl.type)}", []
+    elif isinstance(decl, N.StateDecl):
+        sig, extra = f"state {decl.name}: {_fmt_type(decl.type)} per thread", [f"read and written as thread.{decl.name}"]
     else:
         return ""
     lines = [sig] + [e for e in extra if e]
@@ -271,6 +273,11 @@ class Server:
 
     def _lookup(self, doc: Document, name: str):
         """(declaration, note) for a name: a declaration directly, or the type a variant belongs to."""
+        if name.startswith("thread."):                     # `thread.profile.plan` -> state `profile`
+            state = name.split(".")[1]
+            for d in self._decls(doc):
+                if isinstance(d, N.StateDecl) and d.name == state:
+                    return d, None
         for d in self._decls(doc):
             if getattr(d, "name", None) == name:
                 return d, None
@@ -315,7 +322,8 @@ class Server:
     def symbols(self, doc: Document) -> list:
         kinds = {N.AgentDecl: (SYM_FUNCTION, "agent"), N.FlowDecl: (SYM_FUNCTION, "flow"),
                  N.ToolDecl: (SYM_FUNCTION, "tool"), N.TypeDecl: (SYM_STRUCT, "type"),
-                 N.CapsDecl: (SYM_CONSTANT, "caps"), N.EventDecl: (SYM_CONSTANT, "event")}
+                 N.CapsDecl: (SYM_CONSTANT, "caps"), N.EventDecl: (SYM_CONSTANT, "event"),
+                 N.StateDecl: (SYM_VARIABLE, "state")}
         out = []
         unit = getattr(doc, "unit", None)
         for d in self._decls(doc):
@@ -335,6 +343,9 @@ class Server:
                  N.TypeDecl: CK_STRUCT, N.CapsDecl: CK_CONSTANT, N.EventDecl: CK_CONSTANT}
         seen = set()
         for d in self._decls(doc):
+            if isinstance(d, N.StateDecl) and f"thread.{d.name}" not in seen:
+                seen.add(f"thread.{d.name}")
+                items.append({"label": f"thread.{d.name}", "kind": CK_VARIABLE, "detail": describe(d).split("\n")[1]})
             if type(d) in kinds and d.name not in seen:
                 seen.add(d.name)
                 items.append({"label": d.name, "kind": kinds[type(d)], "detail": describe(d).split("\n")[1]})

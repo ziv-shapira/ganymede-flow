@@ -20,7 +20,7 @@ from .effects import NO_EVENT
 from .errors import BudgetExceeded, ExpectFailed, FlowFail, RuntimeFlowError, Suspended, failure_of
 from .trace import Tracer
 from .typeops import EditType, ValidationError, variants_to_json
-from .values import Variant
+from .values import Variant, to_jsonable
 
 _COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
 
@@ -123,6 +123,10 @@ class Interpreter:
                 v = self.conform(v, self.chk.type_set(s.type))
                 self.check_limits(s.type, v, f"`{s.name}`", s.pos)
             scope.define(s.name, v)
+        elif isinstance(s, N.StateWrite):
+            v = self.conform(self.eval(s.value, scope), s.checked_type)
+            self.check_limits(s.checked_decl, v, f"`{s.name}`", s.pos)
+            self.fx.state_write(s.state, to_jsonable(v))
         elif isinstance(s, N.Assign):
             v = self.conform(self.eval(s.value, scope), s.checked_type)
             self.check_limits(s.checked_decl, v, f"`{s.name}`", s.pos)
@@ -337,6 +341,8 @@ class Interpreter:
                     raise RuntimeFlowError(f"line {e.pos.line}: no field `{seg}`")
                 v = v[seg]
             return v
+        if isinstance(e, N.StateRead):
+            return self.eval_state(e)
         if isinstance(e, N.Ident):
             return self.eval_ident(e, scope)
         if isinstance(e, N.Call):
@@ -530,6 +536,26 @@ class Interpreter:
         if isinstance(v, Variant):
             return v.name
         return json.dumps(v)
+
+    def state_default(self, decl: N.StateDecl) -> Any:
+        """A state's declared default (pure, so it can be evaluated anywhere), in its type's run-time form."""
+        v = self.conform(self.eval(decl.default, Scope()), self.chk.type_set(decl.type))
+        self.check_limits(decl.type, v, f"the default of state `{decl.name}`", decl.pos)
+        return v
+
+    def eval_state(self, e: N.StateRead) -> Any:
+        """`thread.NAME` (and `thread.NAME.field`): the thread's value now, or the default if none was written."""
+        decl = self.chk.states[e.state]
+        found, v = self.fx.state_read(e.state, EditType(self.chk.tenv, variants_to_json(decl.type)))
+        if not found:
+            v = self.state_default(decl)
+        for seg in e.path:
+            if isinstance(v, Variant) and isinstance(v.payload, dict):
+                v = v.payload
+            if not isinstance(v, dict) or seg not in v:
+                raise RuntimeFlowError(f"`{e.name}`: no field `{seg}`")
+            v = v[seg]
+        return v
 
     def eval_ident(self, e: N.Ident, scope: Scope) -> Any:
         root, *path = e.name.split(".")

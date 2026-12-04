@@ -9,13 +9,14 @@ journal must keep working across upgrades. This page says what is promised.
 
 - The journal's format is a whole number stored in the file itself (SQLite's `PRAGMA user_version`). The
   current format is **3**. `gmd doctor` shows it, e.g.
-  `journal .ganymede/journal.db (format 3): 3 run(s)`.
+  `journal .ganymede/journal.db (format 4): 3 run(s)`.
 
 | Format | First written by | What changed |
 |---|---|---|
 | 1 | 0.8.0 | The first. |
 | 2 | 0.15.0 | Thread memory (`memory N per thread`): a `thread_memory` table, and each run's `thread` and `thread_upto`. A format 1 file is upgraded on first open; its runs have no thread and resume as before. |
 | 3 | 0.15.0 | Waiting for events and time: an `events` table, and each run's `wake_at`. An older file is upgraded on first open; nothing in its runs changes. |
+| 4 | 0.15.0 | Thread state (`state NAME: T per thread`): a `thread_state` table. An older file is upgraded on first open; nothing in its runs changes. |
 - An SQLite file with no format number (format 0) is not a ganymede-flow journal and is never opened as one.
 
 ## What happens when a journal is opened
@@ -97,6 +98,15 @@ thread_ttl` (see [language.md](language.md#agent)); either also rebuilds the fil
 does not linger in it. With a key, the question and answer are encrypted and bound to their thread, run and
 step, a plain row is refused rather than shown to a model, and `encrypt` and `rekey` cover the table.
 
+## Thread state
+
+`thread_state` holds the latest value of each `state` of each thread (see
+[language.md](language.md#state)): the thread, the state's name, the value as JSON, the run and step that wrote
+it (empty when it was set from outside, with `source` saying how) and when. Each write replaces the row. Reads
+and writes are also steps of the run (kind `state`), so a replay gets the value read before and does not write
+again. Rows are cleared, and expire, with the thread's memory. With a key, the value is encrypted and bound to
+its thread and state name.
+
 ## Encryption
 
 The journal holds everything a run handled. To keep that unreadable to anyone who gets the file, set a key:
@@ -111,10 +121,10 @@ With the key set, `gmd`, `gmd serve` and the Python API encrypt every run from t
 another variable, name it in `ganymede.toml`: `[run] journal_key_env = "MY_JOURNAL_KEY"`.
 
 - **What is encrypted:** a run's arguments, source, result and error, each step's input, output, error,
-  conversation checkpoint and tool result, each question and answer a thread remembers, and each event's
-  value, with AES-256-GCM. Each value is bound to its run, step and column, so
+  conversation checkpoint and tool result, each question and answer a thread remembers, each state value it
+  holds, and each event's value, with AES-256-GCM. Each value is bound to its run, step and column, so
   it cannot be copied to another place in the journal without failing to decrypt.
-- **What is not:** run ids, thread ids, flow and agent names, event names, statuses, times (`wake_at`
+- **What is not:** run ids, thread ids, flow and agent names, event and state names, statuses, times (`wake_at`
   included), file paths, step names and kinds, token counts and costs. Choose thread ids that reveal nothing by themselves (an opaque user id rather
   than an email address). `gmd runs` works without the key, but `gmd show`, `gmd resume` and anything that reads a run's
   contents need it. The hashes kept to check a replay (`input_hash`, `source_hash`) are keyed too

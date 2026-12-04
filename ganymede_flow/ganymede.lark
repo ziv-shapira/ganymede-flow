@@ -6,7 +6,7 @@
 
 start: decl*
 
-?decl: import_decl | type_decl | caps_decl | tool_decl | agent_decl | flow_decl | event_decl | test_decl
+?decl: import_decl | type_decl | caps_decl | tool_decl | agent_decl | flow_decl | event_decl | state_decl | test_decl
 
 // `test "urgent tickets wait" { mock classify(m) = {...}  real fs.read  let r = triage("x")  expect r == "y" }`
 test_decl: "test" ESCAPED_STRING "{" (mock_clause | real_clause)* stmt* "}"
@@ -15,6 +15,10 @@ real_clause: "real" NAME ("," NAME)*
 
 // `event payment_received: Payment`: something outside may send a run while it waits (`event.wait`)
 event_decl: "event" NAME ":" union_type ESCAPED_STRING?
+
+// `state profile: Profile per thread = {...}`: kept for each thread across its runs; `thread.profile` reads it,
+// `thread.profile = value` writes it (both are NAMEs and an assignment, so they need no rule of their own)
+state_decl: "state" NAME ":" union_type "per" "thread" "=" expr
 
 // `import "lib/tickets.gmd"`: everything that file declares (and imports) becomes part of this program
 import_decl: "import" ESCAPED_STRING

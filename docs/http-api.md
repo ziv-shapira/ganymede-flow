@@ -65,6 +65,7 @@ token:
 | `GET /threads` | admin | `200` |
 | `GET /threads/{thread}` | admin | `200` |
 | `DELETE /threads/{thread}` | admin | `200` |
+| `PUT /threads/{thread}/state/{name}` | admin | `200` |
 | `POST /hooks/{name}` | [signature](#webhooks) | `202` (a repeated delivery also gets `202`, with `"duplicate": true`) |
 
 `{run_id}` looks like `run_` followed by 8 hex digits. Request bodies are JSON objects with
@@ -237,29 +238,39 @@ The body of `POST /runs`, `approve`, `resume`, hooks, and the top of `GET /runs/
 ### Threads
 
 Agents declared with `memory N per thread` remember their questions and answers across every run started
-with the same `thread` (see the [language reference](language.md#agent)). These endpoints show and clear what
-threads hold. In the path, the thread id is URL-encoded (`customer%201093`).
+with the same `thread` (see the [language reference](language.md#agent)), and a thread keeps the value of each
+[`state`](language.md#state) its runs write. These endpoints show, set and clear what threads hold. In the path, the thread id is URL-encoded (`customer%201093`).
 
-`GET /threads` lists every thread that has runs or memory, most recently used first:
+`GET /threads` lists every thread that has runs, memory or state, most recently used first (`state`: the
+names of the states it holds):
 
 ```json
 {"threads": [{"thread": "customer-1093", "runs": 4, "exchanges": 7, "agents": ["assistant"],
-              "last": "2026-12-04T09:12:03+00:00"}]}
+              "state": ["profile"], "last": "2026-12-04T09:12:03+00:00"}]}
 ```
 
-`GET /threads/{thread}?agent=` shows what the thread remembers, oldest first (only one agent's part, with
-`agent`). Each agent is shown only its own last `N` of these. A thread with no runs and no memory is
-`404 unknown_thread`.
+`GET /threads/{thread}?agent=` shows what the thread remembers: its memory, oldest first (only one agent's
+part, with `agent`), and its state by name. Each agent is shown only its own last `N` exchanges. A state's
+`run_id` is the run that wrote it, or `null` when it was set from outside (`source` then says how). A thread
+with no runs, no memory and no state is `404 unknown_thread`.
 
 ```json
 {"thread": "customer-1093",
  "memory": [{"agent": "assistant", "run_id": "run_1a2b3c4d", "question": "You are a support assistant...",
-             "answer": "Sorry about that! ...", "at": "2026-12-04T09:12:03+00:00"}]}
+             "answer": "Sorry about that! ...", "at": "2026-12-04T09:12:03+00:00"}],
+ "state": [{"name": "profile", "value": {"name": "Dana", "plan": "pro", "escalations": 1},
+            "run_id": "run_1a2b3c4d", "source": "run", "at": "2026-12-04T09:12:03+00:00"}]}
 ```
 
-`DELETE /threads/{thread}?agent=` forgets what the thread remembers (only one agent's part, with `agent`) and
-says how much it forgot: `{"thread": "customer-1093", "forgotten": 7}`. Its runs and their steps stay. Later
-runs of the thread start from nothing.
+`PUT /threads/{thread}/state/{name}` sets the thread's value of a state, for example a CRM id before its first
+run. The body is `{"value": ...}`; the value replaces the whole state and must fit the type the served files
+declare for it (`404 unknown_state` if none does, `400 bad_state` if it does not fit). The answer is
+`{"thread": ..., "name": ..., "value": ...}`.
+
+`DELETE /threads/{thread}?agent=&state=` forgets what the thread remembers, memory and state, or only one
+agent's memory (`agent`) and one state (`state`), and says how much it forgot:
+`{"thread": "customer-1093", "forgotten": 8}`. Its runs and their steps stay. Later runs of the thread start
+from nothing, and read each state's default.
 
 ### Approver view
 
@@ -370,7 +381,8 @@ Every error is JSON with a stable `code`:
 | 400 | `bad_length` | `Content-Length` is missing or invalid. |
 | 400 | `bad_query` | A query parameter is malformed (e.g. `limit`). |
 | 400 | `bad_args` | The flow's arguments do not match its parameters or types. |
-| 400 | `bad_thread` | `thread` is not a string of 1 to 200 printable characters, or is missing for a flow that may call a `memory N per thread` agent. |
+| 400 | `bad_thread` | `thread` is not a string of 1 to 200 printable characters, or is missing for a flow that may call a `memory N per thread` agent or use a `state`. |
+| 400 | `bad_state` | `PUT /threads/{thread}/state/{name}` with a value that does not fit the state's type. Nothing is kept. |
 | 400 | `bad_file` | `file` is outside the project folder. |
 | 400 | `bad_body` | A webhook body is not UTF-8, or not the JSON object the flow needs, or an event hook's body has no run id at `run_field` or nothing at `value_field`. |
 | 401 | `unauthorized` | No valid bearer token. |
@@ -382,7 +394,8 @@ Every error is JSON with a stable `code`:
 | 404 | `unknown_flow` | No served flow has that name. |
 | 404 | `unknown_run` | No run has that id. |
 | 404 | `unknown_hook` | No hook has that name. |
-| 404 | `unknown_thread` | No run and no memory has that thread id. |
+| 404 | `unknown_thread` | No run, memory or state has that thread id. |
+| 404 | `unknown_state` | No served file declares a `state` with that name. |
 | 405 | `method_not_allowed` | The path exists, but not with this method. |
 | 409 | `ambiguous_flow` | Several files define that flow; pass `file`. |
 | 409 | `run_busy` | The run is being worked on right now; retry shortly. |

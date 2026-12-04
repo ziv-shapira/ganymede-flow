@@ -171,7 +171,7 @@ def test_gmd_threads_expire(monkeypatch):
     assert code == 0 and "forgot 0 threads" in out
     (d / "ganymede.toml").write_text('[project]\nname = "t"\n[run]\nthread_ttl = "7d"\n', encoding="utf-8")
     code, out, _ = gmd("threads", "expire", "--journal", journal)
-    assert code == 0 and "old  (1 exchange)" in out and "forgot 1 thread idle for longer than run.thread_ttl" in out
+    assert code == 0 and "old  (1 thing remembered)" in out and "forgot 1 thread idle for longer than run.thread_ttl" in out
     code, _, err = gmd("threads", "expire", "--idle", "soon", "--journal", journal)
     assert code == 1 and "--idle" in err
 

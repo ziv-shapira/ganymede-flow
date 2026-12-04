@@ -497,23 +497,34 @@ def cmd_threads(args) -> int:
         if not rows:
             print("no threads yet (start a run with --thread ID)")
         for t in rows:
+            held = ", ".join(t["agents"] + [f"thread.{s}" for s in t["state"]])
             print(f"{t['thread']:<24} {_plural(t['runs'], 'run'):<8} {_plural(t['exchanges'], 'exchange'):<14} "
-                  f"{_when(t['last']) if t['last'] else '':<20} {', '.join(t['agents'])}")
+                  f"{_when(t['last']) if t['last'] else '':<20} {held}")
         return 0
     if not args.thread:
         raise SystemExit(f"`{_prog()} threads {args.action}` needs a thread id")
     if args.action == "show":
-        rows = journal.thread_exchanges(args.thread, args.agent)
-        if not rows:
-            print(f"thread `{args.thread}` remembers nothing" + (f" for agent `{args.agent}`" if args.agent else ""))
+        rows = [] if args.state and not args.agent else journal.thread_exchanges(args.thread, args.agent)
+        states = [] if args.agent and not args.state else \
+            [s for s in journal.thread_state(args.thread) if not args.state or s["name"] == args.state]
+        if not rows and not states:
+            print(f"thread `{args.thread}` remembers nothing" + (f" for agent `{args.agent}`" if args.agent else "")
+                  + (f" in state `{args.state}`" if args.state else ""))
+        for s in states:
+            by = f"{s['run_id']} step {s['step']}" if s["run_id"] else s["source"]
+            print(f"{_when(s['ts'])}  thread.{s['name']}  ({by})")
+            print(f"  = {short(s['value'], 200)}")
         for e in rows:
             print(f"{_when(e['ts'])}  {e['agent']}  ({e['run_id']} step {e['step']})")
             print(f"  asked:    {short(e['question'], 200)}")
             print(f"  answered: {short(e['answer'], 200)}")
         return 0
-    n = journal.clear_thread(args.thread, args.agent)       # clear
-    what = f"agent `{args.agent}` in thread `{args.thread}`" if args.agent else f"thread `{args.thread}`"
-    print(f"forgot {_plural(n, 'exchange')} of {what}; its runs stay in the journal")
+    exchanges, values = journal.clear_thread(args.thread, args.agent, args.state)       # clear
+    parts = [f"agent `{args.agent}`"] if args.agent else []
+    parts += [f"state `{args.state}`"] if args.state else []
+    what = f"{' and '.join(parts)} in thread `{args.thread}`" if parts else f"thread `{args.thread}`"
+    print(f"forgot {_plural(exchanges, 'exchange')} and {_plural(values, 'state value')} of {what}; its runs stay "
+          f"in the journal")
     return 0
 
 
@@ -537,7 +548,7 @@ def _expire_threads(args, manifest, journal) -> int:
         return 0
     gone = journal.expire_threads(idle)
     for t, n in gone.items():
-        print(f"{t}  ({_plural(n, 'exchange')})")
+        print(f"{t}  ({_plural(n, 'thing')} remembered)")
     print(f"forgot {_plural(len(gone), 'thread')} idle for longer than {said}; their runs stay in the journal")
     return 0
 
@@ -1028,7 +1039,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="list: every thread; show ID: what it remembers; clear ID: forget it (its runs stay); "
                         "expire: forget every thread idle longer than run.thread_ttl (or --idle)")
     t.add_argument("thread", nargs="?", metavar="ID")
-    t.add_argument("--agent", help="only this agent's part of the thread")
+    t.add_argument("--agent", help="only this agent's memory in the thread")
+    t.add_argument("--state", metavar="NAME", help="only this state (`state NAME: T per thread`) of the thread")
     t.add_argument("--idle", metavar="TIME", help="for expire: how long a thread may be idle (30d, 12h, ...)")
     t.add_argument("--dry-run", action="store_true", help="for expire: list the threads it would forget")
     journal_opt(t)

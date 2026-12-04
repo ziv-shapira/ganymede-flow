@@ -63,6 +63,11 @@ class MockError(GanymedeError):
     wrong kind). `try` never catches it: the test, not the flow, is wrong."""
 
 
+class StateMismatch(GanymedeError):
+    """A thread holds a value of a `state` that no longer fits the type the run declares (the source changed).
+    `try` never catches it; the run stays resumable once the value is cleared or set anew."""
+
+
 class AmbiguousEffect(GanymedeError):
     """A step was interrupted after possibly causing side effects; re-running it needs an explicit --rerun."""
 

@@ -22,7 +22,7 @@
         { "name": "variable.other.interpolated.ganymede", "match": "\\{[A-Za-z_][\\w.]*\\}" }
       ]
     },
-    { "name": "storage.type.declaration.ganymede", "match": "\\b(import|type|caps|tool|agent|flow|event|test|mock)\\b" },
+    { "name": "storage.type.declaration.ganymede", "match": "\\b(import|type|caps|tool|agent|flow|event|state|test|mock)\\b" },
     { "name": "keyword.other.clause.ganymede", "match": "\\b(needs|uses|tools|model|within|grants|idempotent|python|ts|matching|min|memory|per|thread|real)\\b" },
     { "name": "keyword.control.ganymede", "match": "\\b(let|mut|if|else|match|loop|for|in|max|par|on_exceed|return|fail|break|await|effect|try|and|or|not|with|expect)\\b" },
     { "name": "constant.language.boolean.ganymede", "match": "\\b(true|false)\\b" },

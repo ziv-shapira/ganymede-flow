@@ -3,6 +3,7 @@
 Tables:
   runs     one row per run: pinned source, arguments, status, result; its thread, if it was started in one
   thread_memory  the questions and answers of `memory N per thread` agents, kept across a thread's runs
+  thread_state   the latest value of each `state NAME: T per thread` of each thread
   triggers idempotency keys
   journal  one row per effect.
            `step` is a path string naming a top-level effect by its position in the program:
@@ -20,7 +21,7 @@ Encryption (journal_crypto.py): given a key, the content columns (RUN_CONTENT, S
 are written and opened as they are read, so everything above this class sees plain values either way.
 
 Format versions (docs/journal.md): the file's format number is SQLite's `PRAGMA user_version`. Format 1 is
-the first; format 2 added thread memory. Opening a journal brings an older format up to JOURNAL_FORMAT, after copying the file to
+the first; format 2 added thread memory, 3 events, 4 thread state. Opening a journal brings an older format up to JOURNAL_FORMAT, after copying the file to
 `<name>.format<N>.bak`; a newer format, or an SQLite file with no format number, is refused without touching
 the file. Each run also records the engine version and the language version it was started with.
 """
@@ -40,7 +41,7 @@ from .errors import GanymedeError
 from .journal_crypto import DEFAULT_KEY_ENV, HMAC_PREFIX, JournalKeyError, Sealer, is_sealed, no_key_error
 from .values import decode, encode
 
-JOURNAL_FORMAT = 3                     # bump with a new entry in MIGRATIONS whenever SCHEMA or replay changes
+JOURNAL_FORMAT = 4                     # bump with a new entry in MIGRATIONS whenever SCHEMA or replay changes
 RUN_CONTENT = ("args", "source", "result", "error")                 # sealed when the journal has a key
 STEP_CONTENT = ("input", "output", "error", "convo", "result")
 THREAD_CONTENT = ("question", "answer")
@@ -56,6 +57,15 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_run ON events (run_id, name, id)
 """
 MAX_THREAD_ID = 200
+
+# Format 4 added `thread_state`: the latest value of each `state` of each thread, written by a run's step (run_id,
+# step) or from outside (`set_thread_state`, source "python:..." or "http:..."; run_id NULL).
+STATE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS thread_state (
+    thread TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, run_id TEXT, step TEXT, source TEXT,
+    ts REAL NOT NULL, PRIMARY KEY (thread, name)
+)
+"""
 
 # Format 2 added `thread_memory` and the runs' `thread` and `thread_upto` columns (`memory N per thread`).
 THREAD_SCHEMA = """
@@ -85,7 +95,7 @@ CREATE TABLE IF NOT EXISTS journal (
     convo TEXT, call_id TEXT, result TEXT, cost INTEGER DEFAULT 0,
     PRIMARY KEY (run_id, step, sub)
 );
-""" + ";" + THREAD_SCHEMA + ";" + EVENT_SCHEMA
+""" + ";" + THREAD_SCHEMA + ";" + EVENT_SCHEMA + ";" + STATE_SCHEMA
 
 
 class JournalFormatError(GanymedeError):
@@ -129,7 +139,13 @@ def _to_format_3(db) -> None:
         db.execute(s)
 
 
-MIGRATIONS: dict = {2: _to_format_2, 3: _to_format_3}
+def _to_format_4(db) -> None:
+    """Format 4: the state each thread keeps (`state NAME: T per thread`). Nothing older changes."""
+    for s in _statements(STATE_SCHEMA):
+        db.execute(s)
+
+
+MIGRATIONS: dict = {2: _to_format_2, 3: _to_format_3, 4: _to_format_4}
 assert sorted(MIGRATIONS) == list(range(2, JOURNAL_FORMAT + 1)), "every format after 1 needs a migration"
 
 
@@ -191,6 +207,11 @@ def _step_at(run_id, step, sub, column) -> str:
 
 def _event_at(run_id, event_id, name) -> str:
     return f"run {run_id}|event {event_id}|{name}|value"
+
+
+def _state_at(thread, name) -> str:
+    """Bound to the thread and the state's name: a value moved to another thread or state fails to open."""
+    return f"thread {thread}|state {name}|value"
 
 
 def _thread_at(thread, run_id, step, column) -> str:
@@ -429,6 +450,10 @@ class Journal:
             for r in self.db.execute("SELECT * FROM events").fetchall():
                 _, sealed = fresh(r["value"], _event_at(r["run_id"], r["id"], r["name"]))
                 self.db.execute("UPDATE events SET value=? WHERE id=?", (sealed, r["id"]))
+            for r in self.db.execute("SELECT * FROM thread_state").fetchall():
+                _, sealed = fresh(r["value"], _state_at(r["thread"], r["name"]))
+                self.db.execute("UPDATE thread_state SET value=? WHERE thread=? AND name=?",
+                                (sealed, r["thread"], r["name"]))
         with self._lock:
             self.db.execute("VACUUM")
         return tuple(counts)
@@ -745,26 +770,35 @@ class Journal:
         return [self._open_exchange(r) for r in rows]
 
     def list_threads(self) -> list:
-        """Every thread that has runs or memory: {thread, runs, exchanges, agents, last}, most recent first.
+        """Every thread that has runs, memory or state: {thread, runs, exchanges, agents, state (names), last}, most
+        recent first.
         Needs no key: thread ids, counts and times are not encrypted."""
         out: dict = {}
         with self._lock:
             for t, runs, last in self.db.execute(
                     "SELECT thread, COUNT(*), MAX(updated) FROM runs WHERE thread IS NOT NULL GROUP BY thread"):
-                out[t] = {"thread": t, "runs": runs, "exchanges": 0, "agents": [], "last": last}
+                out[t] = {"thread": t, "runs": runs, "exchanges": 0, "agents": [], "state": [], "last": last}
             for t, agent, n, last in self.db.execute(
                     "SELECT thread, agent, COUNT(*), MAX(ts) FROM thread_memory GROUP BY thread, agent"):
-                e = out.setdefault(t, {"thread": t, "runs": 0, "exchanges": 0, "agents": [], "last": last})
+                e = out.setdefault(t, {"thread": t, "runs": 0, "exchanges": 0, "agents": [], "state": [],
+                                       "last": last})
                 e["exchanges"] += n
                 e["agents"].append(agent)
                 e["last"] = max(e["last"] or 0, last)
+            for t, name, last in self.db.execute("SELECT thread, name, ts FROM thread_state"):
+                e = out.setdefault(t, {"thread": t, "runs": 0, "exchanges": 0, "agents": [], "state": [],
+                                       "last": last})
+                e["state"].append(name)
+                e["last"] = max(e["last"] or 0, last)
         for e in out.values():
             e["agents"].sort()
+            e["state"].sort()
         return sorted(out.values(), key=lambda e: -(e["last"] or 0))
 
     def idle_threads(self, idle_seconds: float, now: Optional[float] = None, thread: Optional[str] = None) -> list:
-        """Threads (only `thread`, if given) that remember something and have been idle for longer than
-        `idle_seconds`: no exchange added and no run of theirs created or changed since, and no run of theirs
+        """Threads (only `thread`, if given) that remember something (memory or state) and have been idle for
+        longer than `idle_seconds`: no exchange added, no state written and no run of theirs created or changed
+        since, and no run of theirs
         still waiting (running, queued or suspended), which would expect the memory to be there when it goes
         on. Needs no key."""
         sql, params = self._idle_sql(idle_seconds, now, thread)
@@ -775,21 +809,25 @@ class Journal:
     def _idle_sql(idle_seconds: float, now: Optional[float], thread: Optional[str]) -> tuple:
         cutoff = (time.time() if now is None else now) - idle_seconds
         where = "WHERE m.thread = ? " if thread is not None else ""
-        sql = (f"SELECT m.thread FROM thread_memory m {where}GROUP BY m.thread HAVING MAX(m.ts) < ?"
+        kept = "(SELECT thread, ts FROM thread_memory UNION ALL SELECT thread, ts FROM thread_state)"
+        sql = (f"SELECT m.thread FROM {kept} m {where}GROUP BY m.thread HAVING MAX(m.ts) < ?"
                " AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.thread = m.thread"
                " AND (r.updated >= ? OR r.status IN ('running', 'queued', 'suspended')))")
         return sql, ([thread] if thread is not None else []) + [cutoff, cutoff]
 
     def expire_threads(self, idle_seconds: float, now: Optional[float] = None, thread: Optional[str] = None) -> dict:
-        """Forget what idle threads remember (see `idle_threads`), as `clear_thread` does: {thread: exchanges
-        deleted}. Their runs stay. Each delete checks again that the thread is idle, in the same statement, so a
-        run another process starts in it meanwhile keeps its memory."""
+        """Forget what idle threads remember (see `idle_threads`), memory and state, as `clear_thread` does:
+        {thread: exchanges and state values deleted}. Their runs stay. Each delete checks again
+        that the thread is idle, in the same transaction, so a run another process starts in it meanwhile keeps
+        what it needs."""
         out = {}
         for t in self.idle_threads(idle_seconds, now, thread):
             sql, params = self._idle_sql(idle_seconds, now, t)
             with self._lock, self.db:
-                n = self.db.execute(f"DELETE FROM thread_memory WHERE thread = ? AND thread IN ({sql})",
-                                    [t, *params]).rowcount
+                if self.db.execute(sql, params).fetchone() is None:
+                    continue
+                n = self.db.execute("DELETE FROM thread_memory WHERE thread = ?", [t]).rowcount
+                n += self.db.execute("DELETE FROM thread_state WHERE thread = ?", [t]).rowcount
             if n:
                 out[t] = n
         if any(out.values()):
@@ -797,17 +835,55 @@ class Journal:
                 self.db.execute("VACUUM")
         return out
 
-    def clear_thread(self, thread, agent: Optional[str] = None) -> int:
-        """Forget what a thread remembers (one agent's part, with `agent`): returns how many exchanges were
-        deleted. Runs keep their record, steps included; only the memory later runs would see goes. The file is
-        rebuilt (VACUUM) so the deleted text does not stay in its free space."""
-        sql, params = "DELETE FROM thread_memory WHERE thread=?", [thread]
-        if agent:
-            sql += " AND agent=?"
-            params.append(agent)
+    # ---------------- thread state (`state NAME: T per thread`) ----------------
+    def set_state(self, thread, name: str, value: Any, *, run_id: Optional[str] = None, step=None,
+                  source: str = "run") -> None:
+        """Replace a thread's value of state `name` (plain JSON data, checked by the caller)."""
+        text = json.dumps(value, ensure_ascii=False, sort_keys=True)
+        self._exec("INSERT OR REPLACE INTO thread_state (thread, name, value, run_id, step, source, ts)"
+                   " VALUES (?,?,?,?,?,?,?)",
+                   (thread, name, self._seal(text, _state_at(thread, name)), run_id,
+                    None if step is None else str(step), source, time.time()))
+
+    def _open_state(self, r: dict) -> dict:
+        v = r["value"]
+        if is_sealed(v):
+            if self.sealer is None:
+                raise JournalKeyError(f"thread `{r['thread']}` holds encrypted state; set {self.key_env} to the key "
+                                      f"it was written with to read it")
+            v = self.sealer.open(v, _state_at(r["thread"], r["name"]))
+        elif self.sealer is not None:
+            raise JournalKeyError(
+                f"thread `{r['thread']}` holds state `{r['name']}` that is not encrypted, so it is not used: a plain "
+                f"value cannot show whether the journal file was changed. If it was written before the journal key "
+                f"was set, run `gmd journal encrypt`.")
+        return {**r, "value": json.loads(v)}
+
+    def get_state(self, thread, name: str) -> tuple:
+        """(True, value as plain JSON data) if the thread holds state `name`, else (False, None)."""
+        row = self._one("SELECT * FROM thread_state WHERE thread=? AND name=?", (thread, name))
+        return (False, None) if row is None else (True, self._open_state(dict(row))["value"])
+
+    def thread_state(self, thread) -> list:
+        """Every state value a thread holds, by name: {name, value, run_id, step, source, ts}."""
+        rows = self._all("SELECT * FROM thread_state WHERE thread=? ORDER BY name", (thread,))
+        return [self._open_state(dict(r)) for r in rows]
+
+    def clear_thread(self, thread, agent: Optional[str] = None, state: Optional[str] = None) -> tuple:
+        """Forget what a thread remembers: its memory and its state, or only agent `agent`'s memory and state
+        `state`, when either is given. Returns (exchanges deleted, state values deleted). Runs keep their record,
+        steps included; only what later runs would see goes. The file is rebuilt (VACUUM) so the deleted text does
+        not stay in its free space."""
+        everything = not agent and not state
         with self._lock, self.db:
-            n = self.db.execute(sql, params).rowcount
-        if n:
+            exchanges = values = 0
+            if everything or agent:
+                exchanges = self.db.execute("DELETE FROM thread_memory WHERE thread=?" + (" AND agent=?" if agent
+                                            else ""), [thread] + ([agent] if agent else [])).rowcount
+            if everything or state:
+                values = self.db.execute("DELETE FROM thread_state WHERE thread=?" + (" AND name=?" if state
+                                         else ""), [thread] + ([state] if state else [])).rowcount
+        if exchanges or values:
             with self._lock:
                 self.db.execute("VACUUM")
-        return n
+        return exchanges, values

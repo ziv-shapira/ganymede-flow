@@ -66,7 +66,7 @@ what it says. But each is a place where a stronger guarantee could be wrongly as
    agents remember across runs, which stays until it is cleared (`gmd threads clear`) or, with `[run]
    thread_ttl` set, until the thread has been idle that long. Unless you set a journal key, that is plain text, created with your default file
    permissions. With `GANYMEDE_JOURNAL_KEY` set it is encrypted ([journal.md § Encryption](journal.md#encryption)).
-   Still readable: run ids, thread ids, flow and event names, statuses and times (when a waiting run wakes,
+   Still readable: run ids, thread ids, flow, event and state names, statuses and times (when a waiting run wakes,
    too), step names and kinds (so tool and agent names), file paths, token counts and costs. The key protects a journal file that is copied or stolen, not one read by a
    process that has the key. Someone who can write the file but has no key can still delete runs, though no
    longer slip in values a resume would replay. Either way, treat `.ganymede/` as sensitive.

@@ -164,6 +164,8 @@ def _decl(t: Tree):
         return N.ImportDecl(_unquote(c[0]), _pos(c[0]))
     if k == "caps_decl":
         return N.CapsDecl(str(c[0]), _capspec(c[1]), _pos(c[0]))
+    if k == "state_decl":
+        return N.StateDecl(str(c[0]), _union(c[1]), _expr(c[2]), _pos(c[0]))
     if k == "event_decl":
         return N.EventDecl(str(c[0]), _union(c[1]), _pos(c[0]), _unquote(c[2]) if len(c) > 2 else None)
     if k == "tool_decl":
@@ -258,7 +260,11 @@ def _stmt(t: Tree):
             typ, rest = _union(rest[1].children[0]), [rest[0], rest[2]]
         return N.Let(str(rest[0]), mut, _expr(rest[1]), p, type=typ)
     if k == "assign_stmt":
-        return N.Assign(str(c[0]), _expr(c[1]), p)
+        name = str(c[0])
+        if name.startswith("thread."):
+            _, state, *path = name.split(".")
+            return N.StateWrite(name, _expr(c[1]), p, state=state, path=path)
+        return N.Assign(name, _expr(c[1]), p)
     if k == "if_stmt":
         return N.If(_expr(c[0]), _block(c[1]), _block(c[2]) if len(c) > 2 else [], p)
     if k == "match_stmt":
@@ -296,7 +302,11 @@ def _arm(t: Tree) -> N.Arm:
 def _expr(t: Tree):
     k, c, p = str(t.data), t.children, _pos(t)
     if k == "ident":
-        return N.Ident(str(c[0]), _pos(c[0]))
+        name = str(c[0])
+        if name.startswith("thread."):
+            _, state, *path = name.split(".")
+            return N.StateRead(name, _pos(c[0]), state=state, path=path)
+        return N.Ident(name, _pos(c[0]))
     if k == "string":
         return N.Str(_unquote(c[0]), p)
     if k == "number":

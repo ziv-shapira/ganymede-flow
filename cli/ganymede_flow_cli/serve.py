@@ -32,11 +32,11 @@ from ganymede_flow.doctor import flow_files
 from ganymede_flow.effects import NO_EDIT
 from ganymede_flow.errors import InvalidEdit
 from ganymede_flow.estimate import missing_prices
-from ganymede_flow.journal import Journal, ThreadError, loads, new_run_id
+from ganymede_flow.journal import Journal, ThreadError, check_thread_id, loads, new_run_id
 from ganymede_flow.modules import Unit, compile_file, compile_stored
 from ganymede_flow.project import Manifest, ServeConfig
-from ganymede_flow.runner import (RunOptions, awaiting, cancel_run, check_answer, check_edit, deliver_event,
-                                  execute_run, require_thread, resume_run)
+from ganymede_flow.runner import (RunOptions, StateError, awaiting, cancel_run, check_answer, check_edit,
+                                  check_state_value, deliver_event, execute_run, require_thread, resume_run)
 from ganymede_flow.trace import Tracer
 from ganymede_flow.typeops import TypeEnv, ValidationError, variants_from_json
 from ganymede_flow.values import to_jsonable
@@ -328,19 +328,38 @@ class Service:
                  "created": _iso(r["created"]), "updated": _iso(r["updated"]), "thread": r["thread"]}
                 for r in self.journal.list_runs(status, max(1, min(int(limit), 500)), thread)]
 
-    # ---------------------------------------------------------------- threads (`memory N per thread`)
+    # ---------------------------------------------------------------- threads (`memory N per thread`, `state`)
     def threads(self) -> list:
         return [{**t, "last": _iso(t["last"]) if t["last"] else None} for t in self.journal.list_threads()]
 
     def thread(self, thread: str, agent: Optional[str] = None) -> dict:
         rows = self.journal.thread_exchanges(thread, agent)
-        if not rows and not self.journal.list_runs(limit=1, thread=thread):
+        states = self.journal.thread_state(thread)
+        if not rows and not states and not self.journal.list_runs(limit=1, thread=thread):
             raise ServiceError(404, "unknown_thread", f"no thread `{thread}`")
-        return {"thread": thread, "memory": [{"agent": e["agent"], "run_id": e["run_id"], "question": e["question"],
-                                              "answer": e["answer"], "at": _iso(e["ts"])} for e in rows]}
+        return {"thread": thread,
+                "memory": [{"agent": e["agent"], "run_id": e["run_id"], "question": e["question"],
+                            "answer": e["answer"], "at": _iso(e["ts"])} for e in rows],
+                "state": [{"name": s["name"], "value": s["value"], "run_id": s["run_id"], "source": s["source"],
+                           "at": _iso(s["ts"])} for s in states]}
 
-    def clear_thread(self, thread: str, agent: Optional[str] = None) -> dict:
-        return {"thread": thread, "forgotten": self.journal.clear_thread(thread, agent)}
+    def set_thread_state(self, thread: str, name: str, value, who: str = "http:admin") -> dict:
+        """Set a thread's value of a `state`, checked against the type the served files declare for it."""
+        try:
+            check_thread_id(thread)
+        except ThreadError as e:
+            raise ServiceError(400, "bad_thread", str(e)) from None
+        try:
+            stored = check_state_value((e.chk for e in self._scan().values() if not e.errors), name, value)
+        except StateError as e:
+            if e.code == "unknown_state":
+                raise ServiceError(404, "unknown_state", e.message) from None
+            raise ServiceError(400, "bad_state", e.message) from None
+        self.journal.set_state(thread, name, stored, source=who)
+        return {"thread": thread, "name": name, "value": stored}
+
+    def clear_thread(self, thread: str, agent: Optional[str] = None, state: Optional[str] = None) -> dict:
+        return {"thread": thread, "forgotten": sum(self.journal.clear_thread(thread, agent, state))}
 
     # ---------------------------------------------------------------- approvals and resumes
     def approve(self, run_id: str, approved: bool, who: str, reason: Optional[str] = None, edit=NO_EDIT) -> dict:
@@ -448,7 +467,8 @@ class Service:
         return woken
 
     def expire_threads(self) -> dict:
-        """Forget every thread idle for longer than [run] thread_ttl ({} without one): {thread: exchanges}."""
+        """Forget every thread idle for longer than [run] thread_ttl ({} without one): {thread: exchanges and
+        state values forgotten}."""
         m = self.manifest
         if m is None or not m.thread_ttl:
             return {}

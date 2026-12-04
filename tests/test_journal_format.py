@@ -170,13 +170,13 @@ INSERT INTO thread_memory VALUES ('conv-1', 'classify', 1, 'run_00000001', '0', 
 """
 
 
-def test_a_format_2_journal_is_upgraded_to_format_3_with_its_threads():
+def test_a_format_2_journal_is_upgraded_to_the_current_format_with_its_threads():
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "j.db")
         write_db(p, FORMAT_2, user_version=2)
         before = sha(p)
         with Journal(p) as j:
-            assert j.format == 3 == JOURNAL_FORMAT
+            assert j.format == 4 == JOURNAL_FORMAT
             assert j.get_run("run_00000001")["thread"] == "conv-1"
             assert j.thread_history("conv-1", "classify", None, 3) == [("Q", "A")]
             assert j.pending_step("run_00000001")["name"] == "human.approve"
@@ -184,7 +184,12 @@ def test_a_format_2_journal_is_upgraded_to_format_3_with_its_threads():
             j.add_event("run_00000001", "paid", '{"ref": "x"}')                      # the new parts work
             assert [e["name"] for e in j.events("run_00000001")] == ["paid"]
             assert j.due_runs(10.0**12) == []
+            assert j.thread_state("conv-1") == []                                   # format 4: thread state
+            j.set_state("conv-1", "profile", {"plan": "pro"})
+            assert j.get_state("conv-1", "profile") == (True, {"plan": "pro"})
+            assert [t["state"] for t in j.list_threads()] == [["profile"]]
         assert "wake_at" in columns(p, "runs") and "value" in columns(p, "events")
+        assert "value" in columns(p, "thread_state")
         backup = os.path.join(d, "j.db.format2.bak")
         assert sha(backup) == before and file_format(backup) == 2
 

@@ -3,6 +3,7 @@
 A test runs its body like a flow, with no model, no network and no journal: every agent, tool, person and event
 wait it can reach is answered by the test's own `mock`s (the checker makes sure of that, E093), except tools it
 marks `real`, which run in the sandbox as usual. `expect` checks what happened; `calls(name)` counts calls.
+Thread state (`state ... per thread`) starts at its defaults and is kept for the test only.
 Budgets apply, each mocked agent call counting as one call that costs nothing.
 """
 from __future__ import annotations
@@ -22,7 +23,7 @@ from .host import HostSettings, make_bridge
 from .errors import BudgetExceeded, ExpectFailed, FlowFail, GanymedeError, MockError
 from .interp import Interpreter
 from .trace import Tracer
-from .typeops import ValidationError
+from .typeops import EditType, ValidationError, variants_to_json
 from .values import Variant, to_jsonable
 
 
@@ -52,6 +53,7 @@ class TestEffects(LiveEffects):
         self.real = {name for name, _ in test.real}
         self.counts: Counter = Counter()
         self._count_lock = threading.Lock()
+        self.state: dict = {}              # thread state written so far (plain JSON data); unset means the default
 
     # ---------------------------------------------------------------- counting (`calls(name)`)
     def count(self, name: str) -> int:
@@ -150,6 +152,21 @@ class TestEffects(LiveEffects):
 
     def time_sleep(self, seconds: float) -> None:
         self.hit("time.sleep")                     # a test never waits
+
+    # ---------------------------------------------------------------- thread state, kept for this test only
+    def state_read(self, name: str, check) -> tuple:
+        with self._count_lock:
+            found, raw = name in self.state, self.state.get(name)
+        if not found:
+            return False, None
+        try:
+            return True, check.check(raw)
+        except ValidationError as e:
+            raise MockError(f"the starting value of state `{name}` does not fit its type: {e}") from None
+
+    def state_write(self, name: str, value: Any) -> None:
+        with self._count_lock:
+            self.state[name] = value
 
 
 class TestInterpreter(Interpreter):
@@ -280,6 +297,7 @@ class FlowTester:
         self._real: set = set()
         self._calls: dict = {}
         self._project_chk = None
+        self._state: dict = {}
         self._lock = threading.Lock()           # `par` branches may call mocks at the same time
         for name, answer in (mocks or {}).items():
             self.mock(name, answer)
@@ -307,6 +325,26 @@ class FlowTester:
         a flow (the one run included), or `human.approve` (`value`), `human.review` (`value`), `human.ask`
         (`question`), `event.wait` (`event`)."""
         return [dict(c) for c in self._calls.get(name, [])]
+
+    @property
+    def state(self) -> dict:
+        """The thread state after the last `run`, by name, as plain Python data: the starting values it was given
+        and what the flow wrote. A state that holds neither is not listed (it reads as its default)."""
+        return dict(self._state)
+
+    @staticmethod
+    def _start_state(chk, state: Optional[dict]) -> dict:
+        out = {}
+        for name, value in (state or {}).items():
+            decl = chk.states.get(name)
+            if decl is None:
+                raise MockError(f"state={{{name!r}: ...}}: no `state {name}` is declared")
+            try:
+                EditType(chk.tenv, variants_to_json(decl.type)).check(to_jsonable(value))
+            except ValidationError as e:
+                raise MockError(f"state={{{name!r}: ...}} does not fit its type: {e}") from None
+            out[name] = to_jsonable(value)
+        return out
 
     def _answer(self, name: str, args: dict) -> Any:
         entry = self._mocks.get(name)
@@ -337,14 +375,16 @@ class FlowTester:
             if not isinstance(chk.callables.get(name), N.ToolDecl):
                 raise MockError(f"real({name!r}): `{name}` is not a tool")
 
-    def run(self, flow: str, *args, file: Optional[str] = None, **kwargs) -> Any:
+    def run(self, flow: str, *args, file: Optional[str] = None, state: Optional[dict] = None, **kwargs) -> Any:
         """Run `flow` with these arguments (as for `Project.run`) and return its result as plain Python data.
-        FlowFailed if it fails, MockError if it calls something not mocked or a mock's answer does not fit,
-        GanymedeUsageError for bad arguments. `calls()` then says what it called."""
+        `state` gives thread state its starting values by name (others start at their defaults). FlowFailed if
+        it fails, MockError if it calls something not mocked or a mock's answer does not fit, GanymedeUsageError
+        for bad arguments. `calls()` then says what it called, and `state` what the thread holds."""
         app = self._project
         entry, decl = app._find(flow, file)
         values = app._args(decl, entry.chk, args, kwargs)
         self._check(entry.chk)
+        start = self._start_state(entry.chk, state)
         self._project_chk = entry.chk
         self._calls, self._used = {}, Counter()
         opts = app._test_options(entry)
@@ -353,6 +393,7 @@ class FlowTester:
         fx = _PyMockEffects(entry.chk, self, tracer, prices=opts["prices"],
                             host=make_bridge(opts["host"], opts["base_dirs"]), base_dirs=opts["base_dirs"],
                             capabilities=opts["capabilities"])
+        fx.state = self._state = start
         interp = _PyInterpreter(entry.chk, fx, tracer, **({"max_parallel": max_parallel} if max_parallel else {}))
         fx.interp = interp
         try:
