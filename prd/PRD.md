@@ -164,6 +164,7 @@ the tool*, not left to discipline:
 | R-CHK-21 | E099: `thread.NAME` with no `state NAME` declared, a write to one field of a state, or a default that calls something or reads a state. Defaults and writes are type-checked (E012), limits included; mocks cannot use state (E094); states share a namespace of their own (E003 for a duplicate). | Built |
 | R-CHK-22 | Helper calls are typed: E014 for the wrong number of arguments, E012 for an argument of the wrong type (with a hint: `text.of`, `math.to_float`, `math.round`); `list.sort`/`min`/`max` take lists of `Int`, `Float` or `Text` only, `list.sum` of `Int` or `Float`, `math.min`/`max` two of the same number type. Helper names are built-in (E003 to declare one; E071 for `try`). | Built |
 | R-CHK-23 | `T?` does not fit `T` (E012); `some(x)` on a value that cannot be `none` is E017, and `some` with `none` covers a `match` (E013, W005). A map literal's keys are `Text` (E012), a text key written twice is E075, a map is not indexed (E012), and map helpers are typed as R-CHK-22's are. A union with both a map and a record, at any depth, is E100. A variant called `some`, or `none` with a payload, is E003. | Built |
+| R-CHK-24 | E101: an `= mcp` target that is not `server:tool`, or a server `ganymede.toml` does not declare (checked when there is a manifest). W008, once per server: an MCP tool's `needs` are checked before the run but not enforced while it runs. W006 does not apply to MCP tools. | Built |
 
 ### 5.3 Agents and models
 
@@ -196,6 +197,7 @@ the tool*, not left to discipline:
 | R-TOOL-6 | A scoped `net` grant holds in both languages: a tool reaches a host by a name the scope matches, and an address only when the scope matches it or a lookup of an allowed name returned it in the same call. A local socket needs unscoped `net`. The Node worker checks every connection (TCP, TLS, HTTP, `fetch`, WebSocket, UDP) and DNS lookup itself, since `--allow-net` is all or nothing and absent on Node 22. | Shipped 0.13.0 |
 | R-TOOL-7 | Accepting connections (a server, or a UDP socket on a port of its own choosing) needs unscoped `net`, in both languages. The Python worker also checks `socket.sendmsg`, reverse lookups (`getnameinfo`, `gethostbyaddr`) and `getaddrinfo(None)` (a lookup of `localhost`), and checks a path relative to a directory descriptor (`dir_fd=`) where it lands, refusing it where the system cannot say. Security review of 2026-12-03, findings 10–13 and 15. | Shipped 0.14.0 |
 | R-TOOL-8 | A scoped `shell` grant names the programs a tool may start, checked by both workers at every process start: a name (`shell("git")`) allows that program found on PATH, not a copy elsewhere; a pattern with a slash is a path in the project. A command run through a shell needs the shell in the scope. `net` and `shell` scopes need no `path` parameter (E063 and the run-time path check apply to `fs` and made-up kinds only). | Shipped 0.14.0 |
+| R-TOOL-9 | `= mcp "server:tool"` declares a tool of an MCP server, typed like any tool. Servers are `[mcp.NAME]` in `ganymede.toml`: `command` (stdio; a clean environment plus the variables in `env`; `cwd`) or `url` (streamable HTTP; `headers` with `${VAR}` from the environment), and `timeout_seconds`. A server starts at a run's first call to it and stops when the run ends or suspends; a crashed one restarts at the next call. Arguments go by parameter name, an optional one that is `none` left out; a result is read as text for `Text`, as `structuredContent` or JSON text otherwise, then validated; `isError` and protocol errors are tool errors. Servers run outside the sandbox. `gmd doctor` compares each declaration with the server's listed tool (existence, parameter names and JSON types). | Built |
 
 ### 5.5 Budgets
 
@@ -316,6 +318,8 @@ Summarised from [security.md § Limits](../docs/security.md#limits-to-know-about
 - Network scopes for TypeScript tools are checked by the Node worker itself (as strong as the Python sandbox,
   not more); Node's own `--allow-net` is all or nothing, and absent on Node 22.
 - A process a tool starts runs outside the sandbox; a `shell` scope limits which programs, not what they do.
+- MCP servers run outside the sandbox: an MCP tool's `needs` are proved against its callers before the run
+  (W008), but nothing limits the server while it runs.
 - Capability kinds a project makes up are enforced only through what `[capabilities]` maps them to (files,
   hosts, processes); a finer scope like a table name is checked statically only, and an unmapped kind is
   static-only (W006).
@@ -344,6 +348,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~Multi-turn agent memory~~ | Shipped 0.11.0 | Moved to §5 (R-AGT-5); see the decisions below. |
 | ~~Run-time enforcement for capability kinds beyond `fs`, `net`, `shell`~~ | Shipped 0.12.0 | Moved to §5 (R-TOOL-5, R-CHK-15); see the decisions below. Security review finding 8. |
 | ~~Network scoping for TypeScript tools~~ | Shipped 0.13.0 | Moved to §5 (R-TOOL-6); see the decisions below. Security review finding 9. |
+| ~~MCP tools~~ | Built | Moved to §5 (R-TOOL-9, R-CHK-24); see the decisions below. |
 | Publish the VS Code extension to the Marketplace | Proposed | Currently only attached to GitHub releases. |
 | ~~`Option` and `Map` types~~ | Built | Moved to §5 (R-LANG-33, R-LANG-34, R-CHK-23, R-AGT-14); see the decisions below. |
 | ~~Approval of single tool calls inside an agent~~ | Built | Moved to §5 (R-LANG-32, R-AGT-13); see the decisions below. |
@@ -369,10 +374,41 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 
 P-6 to P-11 came from asking what Ganymede lacks for an expert to write agentic flows in it rather than in
 Python or LangGraph, and covered the patterns that could not be written. All six are built: see their decisions
-below. P-12 followed P-8 and is built too. Smaller gaps (namespaced imports, image and document inputs, MCP tools, streaming, OpenTelemetry, a
+below. P-12 followed P-8 and is built too. Smaller gaps (namespaced imports, image and document inputs, streaming, OpenTelemetry, a
 Postgres journal) are left for later proposals. A new sketch keeps the existing guarantees: the checker still
 proves capabilities only shrink, `gmd estimate` still shows a worst case, and a resumed run still replays rather
 than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
+
+### Decisions taken for MCP tools (now R-TOOL-9, R-CHK-24)
+
+Settled with the owner (2026-12-04):
+
+- **Typed declarations, one per tool**: `tool search(q: Text) -> [Issue] needs [net] = mcp "github:search"`,
+  so the checker, limits, descriptions, `idempotent`, `approval`, journaling and tests work as for Python
+  tools, and nothing is learned from a server only at run time. `gmd doctor` compares each declaration with
+  the server. Giving an agent a whole server (`tools [github.*]`) was the alternative.
+- **Declared in `ganymede.toml`, checked statically**: servers are other programs the sandbox cannot police,
+  so an MCP tool's `needs` are proved against its callers before the run, the checker says once per server
+  that nothing limits it while it runs (W008), and the server is trusted with the access it is given.
+  Requiring `shell` to start a server was the alternative.
+- **stdio and streamable HTTP, one server per run**: a local server starts at a run's first call to it and
+  stops when the run ends or suspends, so no state is shared between runs.
+
+Taken while building:
+
+- **No new dependency**: a small JSON-RPC client on the standard library (subprocess pipes, `urllib`, a short
+  server-sent-events reader) rather than the MCP SDK, so `lark` stays the only requirement.
+- **Secrets stay in the environment**: a local server gets a clean environment plus the variables its `env`
+  lists; a remote one's `headers` refer to variables as `${VAR}`, and an unset one stops the call with its
+  name rather than sending an empty token.
+- **Results follow the declared type**: text for `Text`, `structuredContent` (or the text read as JSON) for
+  anything else, then validated as any tool result. An `isError` result is a tool error, so `try` catches it.
+- **`none` arguments are left out**, since MCP servers mark optional parameters by leaving them out of
+  `required`, and many refuse `null`.
+- **Requests from a server** are answered: `ping` with an empty result, anything else (sampling, roots) with
+  "method not found", since a flow's tool call has no model or folders to offer.
+- **E101 needs the manifest**: the server name is checked when a `ganymede.toml` is found; a lone `.gmd` file is
+  checked without it, and an unknown server then fails the call.
 
 ### Decisions taken for `Option` and `Map` types (now R-LANG-33, R-LANG-34, R-CHK-23, R-AGT-14)
 
@@ -907,3 +943,4 @@ Taken while building:
 | 2026-12-04 | Built a standard library of pure helpers: R-LANG-31 and R-CHK-22 added as Built, the §9 gap retired with the decisions taken (parsing returns `number(T) \| not_a_number`; `list.min`/`max` take a fallback; helpers are total). |
 | 2026-12-04 | Built approval of single tool calls: R-LANG-32 and R-AGT-13 added as Built, the §9 gap retired with the decisions taken (`approval` on the tool; a rejection goes back to the model; agents only). |
 | 2026-12-04 | Built `Option` and `Map` types: R-LANG-33, R-LANG-34, R-CHK-23 and R-AGT-14 added as Built, the §9 gap retired with the decisions taken (`T?` is `T | none`; optional fields may be left out in JSON only; `[Text: T]` maps; plain values in unions). |
+| 2026-12-04 | Built MCP tools: R-TOOL-9 and R-CHK-24 added as Built, the §9 gap retired with the decisions taken (typed declarations; servers declared and checked statically, W008; stdio and HTTP, one server per run); §8 updated. |

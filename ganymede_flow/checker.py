@@ -39,6 +39,8 @@ Capability rules (all static, nothing is inferred):
   E099  `thread.NAME` where no `state NAME` is declared, a write to one field of a state (it is written whole), or
         a state's default that is not a plain value (it calls something, or reads a state)
   E100  a union with both a map and a record in it, at any depth (both are JSON objects)
+  E101  an `= mcp` tool whose target is not "server:tool", or names a server ganymede.toml does not declare
+  W008  a tool on an MCP server, which runs outside the sandbox (reported once per server)
   W007  a `mock` or `real` that nothing the test runs can reach
   W006  a tool needs a made-up kind (`db.write`) that ganymede.toml [capabilities] does not map to fs/net/shell
         grants, so nothing limits the tool while it runs
@@ -70,7 +72,8 @@ from .typeops import TypeEnv, regex_problem, variants_to_json
 PRIMITIVES = {"Text", "Int", "Float", "Bool", "Unit"}
 BOOL, INT, FLOAT = frozenset({"Bool"}), frozenset({"Int"}), frozenset({"Float"})
 BUDGET_KEYS = {"cost", "time", "calls", "tokens"}
-HOST_LANGS = {"python", "ts"}
+HOST_LANGS = {"python", "ts", "mcp"}
+MCP_SERVER = re.compile(r"[A-Za-z0-9_-]+")       # a server's name in ganymede.toml ([mcp.NAME])
 LIST_BUILTINS = {"list.len": 1, "list.append": 2, "list.contains": 2}     # name -> arity
 WAITS = {"human.ask", "event.wait", "time.sleep"}       # suspend the run until an answer, an event or a time
 BUILTINS = {"human.approve", "human.review", "text.of", *LIST_BUILTINS, *WAITS, *HELPERS}
@@ -156,9 +159,12 @@ class Var:
 
 
 class Checker:
-    def __init__(self, program: N.Program, capabilities: Optional[dict] = None):
+    def __init__(self, program: N.Program, capabilities: Optional[dict] = None, mcp_servers=None):
         self.program = program
         self.capabilities = capabilities or {}   # ganymede.toml [capabilities]: made-up kinds enforced at run time
+        # ganymede.toml [mcp.NAME] server names, or None when there is no manifest to check `= mcp` targets against
+        self.mcp_servers = None if mcp_servers is None else set(mcp_servers)
+        self.mcp_warned: set = set()             # MCP servers W008 has been reported for
         self.unenforced: set = set()             # made-up kinds already reported by W006
         self.builtins = BUILTINS
         # Variants whose payload type depends on where they come from, like `ok(Text)` from `try f(x)`:
@@ -671,7 +677,7 @@ class Checker:
                          t.pos, len(t.name),
                          help=f"write `needs [{need.name}]` and scope the caller instead, "
                               f"e.g. `uses [{fmt_cap(need)}]`")
-            if (not is_enforced_kind(need.name) and need.name not in self.unenforced
+            if (t.host_lang != "mcp" and not is_enforced_kind(need.name) and need.name not in self.unenforced
                     and mapped_grants(need.name, self.capabilities) is None):
                 self.unenforced.add(need.name)
                 self.warn("W006",
@@ -683,6 +689,31 @@ class Checker:
         if t.host_lang not in HOST_LANGS:
             self.err("E061", f"unknown host language `{t.host_lang}`", t.pos, len(t.name),
                      help=f"use one of: {', '.join(sorted(HOST_LANGS))}")
+        if t.host_lang == "mcp":
+            self.check_mcp_tool(t)
+
+    def check_mcp_tool(self, t: N.ToolDecl):
+        """E101 for a target that is not `server:tool` or names a server ganymede.toml does not declare; W008, once
+        per server, because Ganymede cannot sandbox an MCP server: `needs` are checked before the run only."""
+        server, sep, name = t.host_target.partition(":")
+        if not sep or not MCP_SERVER.fullmatch(server) or not name:
+            self.err("E101", f'tool `{t.name}`: an MCP tool is written `= mcp "server:tool"`, not '
+                             f'"{t.host_target}"', t.pos, len(t.name),
+                     help='name a server declared in ganymede.toml ([mcp.github]) and one of its tools: '
+                          '`= mcp "github:search_issues"`')
+            return
+        if self.mcp_servers is not None and server not in self.mcp_servers:
+            self.err("E101", f"tool `{t.name}` runs on MCP server `{server}`, which ganymede.toml does not declare",
+                     t.pos, len(t.name),
+                     help=self.dym(server, self.mcp_servers) or
+                     f'declare it: [mcp.{server}] with command = ["..."] (a local server) or url = "https://..."')
+            return
+        if server not in self.mcp_warned:
+            self.mcp_warned.add(server)
+            self.warn("W008", f"MCP server `{server}` runs outside Ganymede's sandbox: the `needs` of its tools are "
+                              f"checked before the run, but not enforced while they run", t.pos, len(t.name),
+                      help=f"give the server only the access it needs (its own settings, a token with narrow "
+                           f"scopes); tool `{t.name}` and the others on `{server}` are trusted to stay within it")
 
     def check_agent(self, a: N.AgentDecl):
         self.check_sig(a)
@@ -1969,5 +2000,5 @@ class Checker:
                           f"or narrow what `{d.name}` needs")
 
 
-def check(program: N.Program, capabilities: Optional[dict] = None) -> list:
-    return Checker(program, capabilities).run()
+def check(program: N.Program, capabilities: Optional[dict] = None, mcp_servers=None) -> list:
+    return Checker(program, capabilities, mcp_servers).run()

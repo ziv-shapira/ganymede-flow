@@ -38,6 +38,13 @@ API adds `Project.test()`, `Project.eval()`, `TestResult` and `EvalResult`.
   not as `{"variant": "Text", "value": ...}`, and so is a record when nothing else in the union is a record or
   a variant (as in `Contact?`). `none` is `null`. The old tagged form is still accepted as input. `none`,
   `some` and the `map.` helpers are new built-in names.
+- **MCP tools**: declare a server in `ganymede.toml` (`[mcp.github]` with `command = [...]` for a local one, or
+  `url` and `headers` for a remote one) and use its tools like any other: `tool search(q: Text) -> [Issue]
+  needs [net] = mcp "github:search_issues"`. Agents and flows call them with the usual capability checks,
+  journaling, `idempotent`, `approval` and tests. A server starts with the run and stops when it ends. MCP
+  servers run outside Ganymede's sandbox, so `gmd check` warns about each one (W008); `gmd doctor` starts them
+  and compares your declarations with what they list.
+- Fixed: a tool argument holding a variant (such as an enum value) or `none` is now sent to the tool correctly.
 - **Built-in helpers for text, lists and numbers**, so everyday computing no longer needs a tool:
   `text.lower`, `text.trim`, `text.split`, `text.join`, `text.replace`, `text.slice`, `text.contains` and more;
   `list.sort`, `list.unique`, `list.concat`, `list.slice`, `list.sum`, `list.max(xs, fallback)`;

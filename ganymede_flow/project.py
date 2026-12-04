@@ -31,6 +31,15 @@
     timeout_seconds = 60                # a tool call running longer than this is killed
     env = ["MY_TOOL_TOKEN"]             # environment variables workers may see (they get no others)
 
+    [mcp.github]                        # an MCP server for `= mcp "github:tool"` tools, started with the run
+    command = ["npx", "-y", "@modelcontextprotocol/server-github"]
+    env = ["GITHUB_PERSONAL_ACCESS_TOKEN"]  # passed through from the environment (it gets no others)
+
+    [mcp.search]                        # a remote one, over streamable HTTP
+    url = "https://search.example.com/mcp"
+    headers = { Authorization = "Bearer ${SEARCH_TOKEN}" }   # ${VAR} comes from the environment
+    timeout_seconds = 30                # per call (default: [host] timeout_seconds)
+
     [capabilities]                      # what a made-up capability kind may touch, enforced while tools run
     "db.write" = ['net("db.internal")'] # (kinds with no entry are checked before the run only: W006)
     "pricing.override" = []             # nothing: pure computation
@@ -162,6 +171,7 @@ class Manifest:
     estimate: dict = field(default_factory=dict)      # assumptions for `gmd estimate`
     capabilities: dict = field(default_factory=dict)  # made-up kind -> [Cap] of fs/net/shell grants (W006)
     providers: dict = field(default_factory=dict)     # name -> ProviderConfig, from [providers.NAME]
+    mcp: dict = field(default_factory=dict)           # name -> McpServerConfig, from [mcp.NAME]
     warnings: list = field(default_factory=list)
 
     @property
@@ -206,7 +216,7 @@ def load_manifest(path: Path) -> Manifest:
             if k not in keys:
                 m.warnings.append(f"unknown key `{k}` in [{sec}]")
     for k in data:
-        if k not in KNOWN_KEYS and k not in ("models", "prices", "capabilities", "providers"):
+        if k not in KNOWN_KEYS and k not in ("models", "prices", "capabilities", "providers", "mcp"):
             m.warnings.append(f"unknown section [{k}]")
 
     for label, value in (("project.name", proj.get("name")), ("run.journal", run.get("journal")),
@@ -286,7 +296,75 @@ def load_manifest(path: Path) -> Manifest:
             nums[k] = Decimal(str(v))
         m.prices[model] = Price(nums["input"], nums["output"], nums.get("cache_read"), nums.get("cache_write"))
     m.providers = _load_providers(section("providers"), path)
+    m.mcp = _load_mcp(section("mcp"), path)
     return m
+
+
+MCP_KEYS = {"command", "env", "cwd", "url", "headers", "timeout_seconds"}
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+@dataclass
+class McpServerConfig:
+    """`[mcp.NAME]`: an MCP server whose tools `= mcp "NAME:tool"` declarations call. Either `command` (a local
+    server, spoken to over stdio) or `url` (a remote one, over streamable HTTP)."""
+    name: str
+    command: Optional[list] = None          # argv; the program is looked up on PATH
+    env: tuple = ()                         # environment variables passed through (it gets no others but PATH & co.)
+    cwd: Optional[Path] = None              # where a local server starts (default: the project folder)
+    url: Optional[str] = None
+    headers: dict = field(default_factory=dict)   # sent with every request; `${VAR}` is replaced from the environment
+    timeout: Optional[float] = None         # seconds a call may take (default: [host] timeout_seconds)
+
+
+def _load_mcp(table: dict, path) -> dict:
+    """[mcp.NAME] tables. Secrets stay in the environment: `env` names variables, and headers refer to them as
+    `${VAR}`."""
+    out = {}
+    for name, entry in table.items():
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            raise ManifestError(f"{path}: mcp.{name}: a server name is letters, digits, - or _")
+        if not isinstance(entry, dict):
+            raise ManifestError(f"{path}: mcp.{name} must be a table ([mcp.{name}])")
+        unknown = set(entry) - MCP_KEYS
+        if unknown:
+            raise ManifestError(f"{path}: mcp.{name}: unknown key `{sorted(unknown)[0]}` "
+                                f"(keys: {', '.join(sorted(MCP_KEYS))})")
+        command, url = entry.get("command"), entry.get("url")
+        if (command is None) == (url is None):
+            raise ManifestError(f'{path}: mcp.{name} needs exactly one of `command` (a local server: '
+                                f'command = ["npx", "-y", "some-server"]) or `url` (a remote one)')
+        if command is not None and (not isinstance(command, list) or not command
+                                    or not all(isinstance(x, str) and x for x in command)):
+            raise ManifestError(f'{path}: mcp.{name}.command must be a list of strings, like ["npx", "-y", "pkg"]')
+        if url is not None and not (isinstance(url, str) and re.match(r"^https?://", url)):
+            raise ManifestError(f"{path}: mcp.{name}.url must be an http:// or https:// URL")
+        env = entry.get("env", [])
+        if not isinstance(env, list) or not all(isinstance(x, str) and _ENV_NAME.match(x) for x in env):
+            raise ManifestError(f"{path}: mcp.{name}.env must be a list of environment variable names")
+        if env and url is not None:
+            raise ManifestError(f"{path}: mcp.{name}: `env` is for a local server (`command`); a remote one gets "
+                                f"what it needs through `headers`")
+        headers = entry.get("headers", {})
+        if not isinstance(headers, dict) or not all(isinstance(k, str) and isinstance(v, str)
+                                                    for k, v in headers.items()):
+            raise ManifestError(f'{path}: mcp.{name}.headers must be a table of strings, like '
+                                f'{{ Authorization = "Bearer ${{MY_TOKEN}}" }}')
+        if headers and command is not None:
+            raise ManifestError(f"{path}: mcp.{name}: `headers` are for a remote server (`url`)")
+        cwd = entry.get("cwd")
+        if cwd is not None and (not isinstance(cwd, str) or command is None):
+            raise ManifestError(f"{path}: mcp.{name}.cwd must be a folder (relative to ganymede.toml), "
+                                f"for a local server")
+        t = entry.get("timeout_seconds")
+        if t is not None and (isinstance(t, bool) or not isinstance(t, (int, float)) or t <= 0):
+            raise ManifestError(f"{path}: mcp.{name}.timeout_seconds must be a positive number")
+        root = Path(path).parent
+        out[name] = McpServerConfig(name, list(command) if command else None, tuple(env),
+                                    (root / cwd) if cwd else (root if command else None), url, dict(headers),
+                                    float(t) if t is not None else None)
+    return out
 
 
 PRICE_KEYS = {"input", "output", "cache_read", "cache_write"}

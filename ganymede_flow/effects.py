@@ -25,7 +25,7 @@ from . import prompts
 from .checker import covers_kind
 from .errors import (AmbiguousEffect, BudgetExceeded, FlowFail, HostError, ProviderError, RuntimeFlowError,
                      ValidationFailure, failure_of)
-from .host import InProcessBridge
+from .host import make_bridge
 from .sandbox import compute_policy, scope_is_a_path
 from .providers import ToolCall, Usage
 from .trace import Tracer
@@ -144,7 +144,7 @@ class LiveEffects(Effects):
                  capabilities: dict | None = None):
         self.chk = checker
         self.capabilities = capabilities or {}             # ganymede.toml [capabilities]: made-up kind -> grants
-        self.host = host or InProcessBridge(base_dirs)      # how `tool` declarations actually run
+        self.host = host or make_bridge(None, base_dirs)    # how `tool` declarations actually run
         # the folder relative paths are resolved against when checking scopes (the tools' working directory)
         self.root = Path(getattr(getattr(self.host, "s", None), "cwd", None) or os.getcwd())
         self.meter = meter
@@ -564,11 +564,18 @@ class LiveEffects(Effects):
         for p in tool.params:
             if p.name not in args:
                 raise ValueError(f"missing argument `{p.name}`")
-            kwargs[p.name] = to_jsonable(self.types.validate(p.type, args[p.name], path=p.name))
+            # run-time values (`none`, variants) are written as JSON first, as the tool will receive them
+            kwargs[p.name] = to_jsonable(self.types.validate(p.type, to_jsonable(args[p.name]), path=p.name))
         policy = None
-        if held is not None and getattr(self.host, "sandboxed", False):
-            policy = compute_policy(self.chk.resolve(tool.needs), held, self.capabilities)
-        result = self.host.call(tool, kwargs, policy)
+        if tool.host_lang == "mcp":                    # outside the sandbox: `needs` were proved before the run
+            call_mcp = getattr(self.host, "call_mcp", None)
+            if call_mcp is None:
+                raise HostError("startup", f"tool `{tool.name}` is an MCP tool, but this run has no MCP servers")
+            result = call_mcp(tool, kwargs, self.types.is_text(tool.ret))
+        else:
+            if held is not None and getattr(self.host, "sandboxed", False):
+                policy = compute_policy(self.chk.resolve(tool.needs), held, self.capabilities)
+            result = self.host.call(tool, kwargs, policy)
         if self.types.is_unit(tool.ret):
             return None
         return self.types.validate(tool.ret, result, path=f"{tool.name} result")

@@ -206,24 +206,26 @@ def _compile(main: str, path: Optional[Path], read: Callable, parse: Optional[Ca
     if not broken:
         unit.program = N.Program([d for k in unit.sources for d in programs[k].decls
                                   if not isinstance(d, N.ImportDecl)])
-        unit.chk = Checker(unit.program, _capabilities(path))
+        caps, servers = _manifest_parts(path)
+        unit.chk = Checker(unit.program, caps, servers)
         unit.diagnostics += unit.chk.run()
     order = {k: i for i, k in enumerate(unit.sources)}
     unit.diagnostics.sort(key=lambda d: (order.get(d.pos.file or main, 0), d.pos.line, d.pos.col))
     return unit
 
 
-def _capabilities(path: Optional[Path]) -> Optional[dict]:
-    """ganymede.toml [capabilities] for the project the entry file is in (for W006), or None. A manifest that does
-    not load is reported by whatever loads it to run; checking goes on without it."""
+def _manifest_parts(path: Optional[Path]) -> tuple:
+    """ganymede.toml [capabilities] (for W006) and the names of its [mcp.NAME] servers (for E101) for the project
+    the entry file is in, or (None, None). A manifest that does not load is reported by whatever loads it to run;
+    checking goes on without it."""
     from .project import ManifestError, discover
     if path is None:
-        return None
+        return None, None
     try:
         m = discover(Path(path).parent)
     except (ManifestError, OSError):
-        return None
-    return m.capabilities if m else None
+        return None, None
+    return (m.capabilities, set(m.mcp)) if m else (None, None)
 
 
 def _read(p: Path) -> Optional[str]:

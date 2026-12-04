@@ -28,7 +28,7 @@ import sys
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
@@ -54,6 +54,7 @@ class HostSettings:
     cwd: Optional[Path] = None              # the tools' working directory (the project folder)
     startup_timeout: float = 20.0
     max_result_bytes: int = 1_000_000
+    mcp: dict = field(default_factory=dict)   # ganymede.toml [mcp.NAME] -> McpServerConfig
 
 
 def worker_env(allow=()) -> dict:
@@ -475,10 +476,51 @@ def settings_for(manifest, fallback_cwd) -> HostSettings:
         mode=(manifest.host_mode if manifest and manifest.host_mode else "subprocess"),
         python=exe(manifest.host_python) if manifest else None, node=exe(manifest.host_node) if manifest else None,
         timeout=(manifest.host_timeout if manifest and manifest.host_timeout else 60.0),
-        env=tuple(manifest.host_env) if manifest else (), cwd=root)
+        env=tuple(manifest.host_env) if manifest else (), cwd=root, mcp=dict(manifest.mcp) if manifest else {})
+
+
+class McpBridge:
+    """A bridge for Python and TypeScript tools, plus the run's MCP servers (see ganymede_flow/mcp.py) for
+    `= mcp "server:tool"` tools. Closing it stops the servers, as it stops the workers."""
+
+    def __init__(self, inner, hub):
+        self.inner, self.hub = inner, hub
+        self.sandboxed = inner.sandboxed
+
+    def call(self, tool, args: dict, policy: Optional[dict] = None) -> Any:
+        if tool.host_lang == "mcp":
+            return self.call_mcp(tool, args, False)
+        return self.inner.call(tool, args, policy)
+
+    def call_mcp(self, tool, args: dict, ret_text: bool) -> Any:
+        return self.hub.call(tool, args, ret_text)
+
+    def probe(self, tool, tenv=None) -> Optional[str]:
+        if tool.host_lang == "mcp":
+            return self.hub.probe(tool, tenv)
+        return self.inner.probe(tool)
+
+    def __getattr__(self, name):                 # handshake, worker_count, ... of the inner bridge
+        return getattr(self.inner, name)
+
+    def close(self) -> None:
+        try:
+            self.hub.close()
+        finally:
+            self.inner.close()
+
+    def kill(self) -> None:
+        self.hub.kill()
+        kill = getattr(self.inner, "kill", None)
+        if kill is not None:
+            kill()
 
 
 def make_bridge(settings: Optional[HostSettings], paths=()):
+    from ..mcp import McpHub
     if settings is None or settings.mode == "inprocess":
-        return InProcessBridge(paths)
-    return SubprocessBridge(settings, paths)
+        inner = InProcessBridge(paths)
+    else:
+        inner = SubprocessBridge(settings, paths)
+    s = settings or HostSettings()
+    return McpBridge(inner, McpHub(s.mcp, s.timeout, s.max_result_bytes))

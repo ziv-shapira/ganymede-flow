@@ -216,6 +216,7 @@ tool http.get(url: Text) -> Text
   `idempotent` and `approval` may both be given, in either order.
 - `= python "module:function"` or `= ts "module:function"` names the host code. Python modules are found on the
   `[host] paths` from `ganymede.toml`; TypeScript needs Node 22.6 or newer.
+- `= mcp "server:tool"` calls a tool of an **MCP server**. See [MCP tools](#mcp-tools).
 - **Descriptions.** A text after a tool's, agent's or flow's return type says what it does, and a text after a
   parameter's type says what that parameter is. They are what a model is told when it may call it (an agent's
   `tools`); without one, the model gets a generic line.
@@ -224,6 +225,48 @@ tool http.get(url: Text) -> Text
   tool fs.read(path: Text "A path inside the project") -> Text "Reads a UTF-8 text file."
     needs [fs.read] idempotent = python "tools.fs:read"
   ```
+
+#### MCP tools
+
+A tool may run on a [Model Context Protocol](https://modelcontextprotocol.io) server. Declare the server in
+`ganymede.toml`, and each tool you use from it in a `.gmd` file, with Ganymede types:
+
+```toml
+[mcp.github]                                # a local server, spoken to over stdio
+command = ["npx", "-y", "@modelcontextprotocol/server-github"]
+env = ["GITHUB_PERSONAL_ACCESS_TOKEN"]      # passed through from the environment; it gets no others
+
+[mcp.search]                                # a remote server, over streamable HTTP
+url = "https://search.example.com/mcp"
+headers = { Authorization = "Bearer ${SEARCH_TOKEN}" }   # ${VAR} is read from the environment
+timeout_seconds = 30                        # per call; the default is [host] timeout_seconds
+```
+
+```
+type Issue = { number: Int, title: Text, state: open | closed }
+
+tool search_issues(query: Text, repo: Text?) -> [Issue] "Searches GitHub issues."
+  needs [net] idempotent = mcp "github:search_issues"
+```
+
+- The target is `"server:tool"`: a server declared as `[mcp.NAME]` and the name of one of its tools. A target of
+  another form, or a server `ganymede.toml` does not declare, is E101.
+- Each parameter is sent under its own name in the call's `arguments`; an optional one (`T?`) that is `none` is
+  left out. The result is read by the declared return type: for `Text`, the result's text joined by new lines;
+  for `Unit`, nothing; for anything else, its `structuredContent`, or else its text read as JSON. Then it is
+  checked against the type, limits included, as any tool's result is. An error result (`isError`) or a
+  protocol error is a tool error: `try` catches it as `tool_error`.
+- Everything else works as for other tools: capability checks for callers, agents' `tools`, `idempotent`,
+  `approval`, journaling and replay, `mock` and `real` in tests.
+- **A server runs outside the sandbox.** Ganymede cannot see inside another program, so a tool's `needs` are
+  checked before the run (callers must hold them) but not enforced while it runs; the checker says so once per
+  server (W008). The server has whatever access its process, token or settings give it: keep those narrow. A
+  local server starts with a clean environment (the variables in `env`, beside `PATH` and the like), in the
+  project folder unless `cwd` says otherwise.
+- **One server per run.** A server is started at a run's first call to it and stopped when the run ends or
+  suspends, so nothing is shared between runs. A local server that crashes is started again at the next call.
+- `gmd doctor` starts each server and compares every declaration with the tool the server lists: whether it
+  exists, and the names and JSON types of its parameters.
 
 ### `agent`
 
@@ -1085,7 +1128,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E034 | A tool called from a flow needs a capability the flow does not grant. |
 | E050 | A prompt inserts, or a `{for}` or `{if}` uses, a name that is neither a parameter nor a loop variable in scope. |
 | E060 | Unknown budget key. |
-| E061 | Unknown host language (use `python` or `ts`). |
+| E061 | Unknown host language (use `python`, `ts` or `mcp`). |
 | E062 | A tool's `needs` carries a scope. |
 | E063 | A scoped grant covers a tool with no `path` parameter (not for `net` or `shell`, whose scopes the workers check). |
 | E064 | Malformed budget value. |
@@ -1124,10 +1167,12 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E098 | A prompt's `{if x == v}` or `{if x != v}` where `x` is not a variant value, or its type has no variant `v`. |
 | E099 | `thread.NAME` where no `state NAME` is declared; a write to one field of a state (it is written whole); or a state's default that calls something or reads a state. |
 | E100 | A union that holds both a map and a record, at any depth: both are JSON objects. |
+| E101 | An `= mcp` tool whose target is not `"server:tool"`, or names a server `ganymede.toml` does not declare (`[mcp.NAME]`). |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true, because of the types or a declared range (`priority > 5` with `priority: Int in 1..5`). |
 | W005 | A `match` arm that never runs: it comes after `_`, or names a variant an earlier arm matches. |
-| W006 | A tool needs a capability kind other than `fs`, `net` or `shell` (`db.write`) that `ganymede.toml` `[capabilities]` does not map, so it is checked before the run but not limited while the tool runs. Map it to the grants it needs, or to `[]`. Reported once per kind. |
+| W006 | A tool needs a capability kind other than `fs`, `net` or `shell` (`db.write`) that `ganymede.toml` `[capabilities]` does not map, so it is checked before the run but not limited while the tool runs. Map it to the grants it needs, or to `[]`. Reported once per kind; not for MCP tools, which get W008. |
 | W007 | A test mocks something, or marks a tool `real`, that nothing it runs calls. |
+| W008 | A tool runs on an MCP server, which runs outside the sandbox: its `needs` are checked before the run but not enforced while it runs. Reported once per server. |
 | B001 | A flow's worst case can exceed its budget. |
 | B002 | A `cost` budget is declared but a model has no price. |

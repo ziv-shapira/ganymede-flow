@@ -9,7 +9,8 @@ What Ganymede protects, what it does not, and what the last review found. Read t
 |---|---|---|
 | A tool doing more than it declared, through a bug or a model steering it with bad input | Python and Node workers enforce each call's capabilities (declared needs ∩ what the caller holds) | Good against honest code; **not** a boundary against malicious code (see below) |
 | A flow granting more than it should | The checker proves, before anything runs, that authority only shrinks from flow to agent to tool (E031–E034) | Static and complete |
-| Tools reading the user's secrets from the environment | Workers start with a clean environment; only `[host] env` variables pass through | Good |
+| Tools reading the user's secrets from the environment | Workers start with a clean environment; only `[host] env` variables pass through. Local MCP servers likewise get only their own `[mcp.NAME] env` | Good |
+| An MCP server doing more than its tools declare | Nothing at run time: a server is another program, outside the sandbox. The checker still proves callers hold each MCP tool's `needs`, and warns once per server (W008) | **None** while it runs; give the server narrow access of its own (a scoped token, its own settings) |
 | Strangers calling `gmd serve` | Bearer tokens (compared in constant time), separate admin and approver roles, loopback by default | Good, given TLS in front of anything exposed |
 | Forged or replayed webhooks | HMAC-SHA256 over a timestamp and the raw body, checked before the body is parsed; a 5-minute window; the signature doubles as the idempotency key; hooks are never unsigned | Good. Hooks set to `signature = "body"` (GitHub-style) run each body once, with no time limit; see below |
 | Web pages attacking a `--no-auth` server on localhost | Loopback `Host` header and `application/json` POSTs required | Good |
