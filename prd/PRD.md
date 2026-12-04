@@ -113,6 +113,7 @@ the tool*, not left to discipline:
 | R-LANG-8 | Language versioning: a project declares `language = "1"`; within a version valid programs stay valid and keep their meaning; breaking changes need a new version; the previous version stays supported for ≥1 minor release after a new one ships. | Shipped 0.8.0 |
 | R-LANG-9 | Source files are UTF-8; a UTF-8 BOM is accepted. | Shipped 0.8.2 |
 | R-LANG-25 | `ganymede.toml` is UTF-8 and may start with a UTF-8 BOM, like source files (R-LANG-9); a manifest that is not UTF-8 is a manifest error, not a crash. | Built |
+| R-LANG-26 | Waits: `human.ask(question)` gives a person's answer, of the type where it goes (typed `let`, assigned variable, parameter, `return`), checked like a review edit (R-LANG-24): one that does not fit is refused and the run keeps waiting. `event NAME: Type "doc"?` declares an event; `event.wait("NAME", d)` gives `received(T) \| timed_out`; `time.sleep(d)` waits. A duration `d` is a number with `s`, `min`, `h` or `d`, more than zero, and only the length of a wait. A wait suspends the run in the journal; its end is fixed when first reached. `event` is a keyword. | Built |
 | R-LANG-10 | `and`, `or`, `not` and `try` are keywords and `Error` is a built-in type, in language version 1 (a deliberate break while there are no users; see §9). | Shipped 0.9.0 |
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
@@ -148,6 +149,7 @@ the tool*, not left to discipline:
 | R-CHK-14 | A prompt's `{param.field}` is checked against the parameter's record type (E018). | Shipped 0.10.0 |
 | R-CHK-15 | A tool needing a capability kind other than `fs`, `net` or `shell` that `ganymede.toml` `[capabilities]` does not map is W006, once per kind, with the line to add. | Shipped 0.12.0 |
 | R-CHK-16 | An agent's `with { ... }`: an unknown or repeated key is E086; a value of the wrong kind, out of range or in conflict is E087; `{name}` in `system` is E088. | Built |
+| R-CHK-17 | `human.ask` with nothing saying its answer's type is E089; a duration anywhere but a wait's length, a wait's length that is not a duration, or a zero duration is E090; `event.wait` on an undeclared event, or one not named by a text literal, is E091. | Built |
 
 ### 5.3 Agents and models
 
@@ -204,16 +206,18 @@ the tool*, not left to discipline:
 | R-RUN-10 | `gmd journal rekey` re-encrypts a whole journal under the key in `GANYMEDE_JOURNAL_KEY`, opening it with the one in `GANYMEDE_JOURNAL_KEY_OLD` (the configured variable plus `_OLD`), and rebuilds the keyed replay hashes, in one transaction: a value neither key opens changes nothing. Plain runs are encrypted on the way; the same key twice is refused. `encrypt` and `rekey` then `VACUUM` the file so old contents do not stay in its free pages. | Shipped 0.13.0 |
 | R-RUN-11 | With a journal key, a run is resumed (or approved) only when every content value in it is sealed and every replay hash keyed, so a value put into the file by someone without the key is never replayed; a run from before the key was set resumes after `gmd journal encrypt`. Security review of 2026-12-03, finding 14. | Shipped 0.14.0 |
 | R-RUN-12 | Journal format 2 keeps thread memory (R-AGT-11): each run's `thread` and `thread_upto`, and a `thread_memory` table with one row per finished call of a `per thread` agent, added once per step (replay adds a row only if it is missing). With a key, questions and answers are sealed and bound to their thread, run and step; a plain row is refused rather than given to a model; `encrypt` and `rekey` cover the table. Clearing a thread deletes its rows and `VACUUM`s the file. Format 1 files migrate forward with their runs (tested on a real format 1 file). | Built |
+| R-RUN-13 | Journal format 3: an `events` table keeps events sent to a run until an `event.wait` takes them (the oldest not taken; taking is recorded with the step, so replay takes the same one), and each suspended run's `wake_at` (readable without the key) says when its earliest timed wait ends. Event values are sealed like other content. `cancelled` is a final status that nothing running the run can overwrite; a running run stops at its next step, and tool workers it runs in the same process are stopped at once. Format 2 files migrate forward (tested on a real format 2 file). | Built |
 
 ### 5.7 Command line (`gmd`)
 
 | ID | Requirement | Status |
 |---|---|---|
-| R-CLI-1 | Commands: `new`, `doctor`, `check`, `estimate`, `run`, `resume`, `runs`, `show`, `serve`, `lsp`. | Shipped 0.8.0 |
+| R-CLI-1 | Commands: `new`, `doctor`, `check`, `estimate`, `run`, `resume`, `runs`, `show`, `serve`, `lsp` (later also `journal`, `threads`, `signal` and `cancel`; see below). | Shipped 0.8.0 |
 | R-CLI-2 | `gmd doctor` reports what is set up, what is missing and how to fix it (Python, API key, models, journal, every `.gmd` file and its tools). | Shipped 0.8.0 |
 | R-CLI-3 | `python -m ganymede_flow_cli` works as an alternative to `gmd`. | Shipped 0.8.0 |
 | R-CLI-4 | `gmd journal keygen` prints a new journal key; `gmd journal encrypt` encrypts the runs a journal still holds in plain text (R-RUN-9). | Shipped 0.12.0 |
 | R-CLI-5 | `gmd run --thread ID` starts a run in a thread; `gmd runs --thread ID` lists a thread's runs; `gmd threads` lists threads, `gmd threads show ID` shows what one remembers, `gmd threads clear ID [--agent NAME]` forgets it (R-AGT-11). | Built |
+| R-CLI-6 | `gmd resume RUN --answer VALUE` answers a `human.ask` (the text as typed for `Text`, JSON otherwise; refused if it does not fit). `gmd signal RUN NAME [VALUE \| --value-file F]` sends an event and continues the run if it waits for it. `gmd cancel RUN` cancels a run; resuming it exits with code 11. A suspended run's report says what it waits for and how to continue it. | Built |
 
 ### 5.8 HTTP server (`gmd serve`) — spec: [http-api.md](../docs/http-api.md)
 
@@ -230,6 +234,7 @@ the tool*, not left to discipline:
 | R-SRV-9 | A `signature = "body"` hook uses its signature as the idempotency key, with no time limit, so a body is run once whatever unsigned delivery id comes with it; senders that mean to send one body twice use `timestamped`. Replaces the delivery-id keys of R-SRV-3's body-only mode. | Shipped 0.14.0 |
 | R-SRV-10 | When no admin token is set, `gmd serve` writes the one it generates to `.ganymede/admin-token` (0600 on POSIX), removed on shutdown, and never prints it. | Shipped 0.14.0 |
 | R-SRV-11 | `POST /runs` takes an optional `thread` (`400 bad_thread` when it is invalid, or missing for a flow that needs one); run summaries and `GET /runs?thread=` carry it. Admin-only `GET /threads`, `GET /threads/{id}` and `DELETE /threads/{id}` (with `?agent=`) list, show and clear threads. `gmd serve` refuses to start with a hook or schedule on a flow that needs a thread. Additive: HTTP API stays version 1. | Built |
+| R-SRV-12 | `POST /runs/{id}/answer` (admin or approver; `400 invalid_answer`, `409 not_awaiting_answer`), `POST /runs/{id}/events/{name}` (admin; `400 bad_event`, `409 run_ended`; `delivered` says whether the run was waiting) and `POST /runs/{id}/cancel` (admin; `409 run_ended`). `awaiting.kind` adds `input` (with the answer's JSON Schema), `event` and `time` (with `until`); status adds `cancelled`. The approver token sees and answers runs waiting at `human.ask`, but not runs waiting for events or time. `gmd serve` wakes runs whose timed wait is over. Additive: HTTP API stays version 1. | Built |
 
 ### 5.9 Python API — spec: [python-api.md](../docs/python-api.md)
 
@@ -241,6 +246,7 @@ the tool*, not left to discipline:
 | R-PY-4 | The public API is exactly `ganymede_flow.__all__`; everything else is internal. | Shipped 0.8.0 |
 | R-PY-5 | `Project.resume(..., reason=None)` passes a rejection's reason. | Shipped 0.9.0 |
 | R-PY-6 | `Project.run(..., thread=None)` starts a run in a thread (`GanymedeUsageError` when it is invalid or missing but needed); `runs(thread=)`, `threads()`, `thread_memory(thread, agent=None)` and `clear_thread(thread, agent=None)` (R-AGT-11). | Built |
+| R-PY-7 | `Project.resume(..., answer=value)` answers a `human.ask` (`GanymedeUsageError` if it does not fit; the run keeps waiting); `signal(run_id, event, value=None)` sends an event and continues the run if it waits for it; `cancel(run_id)` cancels a run. `RunResult.awaiting` carries `kind` and, for timed waits, `until`; `status` may be `cancelled`. | Built |
 
 ### 5.10 Editor support
 
@@ -284,9 +290,10 @@ Summarised from [security.md § Limits](../docs/security.md#limits-to-know-about
   static-only (W006).
 - Body-only webhook signatures cover no timestamp, so such hooks run each body once: two identical bodies are
   one run.
-- The approver token sees the value it is asked to approve, and can approve any waiting run whose id it learns.
-- The journal is plain text unless a journal key is set; with one, run ids, flows, statuses, times, step and
-  tool names, file paths, token counts and costs still are. Changing the key (`gmd journal rekey`) needs everything using the journal stopped, and copies made
+- The approver token sees the value it is asked to approve (or the question it is asked to answer), and can
+  approve or answer any waiting run whose id it learns.
+- The journal is plain text unless a journal key is set; with one, run ids, flows, event names, statuses, times,
+  step and tool names, file paths, token counts and costs still are. Changing the key (`gmd journal rekey`) needs everything using the journal stopped, and copies made
   before it still open with the old key.
 - No TLS, rate limiting or CORS in `gmd serve`.
 
@@ -316,14 +323,15 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~P-8~~ Memory that lasts across runs (threads) | Built | Retired; moved to §5 (R-AGT-11, R-RUN-12, R-CLI-5, R-SRV-11, R-PY-6); see the decisions below. Journal format 2. |
 | Forget idle threads after a time (`[run] thread_ttl`) | Proposed | Left out of P-8: threads are cleared on demand. Threads hold personal data, so expiry is worth adding. |
 | Typed key-value state per thread | Proposed | Beyond conversation memory: facts a flow reads and writes for a thread. A possible follow-up to P-8. |
-| P-9 Waiting for input, events and time; cancelling runs | Proposed | Sketch below. `human.ask`, `event.wait`, `time.sleep`, and `cancel` in the CLI, HTTP and Python. |
+| ~~P-9~~ Waiting for input, events and time; cancelling runs | Built | Retired; moved to §5 (R-LANG-26, R-CHK-17, R-RUN-13, R-CLI-6, R-SRV-12, R-PY-7); see the decisions below. Journal format 3. |
+| Webhooks that send events to runs | Proposed | Left out of P-9: a `[serve.hooks.NAME]` that maps a delivery to `event NAME` and a field naming the run. Events come from `POST /runs/{id}/events/{name}`, `gmd signal` and `signal()` for now. |
 | P-10 Tests, input-matched mocks and evals | Proposed | Sketch below. Typed `test` declarations checked like flows; `gmd test`; `gmd eval` over a dataset. |
 | P-11 Prompt authoring: multiline text, prompt files and templates | Proposed | Sketch below. Real prompts are long; today they are one string with `\n` escapes. |
 
 ### Proposal sketches
 
 These came from asking what Ganymede lacks for an expert to write agentic flows in it rather than in Python or
-LangGraph. P-6 to P-11 cover the patterns that could not be written (P-6, P-7 and P-8 are built: see their
+LangGraph. P-6 to P-11 cover the patterns that could not be written (P-6 to P-9 are built: see their
 decisions below);
 smaller gaps (a standard library of
 pure helpers, `Option` and `Map` types, namespaced imports, approval of single tool calls inside an agent,
@@ -335,52 +343,6 @@ Every sketch keeps the existing guarantees: the checker still proves capabilitie
 still shows a worst case, and a resumed run still replays rather than re-runs. New keywords would be a break
 in language version 1, taken while there are no users and noted in the CHANGELOG, as for `try`, `with` and
 `memory`.
-
-#### P-9 Waiting for input, events and time; cancelling runs
-
-**Problem.** A run can wait only for a yes/no (`human.approve`) or a review (`human.review`). It cannot ask a
-person for a value, wait for an outside system ("payment received"), wait for time to pass ("check again
-tomorrow"), and nobody can stop a run that is going wrong. All the machinery to wait is already there:
-suspension, resume and the journal.
-
-**Sketch.**
-
-```
-let qty: Int in 1..100 = await human.ask("How many licences should we order?")
-
-match await event.wait("payment_received", 48h) {    // received(Payment) | timed_out
-  received(p) => ...
-  timed_out   => fail "no payment in 48 hours"
-}
-
-await time.sleep(24h)
-```
-
-- **`human.ask(question)`** takes its answer type from where the value goes (a typed `let`, a parameter, a
-  `return`, a field), as record literals do (R-LANG-14); with nowhere to take it from, a new error. The answer
-  is checked like a review edit (R-LANG-24): one that does not fit is refused and the run keeps waiting. HTTP:
-  `awaiting.kind = "input"` with the answer's JSON Schema; `POST /runs/{id}/answer`. The approver token may
-  answer, as it may approve. CLI: `gmd resume RUN --answer VALUE`. Python: `resume(..., answer=...)`.
-- **`event.wait(name, timeout)`** suspends until the event arrives or the time is up, giving
-  `received(T) | timed_out` (`T` from the destination, as above). Events come from
-  `POST /runs/{id}/events/{name}` (admin token), from a webhook mapped to the event with a field naming the run,
-  or from `gmd signal RUN name VALUE`. An event that arrives before the run waits is kept for it.
-- **`time.sleep(d)`** suspends the run until a time. `gmd serve` wakes it; `gmd resume` before then keeps it
-  waiting. The wake time is journaled, so replay is the same whatever the clock says.
-- Durations use the budget quantities (`30s`, `5min`, `48h`), allowed as arguments here. Waiting time does not
-  count toward `time`, as for people today (R-BUD-2).
-- **Cancel**: `gmd cancel RUN`, `POST /runs/{id}/cancel` (admin), `Project.cancel(run)`. A running tool's
-  worker is stopped; a non-idempotent tool that was running is recorded as unknown. `cancelled` is final: the
-  run cannot be resumed.
-- `try` catches nothing new: a timeout is a value, not a failure.
-
-**Compatibility.** New built-ins, not keywords; a program that declared a tool named `event.wait` would break.
-HTTP API: new endpoints and `awaiting.kind` values (additive). Journal: new step kinds; probably no format
-change, to be confirmed.
-
-**Open questions.** Should an event name be declared (`event payment_received: Payment`) so senders and the
-checker agree on its type in one place? That costs a keyword but lets `gmd check` and the HTTP API know every
-event up front.
 
 #### P-10 Tests, input-matched mocks and evals
 
@@ -470,6 +432,39 @@ files travel with the sources.
 
 **Open questions.** Allow `{match t.urgency}{urgent}...{end}` on variants in templates, or only `Bool`s? A way
 to write a literal `{for` in a prompt (`{{`)?
+
+### Decisions taken for P-9 (retired; now R-LANG-26, R-CHK-17, R-RUN-13, R-CLI-6, R-SRV-12, R-PY-7)
+
+- **Events are declared**: `event payment_received: Payment "doc"`. That answers the sketch's open question.
+  The checker knows every event's type, so `event.wait` gives `received(Payment) | timed_out` without needing a
+  destination, a value sent to a run is checked against the run's own declaration before it is kept, and a
+  typo is E091. It cost a keyword (`event`, a v1 break, noted in the CHANGELOG). The name in `event.wait` is a
+  text literal, so the checker can find the declaration.
+- **`human.ask` takes its type from where the answer goes**, as the sketch said, and with nowhere to take it
+  from it is E089. The type, limits included, is kept with the step, so an answer is checked before the run
+  continues, in every interface, and refused answers leave the run waiting. At a terminal, `gmd run` asks
+  there and asks again until the answer fits.
+- **Durations are their own token** with units `s`, `min`, `h` and `d` (not the budget's `k`), allowed only as
+  a wait's length (E090). Each wait's end is stored with its pending step the first time the run reaches it,
+  so a resume does not restart the clock, and replay does not depend on the clock at all.
+- **Journal format 3, not "no format change"**: events that arrive before the run waits need a table, and
+  `gmd serve` needs to find runs to wake without reading (or decrypting) their contents, hence `runs.wake_at`.
+  A wait takes the oldest event of its name not yet taken and records its step in that row, in the same
+  transaction, so replaying it takes the same event and never a second. An event for a run that has ended is
+  refused.
+- **Cancel is cooperative, plus a kill.** `cancelled` is final, and `set_status` never overwrites it, so code
+  still running a run cannot undo a cancel. A running run checks for a cancel before each step and at each
+  checkpoint, and stops there. Tool workers of a run executing in the same process are killed at once; a tool
+  call killed this way ends the run as cancelled, not as an error `try` could catch. A run executing in another
+  process (`gmd serve`) stops at its next step. Resuming a cancelled run reports `cancelled` (`gmd` exits
+  with 11).
+- **Who may do what over HTTP**: the approver token may answer a `human.ask`, as it may approve; sending events
+  and cancelling are admin-only. To the approver, runs waiting for events or time are the same 404 as runs it
+  cannot see.
+- **No webhook-to-event mapping yet.** Events come from `POST /runs/{id}/events/{name}`, `gmd signal` and
+  `signal()`. Mapping a signed webhook to an event is left as a proposal (§9).
+- **`try` catches nothing new**: a timeout is a value, and a cancel always stops the run.
+- **Waiting time does not count toward `time` budgets**, as for people today (R-BUD-2).
 
 ### Decisions taken for P-8 (retired; now R-AGT-11, R-RUN-12, R-CLI-5, R-SRV-11, R-PY-6)
 
@@ -741,3 +736,4 @@ to write a literal `{for` in a prompt (`{{`)?
 | 2026-12-04 | Added R-LANG-25 (a `ganymede.toml` with a UTF-8 BOM loads), Built. |
 | 2026-12-04 | Built P-7: R-AGT-9 and R-AGT-10 added as Built, the P-7 sketch replaced by the decisions taken. |
 | 2026-12-04 | Built P-8: R-AGT-11, R-RUN-12, R-CLI-5, R-SRV-11 and R-PY-6 added as Built, the P-8 sketch replaced by the decisions taken (no thread locking: runs see a snapshot). Thread expiry and per-thread state added to §9 as proposals. |
+| 2026-12-04 | Built P-9: R-LANG-26, R-CHK-17, R-RUN-13, R-CLI-6, R-SRV-12 and R-PY-7 added as Built, the P-9 sketch replaced by the decisions taken (events are declared; journal format 3; cooperative cancel). Webhooks that send events added to §9 as a proposal; §8 updated. |

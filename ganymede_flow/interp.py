@@ -14,9 +14,12 @@ from typing import Any, Optional
 from . import nodes as N
 import operator
 
+from .budget import wait_seconds
+from .checker import WAITS
+from .effects import NO_EVENT
 from .errors import BudgetExceeded, FlowFail, RuntimeFlowError, Suspended, failure_of
 from .trace import Tracer
-from .typeops import EditType, ValidationError
+from .typeops import EditType, ValidationError, variants_to_json
 from .values import Variant
 
 _COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
@@ -472,6 +475,19 @@ class Interpreter:
             return args[1] in xs
         raise RuntimeFlowError(f"unknown built-in `{c.name}`")
 
+    def eval_wait(self, c: N.Call, scope: Scope) -> Any:
+        """`human.ask`, `event.wait` and `time.sleep`: each suspends the run until it can go on (see journaled.py)."""
+        if c.name == "human.ask":
+            return self.fx.human_ask(self.eval(c.args[0], scope), EditType(self.chk.tenv, c.answer_type))
+        seconds = wait_seconds(c.args[-1].text)
+        if c.name == "time.sleep":
+            self.fx.time_sleep(seconds)
+            return None
+        name = c.args[0].value
+        decl = self.chk.events[name]
+        got = self.fx.event_wait(name, seconds, EditType(self.chk.tenv, variants_to_json(decl.type)))
+        return Variant("timed_out") if got is NO_EVENT else Variant("received", got)
+
     @staticmethod
     def text_of(v) -> str:
         """`text.of`: `true`/`false` as Ganymede writes them, numbers as JSON does (`2`, `1.5`), a variant by name."""
@@ -495,6 +511,8 @@ class Interpreter:
         raise RuntimeFlowError(f"undefined name `{e.name}`")
 
     def eval_call(self, c: N.Call, scope: Scope) -> Any:
+        if c.name in WAITS and c.name not in self.chk.callables:
+            return self.eval_wait(c, scope)
         args = [self.eval(a, scope) for a in c.args]
         if c.name == "human.approve":
             self.fx.human_approve(args[0] if args else None)

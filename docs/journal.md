@@ -8,13 +8,14 @@ journal must keep working across upgrades. This page says what is promised.
 ## Format numbers
 
 - The journal's format is a whole number stored in the file itself (SQLite's `PRAGMA user_version`). The
-  current format is **2**. `gmd doctor` shows it, e.g.
-  `journal .ganymede/journal.db (format 2): 3 run(s)`.
+  current format is **3**. `gmd doctor` shows it, e.g.
+  `journal .ganymede/journal.db (format 3): 3 run(s)`.
 
 | Format | First written by | What changed |
 |---|---|---|
 | 1 | 0.8.0 | The first. |
 | 2 | 0.15.0 | Thread memory (`memory N per thread`): a `thread_memory` table, and each run's `thread` and `thread_upto`. A format 1 file is upgraded on first open; its runs have no thread and resume as before. |
+| 3 | 0.15.0 | Waiting for events and time: an `events` table, and each run's `wake_at`. An older file is upgraded on first open; nothing in its runs changes. |
 - An SQLite file with no format number (format 0) is not a ganymede-flow journal and is never opened as one.
 
 ## What happens when a journal is opened
@@ -27,7 +28,7 @@ journal must keep working across upgrades. This page says what is promised.
 | none (an SQLite file that is not a journal) | Refuses, without changing the file, and says to move it aside. |
 
 The backup is the way back: to undo an upgrade, stop `gmd`, delete `journal.db` and rename the `.bak` file.
-Older formats are upgraded however far behind they are (1 to 2 to 3, and so on, once later formats exist).
+Older formats are upgraded however far behind they are (1 to 2 to 3, and so on).
 Every migration is kept for that reason.
 
 ## What a run records
@@ -52,6 +53,23 @@ resumed run takes the same path. A human decision's output is `{"approved", "sou
 rejection gave one, and `"edited": true` with the new `"value"` when a `human.review` was approved with an edit.
 A `human.review` step's input is `{"value", "type"}`: the type an edit must fit (null when the value cannot be
 edited), so an edit can be checked before the run continues.
+
+**Waits.** A `human.ask` step (kind `human`) has input `{"question", "type"}` and output `{"value", "source"}`:
+the answer and who gave it. An `event.wait` step (kind `event`) has input `{"event", "seconds"}`; a `time.sleep`
+step (kind `time`) has input `{"seconds"}`. While either is `pending`, its output is `{"until"}`, the Unix time
+its wait ends, fixed when the run first reached it. Once over, an `event.wait` step's output is `{"received":
+true, "value"}` or `{"timed_out": true, "until"}`; a `time.sleep` step keeps `{"until"}`. A suspended run's
+`wake_at` is the earliest `until` of the steps it waits at, so `gmd serve` can find runs to wake without reading
+their contents (without the key, too).
+
+**Events** sent to a run are rows of `events`: an id, the run, the event's name, its value, when it arrived,
+and the `event.wait` step that took it (null until one does). A wait takes the oldest event of its name not
+taken yet, and records itself in that row in the same transaction as its outcome, so replaying the step takes
+the same event again and never a second one. With a key, the value is encrypted and bound to its run, event
+id and name, a plain value is refused, and `encrypt` and `rekey` cover the table.
+
+**Cancelled runs** have the status `cancelled`. It is final: nothing that was running the run when it was
+cancelled can change it afterwards.
 
 Neither `caught` nor `reason` is a format change: no table changed. A `caught` step only appears in a run whose
 source uses `try`, which a `gmd` older than 0.9.0 cannot parse, so it never resumes such a run; an older `gmd`
@@ -91,10 +109,11 @@ With the key set, `gmd`, `gmd serve` and the Python API encrypt every run from t
 another variable, name it in `ganymede.toml`: `[run] journal_key_env = "MY_JOURNAL_KEY"`.
 
 - **What is encrypted:** a run's arguments, source, result and error, each step's input, output, error,
-  conversation checkpoint and tool result, and each question and answer a thread remembers, with AES-256-GCM. Each value is bound to its run, step and column, so
+  conversation checkpoint and tool result, each question and answer a thread remembers, and each event's
+  value, with AES-256-GCM. Each value is bound to its run, step and column, so
   it cannot be copied to another place in the journal without failing to decrypt.
-- **What is not:** run ids, thread ids, flow and agent names, statuses, times, file paths, step names and
-  kinds, token counts and costs. Choose thread ids that reveal nothing by themselves (an opaque user id rather
+- **What is not:** run ids, thread ids, flow and agent names, event names, statuses, times (`wake_at`
+  included), file paths, step names and kinds, token counts and costs. Choose thread ids that reveal nothing by themselves (an opaque user id rather
   than an email address). `gmd runs` works without the key, but `gmd show`, `gmd resume` and anything that reads a run's
   contents need it. The hashes kept to check a replay (`input_hash`, `source_hash`) are keyed too
   (`hmac-sha256:`), so short values cannot be guessed by hashing candidates.

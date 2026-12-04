@@ -76,7 +76,9 @@ that sets `temperature` or `thinking` fails with a provider error on a provider 
 | Member | Returns | Meaning |
 |---|---|---|
 | `run(flow, *args, file=None, auto_approve=False, thread=None, **kwargs)` | `RunResult` | Start a run and carry it as far as it goes: a result, a failure, or a pause for a person. Arguments go by position or by name, not both. `thread="..."` starts it in a thread, so agents with `memory N per thread` remember earlier runs of that thread; a flow that may call one needs it (`GanymedeUsageError` otherwise). |
-| `resume(run_id, *, approve=None, rerun=False, by="python", reason=None, edit=...)` | `RunResult` | Answer a pending approval or review (`approve=True` / `False`), or continue a run that errored. `reason` explains a rejection: it is recorded, and a `human.review` hands it to the flow. `edit=value` approves a pending `human.review` with a changed value (JSON-shaped: dicts, lists, str, numbers, bool, None); the flow gets `edited(value)`. An edit that does not fit the reviewed value's type raises `GanymedeUsageError` and the run keeps waiting. `rerun=True` re-runs an interrupted, non-idempotent tool call. `by` is recorded as who decided. |
+| `resume(run_id, *, approve=None, rerun=False, by="python", reason=None, edit=..., answer=...)` | `RunResult` | Answer a pending approval or review (`approve=True` / `False`), or continue a run that errored or whose timed wait is over. `reason` explains a rejection: it is recorded, and a `human.review` hands it to the flow. `edit=value` approves a pending `human.review` with a changed value (JSON-shaped: dicts, lists, str, numbers, bool, None); the flow gets `edited(value)`. An edit that does not fit the reviewed value's type raises `GanymedeUsageError` and the run keeps waiting. `answer=value` answers a pending `human.ask` the same way: checked first, so an answer that does not fit raises `GanymedeUsageError` and the run keeps waiting. `rerun=True` re-runs an interrupted, non-idempotent tool call. `by` is recorded as who decided. A cancelled run is not resumed: the result has status `cancelled`. |
+| `signal(run_id, event, value=None)` | `RunResult` | Send `event` (declared `event NAME: Type` in the run's source) to a run, with a value that fits its type. A run waiting for it in `event.wait` continues now, and the result says how far it got; otherwise the event is kept until the run waits for it, and the result is its current state. `GanymedeUsageError` if the run has ended, does not declare the event, or the value does not fit (then nothing is kept). |
+| `cancel(run_id)` | `RunResult` | Cancel a run for good: a waiting run at once, a running one at its next step (tool workers it runs in this process are stopped at once). `GanymedeUsageError` if it had already ended. |
 | `get(run_id)` | `RunResult` | A run's current state, without running anything. |
 | `runs(status=None, limit=50, thread=None)` | `list[dict]` | Recent runs, newest first (only one thread's, with `thread`). Each dict has `run_id`, `flow`, `status`, `trigger`, `created` (Unix time) and `thread` (or `None`). |
 | `threads()` | `list[dict]` | Every thread with runs or memory, most recently used first: `thread`, `runs`, `exchanges`, `agents`, `last` (Unix time). |
@@ -99,10 +101,10 @@ A `Diagnostic` from `check()` has these public fields:
 | Field | Meaning |
 |---|---|
 | `run_id` | e.g. `"run_1a2b3c4d"`; works with `gmd show` and the HTTP API. |
-| `status` | `done`, `suspended`, `failed`, `error` or `interrupted`. |
+| `status` | `done`, `suspended`, `failed`, `error`, `interrupted` or `cancelled`. |
 | `result` | The flow's return value as plain Python data (dicts, lists, strings, numbers) when `done`, else `None`. |
 | `message` | Why the run stopped, when it did not finish. |
-| `awaiting` | While `suspended`: `{"step": "1", "asking": <the value passed to human.approve or human.review>}`. |
+| `awaiting` | While `suspended`, what the run waits for: `{"step", "kind", "asking"}`, plus `"until"` (Unix time) for a timed wait. `kind` is `approval` or `review` (`asking`: the value to decide on; answer with `resume(approve=...)`), `input` (`asking`: the `human.ask` question; answer with `resume(answer=...)`), `event` (`asking`: `{"event": name}`; send it with `signal`) or `time` (`time.sleep`; `resume` once `until` has passed). |
 | `replayed` | How many steps were answered from the journal instead of being run again. |
 | `done`, `suspended` | Shortcuts for the two statuses you usually branch on. |
 | `value()` | The result, or raises `RunFailed` if the run did not finish. |

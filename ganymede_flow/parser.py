@@ -161,6 +161,8 @@ def _decl(t: Tree):
         return N.ImportDecl(_unquote(c[0]), _pos(c[0]))
     if k == "caps_decl":
         return N.CapsDecl(str(c[0]), _capspec(c[1]), _pos(c[0]))
+    if k == "event_decl":
+        return N.EventDecl(str(c[0]), _union(c[1]), _pos(c[0]), _unquote(c[2]) if len(c) > 2 else None)
     if k == "tool_decl":
         doc, rest = _split_doc(c[3:])
         host = rest[-1]
@@ -268,6 +270,8 @@ def _expr(t: Tree):
     if k == "number":
         text = str(c[0])                       # an Int literal stays exact: float() would round above 2**53
         return N.Num(float(text) if "." in text else int(text), p, is_float="." in text)
+    if k == "quantity":
+        return N.Quantity(str(c[0]), p)
     if k in ("true", "false"):
         return N.BoolLit(k == "true", p)
     if k == "list_lit":

@@ -59,6 +59,9 @@ token:
 | `GET /runs/{run_id}` | admin, approver | `200` |
 | `POST /runs/{run_id}/approve` | admin, approver | `202` |
 | `POST /runs/{run_id}/resume` | admin | `202` |
+| `POST /runs/{run_id}/answer` | admin, approver | `202` |
+| `POST /runs/{run_id}/events/{name}` | admin | `202` |
+| `POST /runs/{run_id}/cancel` | admin | `200` |
 | `GET /threads` | admin | `200` |
 | `GET /threads/{thread}` | admin | `200` |
 | `DELETE /threads/{thread}` | admin | `200` |
@@ -165,6 +168,36 @@ Continues a run whose status is `error` or `interrupted`. Finished steps are rep
 `rerun: true` also re-runs a tool call that was interrupted midway and is not marked `idempotent`. The body is
 optional. Use `approve`, not `resume`, for a `suspended` run.
 
+### `POST /runs/{run_id}/answer`
+
+```json
+{"value": 3}
+```
+
+Answers the `human.ask` a `suspended` run is waiting at, and continues it in the background. `value` is the
+answer as JSON, and must fit the type the flow expects, limits included; the run's `awaiting.schema` gives it
+as a JSON Schema. An answer that does not fit is `400 invalid_answer`, a missing `value` is `400 bad_request`,
+and a run not waiting for an answer is `409 not_awaiting_answer`; in each case the run keeps waiting. The
+approver token may answer too (see the [approver view](#approver-view)).
+
+### `POST /runs/{run_id}/events/{name}`
+
+```json
+{"value": {"amount": 4200, "ref": "PAY-881"}}
+```
+
+Sends the event `name` (declared `event name: Type` in the run's source) to a run. `value` must fit the
+event's type; for a `Unit` event it may be left out. If the run is waiting for that event in `event.wait`, it
+continues in the background and the answer has `"delivered": true`. Otherwise the event is kept for the run
+until it waits for it, and the answer has `"delivered": false`. An event the run does not declare, or a value
+that does not fit, is `400 bad_event` and nothing is kept; a run that has ended is `409 run_ended`.
+
+### `POST /runs/{run_id}/cancel`
+
+Cancels a run for good, whatever it is doing; the body is optional. A waiting or queued run is `cancelled` at
+once. A running one stops at its next step, and tool workers it started are stopped. A cancelled run cannot be
+resumed and takes no events or answers. A run that has already ended is `409 run_ended`.
+
 ### Run summary
 
 The body of `POST /runs`, `approve`, `resume`, hooks, and the top of `GET /runs/{run_id}`:
@@ -180,14 +213,25 @@ The body of `POST /runs`, `approve`, `resume`, hooks, and the top of `GET /runs/
 }
 ```
 
-- `status` is one of `queued`, `running`, `suspended`, `done`, `failed`, `error`, `interrupted`. `done` and
-  `failed` are final; `error` and `interrupted` can be resumed; `suspended` waits for `approve`.
+- `status` is one of `queued`, `running`, `suspended`, `done`, `failed`, `error`, `interrupted`, `cancelled`.
+  `done`, `failed` and `cancelled` are final; `error` and `interrupted` can be resumed; `suspended` waits for
+  what `awaiting` says.
 - `trigger` says what started it: `api`, `hook:<name>`, `schedule:<name>`, `cli`, or `recovery`.
 - `file` is the absolute path of the `.gmd` file on the server.
 - `result` is the flow's return value once `done`. `error` explains a run that stopped without one.
 - `thread` is the [thread](#threads) the run was started in, or `null`.
-- `awaiting` is present only while `suspended`. `asking` is the value passed to `human.approve`, or to
-  `human.review`, in which case `kind` is `"review"` (otherwise `"approval"`).
+- `awaiting` is present only while `suspended`, and says what the run waits for. Its `kind` is one of:
+
+  | `kind` | Waiting at | `asking` | Continue it with |
+  |---|---|---|---|
+  | `approval` | `human.approve` | the value to approve | `approve` |
+  | `review` | `human.review` | the value to review | `approve` |
+  | `input` | `human.ask` | the question | `answer`; `schema` is the JSON Schema of the answer |
+  | `event` | `event.wait` | `{"event": "<name>"}` | `events/<name>`, or the time running out |
+  | `time` | `time.sleep` | `null` | nothing: the server wakes it |
+
+  For `event` and `time`, `until` is when the wait ends (ISO 8601). The server resumes such a run by itself
+  then; for `event.wait` the flow gets `timed_out`.
 - Times are ISO 8601 in UTC, to the second.
 
 ### Threads
@@ -220,7 +264,7 @@ runs of the thread start from nothing.
 ### Approver view
 
 The approver token sees only what it needs in order to decide. `GET /runs/{run_id}` and its answer to
-`approve` give the run's id, flow, status, times and `awaiting`:
+`approve` or `answer` give the run's id, flow, status, times and `awaiting`:
 
 ```json
 {"run_id": "run_1a2b3c4d", "flow": "triage", "status": "suspended",
@@ -229,9 +273,10 @@ The approver token sees only what it needs in order to decide. `GET /runs/{run_i
 ```
 
 They never include the run's arguments, result, error, file or steps. For the approver, a run that is not
-waiting for an approval is `404 unknown_run`, just like a run that does not exist, so the token learns
-nothing about runs it is not asked to decide. That includes `approve` on such a run. The answer to `approve`
-shows the status `queued`, without `awaiting`.
+waiting for a person (an approval, a review or a `human.ask` answer) is `404 unknown_run`, just like a run that
+does not exist, so the token learns nothing about runs it is not asked to decide. That includes `approve` and
+`answer` on such a run, and runs waiting for an event or for time. The answer to `approve` or `answer` shows
+the status `queued`, without `awaiting`.
 
 ## Webhooks
 
@@ -288,6 +333,8 @@ Every error is JSON with a stable `code`:
 | Status | Code | Meaning |
 |---|---|---|
 | 400 | `bad_request` | A required field is missing or has the wrong type. |
+| 400 | `invalid_answer` | `answer` with a `value` that does not fit the question's type. The run keeps waiting. |
+| 400 | `bad_event` | An event the run's source does not declare, or a value that does not fit its type. Nothing is kept. |
 | 400 | `invalid_edit` | `approve` with a `value` that does not fit the reviewed value's type, or for a run waiting on `human.approve`. The run keeps waiting. |
 | 400 | `bad_json` | The body is not a JSON object. |
 | 400 | `bad_length` | `Content-Length` is missing or invalid. |
@@ -310,6 +357,8 @@ Every error is JSON with a stable `code`:
 | 409 | `ambiguous_flow` | Several files define that flow; pass `file`. |
 | 409 | `run_busy` | The run is being worked on right now; retry shortly. |
 | 409 | `not_awaiting_approval` | `approve` on a run that is not waiting for one. |
+| 409 | `not_awaiting_answer` | `answer` on a run that is not waiting at a `human.ask`. |
+| 409 | `run_ended` | An event sent to, or `cancel` of, a run that is `done`, `failed` or `cancelled`. |
 | 409 | `not_resumable` | `resume` on a run that is not `error` or `interrupted`. |
 | 411 | `length_required` | The body was sent chunked; send `Content-Length`. |
 | 413 | `too_large` | The body is larger than `max_body_bytes`. |

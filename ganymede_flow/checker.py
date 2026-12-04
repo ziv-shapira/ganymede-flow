@@ -25,6 +25,9 @@ Capability rules (all static, nothing is inferred):
   E086  an unknown or repeated key in an agent's `with { ... }`
   E087  a malformed or conflicting value in an agent's `with { ... }`
   E088  an agent's `system` text that interpolates `{name}`
+  E089  `human.ask` where nothing says what type the answer is
+  E090  a duration outside `time.sleep` / `event.wait`, or one that is not a positive time
+  E091  `event.wait` on an event that is not declared, or not named by a text literal
   W006  a tool needs a made-up kind (`db.write`) that ganymede.toml [capabilities] does not map to fs/net/shell
         grants, so nothing limits the tool while it runs
 
@@ -45,7 +48,7 @@ from typing import Optional
 
 from . import nodes as N
 from .agentsettings import parse_settings
-from .budget import parse_budget
+from .budget import parse_budget, wait_seconds
 from .diagnostics import Diagnostic
 from .sandbox import is_enforced_kind, mapped_grants, scope_is_a_path
 from .typeops import TypeEnv, regex_problem, variants_to_json
@@ -55,7 +58,8 @@ BOOL, INT, FLOAT = frozenset({"Bool"}), frozenset({"Int"}), frozenset({"Float"})
 BUDGET_KEYS = {"cost", "time", "calls", "tokens"}
 HOST_LANGS = {"python", "ts"}
 LIST_BUILTINS = {"list.len": 1, "list.append": 2, "list.contains": 2}     # name -> arity
-BUILTINS = {"human.approve", "human.review", "text.of", *LIST_BUILTINS}
+WAITS = {"human.ask", "event.wait", "time.sleep"}       # suspend the run until an answer, an event or a time
+BUILTINS = {"human.approve", "human.review", "text.of", *LIST_BUILTINS, *WAITS}
 TEXT = frozenset({"Text"})
 INTERP = re.compile(r"\{([A-Za-z_][\w.]*)\}")
 
@@ -154,6 +158,11 @@ class Checker:
         self.ret: frozenset = frozenset()
         self.list_elems: dict = {}     # canonical list type name, e.g. "[routine | urgent]" -> its element set
         self.loops = 0                 # how many `loop`/`for` bodies enclose the statement being checked
+        self.events: dict = {}         # event name -> EventDecl
+        # The declared type (list[Variant], limits kept) of where the expression being checked goes, if it is
+        # written down: a typed `let`, an assignment, a `return`, a parameter. Read once by `expr` and cleared,
+        # so only the outermost expression sees it; `human.ask` takes its answer type from it.
+        self.dest: Optional[list] = None
 
     # ---------- reporting ----------
     @staticmethod
@@ -184,6 +193,8 @@ class Checker:
                                              f"but a variant with a payload is declared here", d.pos, len(d.name),
                                      help=f"variants start with a lowercase letter: "
                                           f"`{v.name[:1].lower() + v.name[1:]}({v.payload})`")
+            if isinstance(d, N.EventDecl):
+                self.check_type(d.type, d.pos)
             if isinstance(d, N.CapsDecl):
                 self.resolve(d.spec, seen=(d.name,))
             elif isinstance(d, N.ToolDecl):
@@ -208,8 +219,11 @@ class Checker:
         self.types["Error"] = ERROR_TYPE
         self.known.add("Error")
         self.variants.update(ERROR_KINDS)
-        self.variants.add("approved")
+        self.variants.update(("approved", "timed_out"))
         for d in self.program.decls:
+            if isinstance(d, N.EventDecl):
+                self._define(self.events, d, "event")
+                continue
             if isinstance(d, N.TypeDecl):
                 if d.name == "Error":
                     self.err("E003", "`Error` is built in and cannot be declared", d.pos, len(d.name),
@@ -812,6 +826,7 @@ class Checker:
             v = env.get(s.name)
             s.checked_type = v.type if v is not None else None
             s.checked_decl = v.decl if v is not None else None
+            self.dest = s.checked_decl
             t = self.expr(s.value, env, s.checked_type)
             self.check_literal(s.value, s.checked_decl, env)
             if v is None:
@@ -862,6 +877,7 @@ class Checker:
             self.block(s.body, env)
             self.block(s.on_exceed or [], env)
         elif isinstance(s, N.Return):
+            self.dest = self.flow.ret
             t = self.expr(s.value, env, self.ret)
             self.check_literal(s.value, self.flow.ret, env)
             if t is not None and not self.fits(t, self.ret):
@@ -887,6 +903,7 @@ class Checker:
             return self.expr(s.value, env)
         self.check_type(s.type, s.pos)
         declared = self.type_set(s.type)
+        self.dest = s.type
         t = self.expr(s.value, env, declared)
         self.check_literal(s.value, s.type, env)
         if t is not None and not self.fits(t, declared):
@@ -942,8 +959,15 @@ class Checker:
     # ---------- expressions ----------
     def expr(self, e, env, expected: Optional[frozenset] = None) -> Optional[frozenset]:
         """The type of `e`. `expected` is the type the value is going into, when known (a declared `let`, a
-        parameter, a `return`, a record field); only record literals use it, to pick between record types
-        that have the same fields."""
+        parameter, a `return`, a record field); record literals use it to pick between record types that have
+        the same fields, and `human.ask` (with `self.dest`, the type as written) to know its answer's type."""
+        dest, self.dest = self.dest, None
+        if isinstance(e, N.Quantity):
+            self.err("E090", f"a duration (`{e.text}`) can only be the length of a wait", e.pos, len(e.text),
+                     help="use it in `time.sleep(...)` or as the second argument of `event.wait(...)`")
+            return None
+        if isinstance(e, N.Call) and e.name in WAITS and e.name not in self.callables:
+            return self.wait_call(e, env, dest, expected)
         if isinstance(e, N.Str):
             return frozenset({"Text"})
         if isinstance(e, N.Num):
@@ -1189,8 +1213,10 @@ class Checker:
         if d is None and c.name in self.payloads and c.name not in self.builtins:
             return self.variant_call(c, env)
         params = d.params if d is not None and len(d.params) == len(c.args) else None
-        arg_types = [self.expr(a, env, self.type_set(params[i].type) if params else None)
-                     for i, a in enumerate(c.args)]
+        arg_types = []
+        for i, a in enumerate(c.args):
+            self.dest = params[i].type if params else None
+            arg_types.append(self.expr(a, env, self.type_set(params[i].type) if params else None))
         if c.name in LIST_BUILTINS:
             return self.list_call(c, arg_types)
         if c.name == "human.review":
@@ -1226,6 +1252,52 @@ class Checker:
                          help=f"handle {', '.join(extra)} with a `match` before this call")
         self.check_call_caps(c, d)
         return self.type_set(d.ret)
+
+    def wait_call(self, c: N.Call, env, dest: Optional[list], expected: Optional[frozenset]) -> Optional[frozenset]:
+        """`human.ask(question)`, `event.wait("name", 48h)` and `time.sleep(24h)`: calls that suspend the run."""
+        want = {"human.ask": 1, "event.wait": 2, "time.sleep": 1}[c.name]
+        if len(c.args) != want:
+            self.err("E014", f"`{c.name}` takes {want} argument(s), got {len(c.args)}", c.pos, len(c.name))
+            return None
+        if c.name == "human.ask":
+            t = self.expr(c.args[0], env)
+            if t is not None and t != TEXT:
+                self.err("E012", f"`human.ask` takes the question as Text, but this is {fmt_t(t)}", c.pos, len(c.name))
+            if dest is None and expected and not any(x in self.generic for x in expected):
+                dest = [N.Variant(n) for n in sorted(expected)]
+            if not dest:
+                self.err("E089", "`human.ask` needs to know what type its answer is", c.pos, len(c.name),
+                         help="say where it goes: `let n: Int in 1..10 = human.ask(\"How many?\")`, or return it "
+                              "from a flow, or pass it to a parameter")
+                return None
+            c.answer_type = variants_to_json(dest)
+            return self.type_set(dest)
+        self.duration(c.args[-1])
+        if c.name == "time.sleep":
+            return None
+        name = c.args[0]
+        decl = self.events.get(name.value) if isinstance(name, N.Str) else None
+        if decl is None:
+            known = sorted(self.events)
+            if isinstance(name, N.Str):
+                self.err("E091", f"no event called `{name.value}` is declared", c.pos, len(c.name),
+                         help=self.dym(name.value, known) or f'declare it: `event {name.value}: Type`')
+            else:
+                self.err("E091", "`event.wait` names its event with a text literal, like "
+                                 "`event.wait(\"payment_received\", 48h)`", c.pos, len(c.name))
+            return frozenset({"timed_out"})
+        return frozenset({self.gen("received", self.type_set(decl.type)), "timed_out"})
+
+    def duration(self, arg) -> None:
+        """E090 unless `arg` is a positive duration such as `30s`, `48h` or `7d`."""
+        if not isinstance(arg, N.Quantity):
+            self.err("E090", "a wait's length must be written as a duration, like 30s, 48h or 7d",
+                     getattr(arg, "pos", N.NOPOS), 1)
+            return
+        try:
+            wait_seconds(arg.text)
+        except ValueError as e:
+            self.err("E090", str(e), arg.pos, len(arg.text))
 
     def review_type(self, arg, t: Optional[frozenset], env) -> Optional[list]:
         """The type a reviewer's edit of `arg` must fit, as JSON for the journal (see typeops.variants_to_json):

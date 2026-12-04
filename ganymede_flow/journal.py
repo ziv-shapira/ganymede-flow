@@ -40,10 +40,21 @@ from .errors import GanymedeError
 from .journal_crypto import DEFAULT_KEY_ENV, HMAC_PREFIX, JournalKeyError, Sealer, is_sealed, no_key_error
 from .values import decode, encode
 
-JOURNAL_FORMAT = 2                     # bump with a new entry in MIGRATIONS whenever SCHEMA or replay changes
+JOURNAL_FORMAT = 3                     # bump with a new entry in MIGRATIONS whenever SCHEMA or replay changes
 RUN_CONTENT = ("args", "source", "result", "error")                 # sealed when the journal has a key
 STEP_CONTENT = ("input", "output", "error", "convo", "result")
 THREAD_CONTENT = ("question", "answer")
+FINAL = ("done", "failed", "cancelled")                             # run statuses that never change again
+
+# Format 3 added `events` (sent to a run for `event.wait`, kept until it takes them) and the runs' `wake_at`
+# (when a suspended run's timed wait ends, readable so `gmd serve` can wake it without the key).
+EVENT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, name TEXT NOT NULL, value TEXT,
+    ts REAL NOT NULL, step TEXT
+);
+CREATE INDEX IF NOT EXISTS events_run ON events (run_id, name, id)
+"""
 MAX_THREAD_ID = 200
 
 # Format 2 added `thread_memory` and the runs' `thread` and `thread_upto` columns (`memory N per thread`).
@@ -61,7 +72,7 @@ CREATE TABLE IF NOT EXISTS runs (
     run_id TEXT PRIMARY KEY, flow TEXT NOT NULL, args TEXT NOT NULL,
     source TEXT NOT NULL, source_hash TEXT NOT NULL, file_path TEXT, base_dirs TEXT NOT NULL,
     status TEXT NOT NULL, result TEXT, error TEXT, created REAL NOT NULL, updated REAL NOT NULL,
-    trigger TEXT, engine_version TEXT, language TEXT, thread TEXT, thread_upto INTEGER
+    trigger TEXT, engine_version TEXT, language TEXT, thread TEXT, thread_upto INTEGER, wake_at REAL
 );
 CREATE TABLE IF NOT EXISTS triggers (
     key TEXT PRIMARY KEY, run_id TEXT NOT NULL, created REAL NOT NULL
@@ -74,7 +85,7 @@ CREATE TABLE IF NOT EXISTS journal (
     convo TEXT, call_id TEXT, result TEXT, cost INTEGER DEFAULT 0,
     PRIMARY KEY (run_id, step, sub)
 );
-""" + ";" + THREAD_SCHEMA
+""" + ";" + THREAD_SCHEMA + ";" + EVENT_SCHEMA
 
 
 class JournalFormatError(GanymedeError):
@@ -111,7 +122,14 @@ def _to_format_2(db) -> None:
 # MIGRATIONS[n] takes a format n-1 journal to format n, given the open connection, inside the upgrade's
 # transaction. When SCHEMA or replay changes: bump JOURNAL_FORMAT, add MIGRATIONS[JOURNAL_FORMAT], and keep
 # every entry (a journal may skip versions).
-MIGRATIONS: dict = {2: _to_format_2}
+def _to_format_3(db) -> None:
+    """Format 3: events sent to runs, and when a suspended run's timed wait ends. Nothing older changes."""
+    db.execute("ALTER TABLE runs ADD COLUMN wake_at REAL")
+    for s in _statements(EVENT_SCHEMA):
+        db.execute(s)
+
+
+MIGRATIONS: dict = {2: _to_format_2, 3: _to_format_3}
 assert sorted(MIGRATIONS) == list(range(2, JOURNAL_FORMAT + 1)), "every format after 1 needs a migration"
 
 
@@ -169,6 +187,10 @@ def _run_at(run_id, column) -> str:
 
 def _step_at(run_id, step, sub, column) -> str:
     return f"run {run_id}|{step}|{sub}|{column}"
+
+
+def _event_at(run_id, event_id, name) -> str:
+    return f"run {run_id}|event {event_id}|{name}|value"
 
 
 def _thread_at(thread, run_id, step, column) -> str:
@@ -310,6 +332,9 @@ class Journal:
                     f"({c} IS NOT NULL AND {c} NOT GLOB 'gmd-enc1:*')" for c in STEP_CONTENT)
                 + " OR (input_hash IS NOT NULL AND input_hash NOT GLOB 'hmac-sha256:*')) LIMIT 1",
                 (run_id,)).fetchone()
+            plain = plain or self.db.execute(
+                "SELECT 1 FROM events WHERE run_id=? AND value IS NOT NULL AND value NOT GLOB 'gmd-enc1:*' LIMIT 1",
+                (run_id,)).fetchone()
         if plain:
             raise JournalKeyError(
                 f"run `{run_id}` holds values that are not encrypted, so it is not resumed: a plain value cannot show "
@@ -326,6 +351,7 @@ class Journal:
             ids |= {r[0] for r in self.db.execute(
                 "SELECT run_id FROM thread_memory WHERE " + " OR ".join(
                     f"{c} LIKE 'gmd-enc1:%'" for c in THREAD_CONTENT))}
+            ids |= {r[0] for r in self.db.execute("SELECT run_id FROM events WHERE value LIKE 'gmd-enc1:%'")}
         return len(ids)
 
     def encrypt_all(self) -> int:
@@ -400,6 +426,9 @@ class Journal:
                 out = {c: fresh(r[c], _thread_at(r["thread"], r["run_id"], r["step"], c)) for c in THREAD_CONTENT}
                 self.db.execute("UPDATE thread_memory SET question=?, answer=? WHERE thread=? AND seq=?",
                                 (out["question"][1], out["answer"][1], r["thread"], r["seq"]))
+            for r in self.db.execute("SELECT * FROM events").fetchall():
+                _, sealed = fresh(r["value"], _event_at(r["run_id"], r["id"], r["name"]))
+                self.db.execute("UPDATE events SET value=? WHERE id=?", (sealed, r["id"]))
         with self._lock:
             self.db.execute("VACUUM")
         return tuple(counts)
@@ -440,10 +469,34 @@ class Journal:
     def get_run(self, run_id) -> Optional[dict]:
         return self._one("SELECT * FROM runs WHERE run_id=?", (run_id,))
 
-    def set_status(self, run_id, status, result=None, error=None) -> None:
-        self._exec("UPDATE runs SET status=?, result=?, error=?, updated=? WHERE run_id=?",
+    def set_status(self, run_id, status, result=None, error=None, wake_at: Optional[float] = None) -> None:
+        """A cancelled run stays cancelled, whatever the code that was running it says afterwards. `wake_at`: for a
+        suspended run, when its earliest timed wait ends (`gmd serve` wakes it then)."""
+        self._exec("UPDATE runs SET status=?, result=?, error=?, updated=?, wake_at=? WHERE run_id=? "
+                   "AND status != 'cancelled'",
                    (status, self._seal(None if result is None else dumps(result), _run_at(run_id, "result")),
-                    self._seal(error, _run_at(run_id, "error")), time.time(), run_id))
+                    self._seal(error, _run_at(run_id, "error")), time.time(), wake_at, run_id))
+
+    def cancel(self, run_id) -> bool:
+        """Mark a run cancelled, for good. False if it had already ended (done, failed or cancelled)."""
+        with self._lock, self.db:
+            n = self.db.execute(
+                "UPDATE runs SET status='cancelled', error=?, wake_at=NULL, updated=? WHERE run_id=? AND status NOT IN "
+                f"({','.join('?' * len(FINAL))})",
+                (self._seal("cancelled", _run_at(run_id, "error")), time.time(), run_id, *FINAL)).rowcount
+        return n > 0
+
+    def is_cancelled(self, run_id) -> bool:
+        with self._lock:
+            row = self.db.execute("SELECT status FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        return row is not None and row[0] == "cancelled"
+
+    def due_runs(self, now: float) -> list:
+        """Suspended runs whose timed wait (`time.sleep`, an `event.wait` timeout) has ended by `now`."""
+        with self._lock:
+            return [r[0] for r in self.db.execute(
+                "SELECT run_id FROM runs WHERE status='suspended' AND wake_at IS NOT NULL AND wake_at <= ? "
+                "ORDER BY wake_at", (now,))]
 
     def list_runs(self, status: Optional[str] = None, limit: Optional[int] = None,
                   thread: Optional[str] = None) -> list:
@@ -515,8 +568,60 @@ class Journal:
         self._exec("UPDATE journal SET status='started', error=NULL, ts=? WHERE run_id=? AND step=? AND sub=0",
                    (time.time(), run_id, str(step)))
 
-    def pend(self, run_id, step, kind, name, flow, input_hash, input_value) -> None:
-        self._write_step(run_id, step, kind, name, flow, input_hash, input_value, "pending")
+    def pend(self, run_id, step, kind, name, flow, input_hash, input_value, output=None) -> None:
+        """A step waiting. `output` keeps what the wait must remember, such as when it ends ({"until": ...})."""
+        self._write_step(run_id, step, kind, name, flow, input_hash, input_value, "pending", output)
+
+    def pending_steps(self, run_id) -> list:
+        """Every step the run is waiting on (several, in different `par` branches), in step order."""
+        rows = self._all("SELECT * FROM journal WHERE run_id=? AND sub=0 AND status='pending'", (run_id,))
+        return sorted(rows, key=lambda r: path_key(r["step"]))
+
+    def next_wake(self, run_id) -> Optional[float]:
+        """When the earliest timed wait the run is suspended in ends, or None."""
+        ends = [(loads(r["output"]) or {}).get("until") for r in self.pending_steps(run_id)
+                if r["kind"] in ("event", "time") and r["output"]]
+        ends = [e for e in ends if e is not None]
+        return min(ends) if ends else None
+
+    # ---------------- events (`event.wait`) ----------------
+    def add_event(self, run_id, name: str, value: Any) -> int:
+        """Keep an event sent to a run until an `event.wait` of that name takes it. Returns its id."""
+        with self._lock, self.db:
+            cur = self.db.execute("INSERT INTO events (run_id, name, value, ts) VALUES (?,?,NULL,?)",
+                                  (run_id, name, time.time()))
+            event_id = cur.lastrowid
+            self.db.execute("UPDATE events SET value=? WHERE id=?",
+                            (self._seal(dumps(value), _event_at(run_id, event_id, name)), event_id))
+        return event_id
+
+    def take_event(self, run_id, name: str, step) -> tuple:
+        """(True, value) for the event of `name` that the `event.wait` at `step` takes: the one it took already, if
+        an earlier session got that far, else the oldest not taken. (False, None) if there is none."""
+        with self._lock, self.db:
+            row = self.db.execute("SELECT * FROM events WHERE run_id=? AND name=? AND step=?",
+                                  (run_id, name, str(step))).fetchone()
+            if row is None:
+                row = self.db.execute("SELECT * FROM events WHERE run_id=? AND name=? AND step IS NULL "
+                                      "ORDER BY id LIMIT 1", (run_id, name)).fetchone()
+                if row is None:
+                    return False, None
+                self.db.execute("UPDATE events SET step=? WHERE id=?", (str(step), row["id"]))
+        value = row["value"]
+        if is_sealed(value):
+            if self.sealer is None:
+                raise no_key_error(run_id, self.key_env)
+            value = self.sealer.open(value, _event_at(run_id, row["id"], name))
+        elif self.sealer is not None:
+            raise JournalKeyError(f"event `{name}` sent to run `{run_id}` is not encrypted, so it is not given to the "
+                                  f"run: a plain value cannot show whether the journal file was changed")
+        return True, loads(value)
+
+    def events(self, run_id) -> list:
+        """The events sent to a run, oldest first: {id, name, ts, step} (step: the wait that took it, or None)."""
+        with self._lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT id, name, ts, step FROM events WHERE run_id=? ORDER BY id", (run_id,))]
 
     def record(self, run_id, step, kind, name, flow, input_hash, input_value, output) -> None:
         """Write a step that completed in one go (e.g. a human decision)."""

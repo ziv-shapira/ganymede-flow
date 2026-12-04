@@ -57,17 +57,18 @@ What a version promises:
   `human.approve`, `ticket.urgency`. A dot inside a name is either part of a declared name (`tool fs.read`) or
   field access on a variable (`plan.risk`); see [Expressions](#expressions).
 - **Strings** are double-quoted with JSON escapes (`\n`, `\"`, `\\`, `é`).
-- **Numbers** are `12` or `1.5`. **Quantities**, used only in budgets, are `$0.50` or a number with a unit
-  (`30s`, `5min`, `60k`).
+- **Numbers** are `12` or `1.5`. **Quantities**, used in budgets, are `$0.50` or a number with a unit
+  (`30s`, `5min`, `60k`). A **duration** (`30s`, `5min`, `2h`, `7d`) is also the length of a wait; see
+  [Waiting](#waiting-for-people-events-and-time).
 - **Keywords**: `import type caps tool agent flow needs idempotent uses tools model within grants let mut if else
   match loop for in max par on_exceed return fail break await effect true false and or not try with
-  matching min memory per thread`. Keywords cannot be
+  matching min memory per thread event`. Keywords cannot be
   used as names.
 
 ## Declarations
 
-A file is a sequence of declarations, in any order. Tools, agents and flows share one namespace; types and
-capability sets each have their own.
+A file is a sequence of declarations, in any order. Tools, agents and flows share one namespace; types,
+capability sets and events each have their own.
 
 ### `import`
 
@@ -127,6 +128,18 @@ caps team     = editor                                    // a set may name anot
 ```
 
 A named, reusable list of capabilities. See [Capabilities](#capabilities).
+
+### `event`
+
+```
+event payment_received: Payment "The payment provider confirmed a payment."
+event go_ahead: Unit
+```
+
+Something from outside that a run can wait for with `event.wait("payment_received", 48h)`, and the type of the
+value it brings. The type is checked like any other (E002), and a value sent to a run must fit it, limits
+included, or it is refused. The text after the type describes it. See
+[Waiting](#waiting-for-people-events-and-time).
 
 ### `tool`
 
@@ -380,6 +393,9 @@ hides the old one from there on (shadowing).
 | `try f(...)` | `ok(T) \| failed(Error)`, where `T` is what `f` returns. See [below](#recoverable-failures-and-reviews). |
 | `par for x in xs max N { e }` | a list of the type of `e`: `e` once per item of the list `xs`, in parallel, in the list's order. `max N` is required (E020). See [Run-time behaviour](#run-time-behaviour). |
 | `human.review(value)` | `approved \| edited(T) \| rejected(Text)`, where `T` is the type of `value` |
+| `human.ask("question")` | the type of where the answer goes: `let n: Int in 1..9 = human.ask("How many?")` |
+| `event.wait("name", 48h)` | `received(T) \| timed_out`, where `T` is the declared type of event `name` |
+| `time.sleep(1h)` | `Unit` |
 
 **Precedence**, loosest first: `or`, then `and`, then `not`, then the comparisons (`==` `!=` `<`
 `<=` `>` `>=`), then `+` `-`, then `*` `/` `%`, then unary `-`, then field access and indexing. Operators
@@ -575,6 +591,49 @@ match try fetch_page(url) {                 // ok(Text) | failed(Error)
 - A caught failure is recorded in the journal as the step's outcome, so resuming a run takes the same path even
   if the agent or tool would behave differently now.
 
+## Waiting for people, events and time
+
+A run can stop and wait: for a person's answer, for something to happen outside, or for time to pass. While it
+waits it is **suspended** in the journal and holds no process, so a wait can last days. Each wait is a step:
+once it is over, a resumed run replays its outcome.
+
+```
+type Payment = { amount: Int, ref: Text }
+event payment_received: Payment
+
+flow order(item: Text) -> Text {
+  let qty: Int in 1..100 = await human.ask("How many?")
+  match await event.wait("payment_received", 48h) {
+    received(p) => return p.ref + " x" + text.of(qty)
+    timed_out   => fail "no payment within two days"
+  }
+}
+```
+
+- **`human.ask(question)`** asks a person and gives their answer. The question is `Text` (E012). The answer's
+  type is the type of where it goes: a typed `let`, a variable being assigned, a parameter, or a flow's
+  `return`. If nothing says, it is E089. An answer that does not fit, limits included, is refused and the run
+  keeps waiting. At a terminal, `gmd run` asks there; otherwise the run suspends, and the answer comes from
+  `gmd resume RUN --answer VALUE`, `app.resume(run_id, answer=...)` or `POST /runs/RUN/answer`.
+- **`event.wait("name", timeout)`** waits until event `name` is sent to this run, or until `timeout` has passed.
+  It gives `received(value)` or `timed_out`, and both must be handled like any variants. The event must be
+  declared with [`event`](#event) and named by a text literal (E091). Events are sent with
+  `gmd signal RUN name VALUE`, `app.signal(run_id, "name", value)` or `POST /runs/RUN/events/name`. An event
+  sent before the run reaches its wait is kept, and the wait takes it at once. Each wait takes one event: the
+  oldest one not taken yet.
+- **`time.sleep(duration)`** waits for that long.
+- **Durations** are a whole or decimal number with a unit, `s`, `min`, `h` or `d` (`90s`, `1.5h`, `7d`). They
+  must be more than zero, and may only be written as the length of a wait (E090). The end of a wait is fixed
+  when the run first reaches it, so resuming early does not restart the clock.
+- **Waking up.** `gmd serve` resumes a run when its timed wait ends, and as soon as a waited-for event or an
+  answer arrives. Without `gmd serve`, `gmd resume RUN` after the time is up continues it; before that, the run
+  stays suspended.
+- Without a journal (`--no-journal`) a run cannot suspend, so `event.wait` and `time.sleep` fail the run, and
+  `human.ask` works only at a terminal.
+- **Cancelling.** `gmd cancel RUN`, `app.cancel(run_id)` or `POST /runs/RUN/cancel` ends a run for good,
+  whether it is waiting or running. A running run stops at its next step, and the tool workers it runs in the
+  same process are stopped at once. A cancelled run cannot be resumed, and `try` cannot catch a cancel.
+
 ## Capabilities
 
 A capability is a dotted name with an optional scope: `fs`, `fs.write`, `fs.write("src/**")`, `net`.
@@ -723,6 +782,9 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E086 | An agent's `with { ... }` has a key that is not a setting, or gives a key twice. |
 | E087 | An agent setting with a value of the wrong kind or out of range, or settings that conflict: `thinking` without `max_tokens` above it in the same `with`, or `thinking` with `temperature`. |
 | E088 | An agent's `system` text inserts `{name}`; a system prompt is the same on every call. |
+| E089 | `human.ask` where nothing says what type the answer is: write `let x: T = human.ask(...)`, assign it to a typed variable, pass it to a parameter or return it from a flow. |
+| E090 | A duration (`30s`, `48h`) anywhere but as the length of `time.sleep` or `event.wait`; a wait whose length is not a duration; or a duration that is zero or has an unknown unit. |
+| E091 | `event.wait` on an event that is not declared with `event NAME: Type`, or whose name is not a text literal. |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true, because of the types or a declared range (`priority > 5` with `priority: Int in 1..5`). |
 | W005 | A `match` arm that never runs: it comes after `_`, or names a variant an earlier arm matches. |

@@ -32,8 +32,9 @@ from ganymede_flow.parser import GanymedeSyntaxError, MissingDependency  # noqa:
 KEYWORDS = ["import", "type", "caps", "tool", "agent", "flow", "needs", "uses", "tools", "model", "within", "grants",
             "idempotent", "let", "mut", "if", "else", "match", "loop", "for", "in", "max", "par", "on_exceed",
             "return", "fail", "await", "effect", "true", "false", "python", "ts",
-            "and", "or", "not", "try", "with", "break", "matching", "min", "memory", "per", "thread"]
-BUILTINS = ["human.approve", "human.review", "list.len", "list.append", "list.contains", "text.of"]
+            "and", "or", "not", "try", "with", "break", "matching", "min", "memory", "per", "thread", "event"]
+BUILTINS = ["human.approve", "human.review", "human.ask", "event.wait", "time.sleep",
+            "list.len", "list.append", "list.contains", "text.of"]
 BUILTIN_DOCS = {
     "human.approve": "```flow\nhuman.approve(value)\n```\nPauses the run until a person approves or rejects. "
                      "With nobody at a console the run suspends; answer with `gmd resume RUN --approve` or "
@@ -44,6 +45,14 @@ BUILTIN_DOCS = {
                     "with `gmd resume RUN --reject \"reason\"` or `--edit VALUE`, or "
                     "`POST /runs/RUN/approve {\"approved\": false, \"reason\": \"...\"}` "
                     "(`{\"approved\": true, \"value\": ...}` to edit).",
+    "human.ask": "```flow\nlet n: T = await human.ask(question: Text)\n```\nPauses the run until a person answers; "
+                 "the answer must be a `T`, the type of where it goes. Answer with `gmd resume RUN --answer VALUE` "
+                 "or `POST /runs/RUN/answer {\"value\": ...}`.",
+    "event.wait": "```flow\nawait event.wait(\"name\", 48h) -> received(T) | timed_out\n```\nPauses the run until "
+                  "the declared event `event name: T` arrives, or the time runs out. Send it with "
+                  "`gmd signal RUN name VALUE` or `POST /runs/RUN/events/name`.",
+    "time.sleep": "```flow\nawait time.sleep(30min)\n```\nPauses the run for a while (units s, min, h, d). "
+                  "`gmd serve` wakes it; elsewhere, `gmd resume RUN` once the time is up.",
 }
 BUDGET_KEYS = ["cost", "time", "calls", "tokens"]
 
@@ -183,6 +192,8 @@ def describe(decl) -> str:
         sig, extra = f"type {decl.name} = {body}", []
     elif isinstance(decl, N.CapsDecl):
         sig, extra = f"caps {decl.name} = {_fmt_caps(decl.spec)}", []
+    elif isinstance(decl, N.EventDecl):
+        sig, extra = f"event {decl.name}: {_fmt_type(decl.type)}", []
     else:
         return ""
     lines = [sig] + [e for e in extra if e]
@@ -300,7 +311,7 @@ class Server:
     def symbols(self, doc: Document) -> list:
         kinds = {N.AgentDecl: (SYM_FUNCTION, "agent"), N.FlowDecl: (SYM_FUNCTION, "flow"),
                  N.ToolDecl: (SYM_FUNCTION, "tool"), N.TypeDecl: (SYM_STRUCT, "type"),
-                 N.CapsDecl: (SYM_CONSTANT, "caps")}
+                 N.CapsDecl: (SYM_CONSTANT, "caps"), N.EventDecl: (SYM_CONSTANT, "event")}
         out = []
         unit = getattr(doc, "unit", None)
         for d in self._decls(doc):
@@ -315,7 +326,7 @@ class Server:
         items = [{"label": k, "kind": CK_KEYWORD} for k in KEYWORDS + BUDGET_KEYS]
         items += [{"label": b, "kind": CK_FUNCTION, "detail": "built-in"} for b in BUILTINS]
         kinds = {N.AgentDecl: CK_FUNCTION, N.FlowDecl: CK_FUNCTION, N.ToolDecl: CK_FUNCTION,
-                 N.TypeDecl: CK_STRUCT, N.CapsDecl: CK_CONSTANT}
+                 N.TypeDecl: CK_STRUCT, N.CapsDecl: CK_CONSTANT, N.EventDecl: CK_CONSTANT}
         seen = set()
         for d in self._decls(doc):
             if type(d) in kinds and d.name not in seen:

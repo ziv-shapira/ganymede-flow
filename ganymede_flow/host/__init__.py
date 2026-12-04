@@ -455,6 +455,13 @@ class SubprocessBridge:
         for w in workers:
             w.close()
 
+    def kill(self) -> None:
+        """Kill every worker now, mid-call too (a cancelled run): a call in progress fails as a crash."""
+        with self._lock:
+            workers = list(self._workers.values())
+        for w in workers:
+            w.kill()
+
 
 def settings_for(manifest, fallback_cwd) -> HostSettings:
     """How a project's tools run: in sandboxed worker processes unless ganymede.toml says otherwise, working in the

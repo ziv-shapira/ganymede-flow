@@ -92,6 +92,17 @@ class Effects:
         value cannot be edited."""
         raise NotImplementedError
 
+    def human_ask(self, question: str, answer) -> Any:
+        """A person's answer to `question`, a value that fits `answer` (a typeops.EditType)."""
+        raise NotImplementedError
+
+    def event_wait(self, name: str, seconds: float, payload) -> Any:
+        """The value of event `name` (checked against `payload`, an EditType), or NO_EVENT once `seconds` pass."""
+        raise NotImplementedError
+
+    def time_sleep(self, seconds: float) -> None:
+        raise NotImplementedError
+
     # `par` support: wrappers that need structural step ids (the journal) override these.
     def par_begin(self, n: int) -> Any:
         return None
@@ -518,6 +529,12 @@ class LiveEffects(Effects):
         """Stop any tool worker processes."""
         self.host.close()
 
+    def stop_tools(self) -> None:
+        """Kill tool workers now, even mid-call (the run was cancelled). May be called from another thread."""
+        kill = getattr(self.host, "kill", None)
+        if kill is not None:
+            kill()
+
     def call_tool(self, tool, args: dict, held=None, holder: str = "flow") -> Any:
         if held is not None:
             try:
@@ -556,6 +573,37 @@ class LiveEffects(Effects):
         self.tracer.note(f"human.review → {verdict[0]}" + (f": {reason or '(no reason)'}" if not approved else ""))
         return verdict
 
+    def human_ask(self, question: str, answer) -> Any:
+        if not self.interactive:
+            raise FlowFail("`human.ask` needs an answer but stdin is not interactive (keep the journal on so the "
+                           "run can wait for one)", catchable=False)
+        try:
+            return self.ask_value(question, answer)
+        except NoOneThere:
+            self.interactive = False
+            raise FlowFail("`human.ask` needs an answer but nobody answered at the console (stdin ended)",
+                           catchable=False) from None
+
+    def ask_value(self, question: str, answer) -> Any:
+        """Ask at the console until the answer fits its type. NoOneThere if stdin ends instead."""
+        print(f"\nQuestion: {question}", file=sys.stderr)
+        form = "" if answer.plain else " (as JSON)"
+        try:
+            while True:
+                try:
+                    return answer.check(answer.from_text(self.input_fn(f"Answer{form}: ")))
+                except ValidationError as e:
+                    print(f"That answer does not fit: {e}", file=sys.stderr)
+        except EOFError:
+            print(file=sys.stderr)
+            raise NoOneThere() from None
+
+    def event_wait(self, name: str, seconds: float, payload) -> Any:
+        raise FlowFail(f"`event.wait(\"{name}\", ...)` needs the journal, so the run can wait", catchable=False)
+
+    def time_sleep(self, seconds: float) -> None:
+        raise FlowFail("`time.sleep` needs the journal, so the run can wait", catchable=False)
+
     def _ask_or_fail(self, value: Any, ask_reason: bool, what: str, edit=None) -> tuple:
         """Without a journal a run cannot wait, so nobody answering ends it (and no `try` may hide that)."""
         try:
@@ -593,6 +641,7 @@ class LiveEffects(Effects):
 
 
 NO_EDIT = object()                          # "no edit was given" (an edit may be any value, even null)
+NO_EVENT = object()                         # `event.wait` timed out (an event's value may be anything, even null)
 
 
 def review_verdict(approved: bool, reason: Optional[str], edited: Any) -> tuple:

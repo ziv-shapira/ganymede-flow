@@ -6,7 +6,10 @@
 
 start: decl*
 
-?decl: import_decl | type_decl | caps_decl | tool_decl | agent_decl | flow_decl
+?decl: import_decl | type_decl | caps_decl | tool_decl | agent_decl | flow_decl | event_decl
+
+// `event payment_received: Payment`: something outside may send a run while it waits (`event.wait`)
+event_decl: "event" NAME ":" union_type ESCAPED_STRING?
 
 // `import "lib/tickets.gmd"`: everything that file declares (and imports) becomes part of this program
 import_decl: "import" ESCAPED_STRING
@@ -123,6 +126,7 @@ expr_stmt: call | await_call
      | ident
      | ESCAPED_STRING -> string
      | NUMBER -> number
+     | QUANTITY -> quantity                     // a duration (`48h`), as the argument of `time.sleep` or `event.wait`
      | "true" -> true
      | "false" -> false
      | "[" (expr ("," expr)*)? "]" -> list_lit

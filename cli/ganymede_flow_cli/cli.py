@@ -27,11 +27,11 @@ from ganymede_flow.modules import compile_file, compile_stored
 from ganymede_flow.parser import MissingDependency, parse
 from ganymede_flow.project import LANGUAGE_DEFAULT, Manifest, ManifestError, ServeConfig, discover
 from ganymede_flow.providers import MockProvider, build_provider
-from ganymede_flow.runner import RunOptions, require_thread, resume_run, start_run
+from ganymede_flow.runner import RunOptions, cancel_run, deliver_event, require_thread, resume_run, start_run
 from ganymede_flow.scaffold import ScaffoldError, create_project
 from .serve import Scheduler, Service
 from ganymede_flow.trace import Tracer
-from ganymede_flow.typeops import TypeEnv, ValidationError
+from ganymede_flow.typeops import EditType, TypeEnv, ValidationError, variants_to_json
 from ganymede_flow.values import short, to_jsonable
 
 CAP_CODES = {"E031", "E032", "E033", "E034", "E063"}
@@ -281,13 +281,28 @@ def _report(outcome, tracer: Tracer, journaled: bool) -> int:
         print(out if isinstance(out, str) else json.dumps(out, indent=2, ensure_ascii=False))
     elif o.status == "suspended":
         print(f"\n⏸ suspended: {o.message}", file=sys.stderr)
-        print(f"  asking about: {short(o.value, 100)}", file=sys.stderr)
-        if journaled:
-            print(f"  resume with:  {p} resume {o.run_id} --approve    (or --reject \"reason\"; "
-                  f"a human.review also takes --edit VALUE)", file=sys.stderr)
-        else:
+        until = f" until {_when(o.until)}" if o.until else ""
+        if o.kind == "input":
+            print(f"  question:     {short(o.value, 100)}", file=sys.stderr)
+        elif o.kind in ("approval", "review", None):
+            print(f"  asking about: {short(o.value, 100)}", file=sys.stderr)
+        if not journaled:
             print("  journaling is off, so this run cannot be resumed; rerun with --yes or without --no-journal",
                   file=sys.stderr)
+        elif o.kind == "input":
+            print(f"  answer with:  {p} resume {o.run_id} --answer VALUE    (the text itself for Text, else JSON)",
+                  file=sys.stderr)
+        elif o.kind == "event":
+            print(f"  waiting for event `{(o.value or {}).get('event')}`{until}; send it with: "
+                  f"{p} signal {o.run_id} {(o.value or {}).get('event')} VALUE", file=sys.stderr)
+        elif o.kind == "time":
+            print(f"  waiting{until}; `{p} serve` wakes it then, or run {p} resume {o.run_id} after that",
+                  file=sys.stderr)
+        else:
+            print(f"  resume with:  {p} resume {o.run_id} --approve    (or --reject \"reason\"; "
+                  f"a human.review also takes --edit VALUE)", file=sys.stderr)
+        if journaled and o.kind not in ("event", "time") and o.until:
+            print(f"  (it also has a timed wait ending{until})", file=sys.stderr)
     else:
         first, _, rest = o.message.partition("\n")
         tracer.summary(False, first or o.status)
@@ -383,13 +398,75 @@ def cmd_resume(args) -> int:
             edit = {"edit": Path(args.edit_file).read_text(encoding="utf-8-sig").rstrip("\r\n"), "edit_is_text": True}
         except OSError as e:
             raise SystemExit(f"cannot read {args.edit_file}: {e}")
+    if args.answer is not None:                     # `--answer VALUE`: for a pending human.ask
+        edit.update(answer=args.answer, answer_is_text=True)
     opts = _run_options(args, manifest, Path.cwd(), rerun=args.rerun, decision=decision, reason=reason, **edit)
     tracer = Tracer(enabled=not args.quiet)
     try:
         outcome = resume_run(journal, args.run_id, loader, _provider(args, manifest), tracer, opts)
     except InvalidEdit as e:
-        raise SystemExit(f"edit refused, the run is still waiting: {e}")
+        what = "answer" if args.answer is not None else "edit"
+        raise SystemExit(f"{what} refused, the run is still waiting: {e}")
     return _report(outcome, tracer, journaled=True)
+
+
+def _stored_loader(run):
+    def loader(source: str):
+        unit = compile_stored(source, run["file_path"], parse=_parse)
+        if unit.errors:
+            raise SystemExit("the stored source has errors:\n\n" + "\n\n".join(unit.render(d) for d in unit.errors))
+        return unit.chk
+    return loader
+
+
+def _known_run(journal, run_id):
+    run = journal.get_run(run_id)
+    if run is None:
+        known = [r["run_id"] for r in journal.list_runs()]
+        near = difflib.get_close_matches(run_id, known, n=1)
+        raise SystemExit(f"no run `{run_id}` in {journal.path}" + (f". Did you mean `{near[0]}`?" if near else ""))
+    return run
+
+
+# ---------------------------------------------------------------- signal / cancel
+def cmd_signal(args) -> int:
+    manifest = _manifest(Path.cwd())
+    journal = _open_journal(args, manifest, must_exist=True)
+    run = _known_run(journal, args.run_id)
+    chk = _stored_loader(run)(run["source"])
+    decl = chk.events.get(args.event)
+    text = args.value
+    if args.value_file is not None:
+        try:
+            text = Path(args.value_file).read_text(encoding="utf-8-sig").rstrip("\r\n")
+        except OSError as e:
+            raise SystemExit(f"cannot read {args.value_file}: {e}")
+    value = None
+    if decl is not None and text is not None:
+        try:
+            value = EditType(chk.tenv, variants_to_json(decl.type)).from_text(text)
+        except ValidationError as e:
+            raise SystemExit(f"event not sent: {e}")
+    try:
+        waiting = deliver_event(journal, args.run_id, chk, args.event, value)
+    except InvalidEdit as e:
+        raise SystemExit(f"event not sent: {e}")
+    if not waiting:
+        print(f"event `{args.event}` kept for run {args.run_id}; it takes it when it waits for it", file=sys.stderr)
+        return 0
+    opts = _run_options(args, manifest, Path.cwd(), decision_source="cli:signal")
+    tracer = Tracer(enabled=not args.quiet)
+    outcome = resume_run(journal, args.run_id, _stored_loader(run), _provider(args, manifest), tracer, opts)
+    return _report(outcome, tracer, journaled=True)
+
+
+def cmd_cancel(args) -> int:
+    journal = _open_journal(args, _manifest(Path.cwd()), must_exist=True)
+    run = _known_run(journal, args.run_id)
+    if not cancel_run(journal, args.run_id):
+        raise SystemExit(f"run {args.run_id} has already ended ({run['status']})")
+    print(f"cancelled run {args.run_id}" + ("; it stops at its next step" if run["status"] == "running" else ""))
+    return 0
 
 
 # ---------------------------------------------------------------- runs / show
@@ -601,6 +678,7 @@ def cmd_serve(args) -> int:
     if cfg.schedules:
         scheduler = Scheduler(service, cfg.schedules)
         threading.Thread(target=scheduler.run_forever, args=(stop,), daemon=True, name="flow-scheduler").start()
+    threading.Thread(target=service.wake_forever, args=(stop,), daemon=True, name="run-waker").start()
 
     n_flows = len(service.flows()["flows"])
     print(f"gmd serve: http://{host}:{bound}  ({_plural(n_flows, 'flow')}, {_plural(len(cfg.hooks), 'hook')}, "
@@ -699,6 +777,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="answer a pending human.review with a changed value: the text itself for a Text value, "
                         "JSON for anything else (the flow gets `edited(value)`)")
     g.add_argument("--edit-file", metavar="FILE", help="like --edit, with the value read from FILE")
+    g.add_argument("--answer", metavar="VALUE",
+                   help="answer a pending human.ask: the text itself for a Text answer, JSON for anything else")
     s.add_argument("--rerun", action="store_true",
                    help="re-execute a tool call that may already have run (its side effects may repeat)")
     s.add_argument("--mock", metavar="FILE", help="scripted responses (replayed steps are skipped automatically)")
@@ -707,6 +787,22 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--model")
     journal_opt(s)
     s.set_defaults(fn=cmd_resume)
+
+    sg = sub.add_parser("signal", help="send an event to a run (for `event.wait`); it continues if it waits for it")
+    sg.add_argument("run_id")
+    sg.add_argument("event", help="the event's name, as declared with `event NAME: Type`")
+    sg.add_argument("value", nargs="?", help="its value: the text itself for a Text event, JSON for anything else")
+    sg.add_argument("--value-file", metavar="FILE", help="read the value from FILE instead")
+    sg.add_argument("--mock", metavar="FILE", help="scripted responses for the rest of the run")
+    sg.add_argument("--quiet", action="store_true")
+    sg.add_argument("--model")
+    journal_opt(sg)
+    sg.set_defaults(fn=cmd_signal)
+
+    cn = sub.add_parser("cancel", help="cancel a run for good (it stops at its next step)")
+    cn.add_argument("run_id")
+    journal_opt(cn)
+    cn.set_defaults(fn=cmd_cancel)
 
     l = sub.add_parser("runs", help="list runs")
     l.add_argument("--thread", metavar="ID", help="only the runs of this thread")

@@ -13,6 +13,9 @@
     POST /runs/{id}/approve         admin or approver   {"approved": true | false, "reason": "..." (optional),
                                                          "value": <a changed value for a human.review> (optional)}
     POST /runs/{id}/resume          admin               {"rerun": false}
+    POST /runs/{id}/answer          admin or approver   {"value": <the answer to a human.ask>}
+    POST /runs/{id}/events/{name}   admin               {"value": <the event's value>}
+    POST /runs/{id}/cancel          admin
     POST /hooks/{name}              HMAC signature, no token: X-Ganymede-Timestamp: <unix seconds> and
                                               X-Ganymede-Signature: sha256=<hex of HMAC("<timestamp>." + body)>
                                               (or the body alone, for hooks with signature = "body")
@@ -83,6 +86,9 @@ ROUTES = [
     ("GET", re.compile(rf"^/runs/{_RUN_ID}$"), {ADMIN, APPROVER}),
     ("POST", re.compile(rf"^/runs/{_RUN_ID}/approve$"), {ADMIN, APPROVER}),
     ("POST", re.compile(rf"^/runs/{_RUN_ID}/resume$"), {ADMIN}),
+    ("POST", re.compile(rf"^/runs/{_RUN_ID}/answer$"), {ADMIN, APPROVER}),
+    ("POST", re.compile(rf"^/runs/{_RUN_ID}/events/([A-Za-z_][A-Za-z0-9_]*)$"), {ADMIN}),
+    ("POST", re.compile(rf"^/runs/{_RUN_ID}/cancel$"), {ADMIN}),
     ("GET", re.compile(r"^/threads$"), {ADMIN}),
     ("GET", re.compile(r"^/threads/([^/]+)$"), {ADMIN}),
     ("DELETE", re.compile(r"^/threads/([^/]+)$"), {ADMIN}),
@@ -287,6 +293,20 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
             if path.endswith("/resume"):
                 body = self._json_body()
                 return 202, service.resume(run_id, role, bool(body.get("rerun", False)))
+            if path.endswith("/answer"):
+                body = self._json_body()
+                if "value" not in body:
+                    raise ServiceError(400, "bad_request", '`value` (the answer) is required, e.g. {"value": 3}')
+                if role != ADMIN:
+                    service.approver_view(run_id)          # a run not waiting for a person is a 404
+                run = service.answer(run_id, body["value"], role)
+                return 202, run if role == ADMIN else service.approver_view(run_id, waiting=False)
+            if "/events/" in path:
+                body = self._json_body()
+                return 202, service.send_event(run_id, match.group(2), body.get("value"))
+            if path.endswith("/cancel"):
+                self._json_body()
+                return 200, service.cancel(run_id)
             if role != ADMIN:                              # the approver sees only what it is asked to approve
                 return 200, service.approver_view(run_id)
             return 200, service.get_run(run_id)

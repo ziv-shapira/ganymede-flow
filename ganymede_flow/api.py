@@ -45,7 +45,8 @@ def _parse(source: str):
     return parse(source)
 from .project import Manifest, discover
 from .providers import MockProvider, build_provider
-from .runner import RunOptions, require_thread, resume_run, start_run
+from .runner import (RunOptions, awaiting, cancel_run, deliver_event, require_thread, resume_run,
+                     start_run)
 from .trace import Tracer
 from .typeops import TypeEnv, ValidationError
 from .values import to_jsonable
@@ -82,10 +83,10 @@ class RunFailed(GanymedeError):
 @dataclass
 class RunResult:
     run_id: str
-    status: str                       # done | suspended | failed | error | interrupted
+    status: str                       # done | suspended | failed | error | interrupted | cancelled
     result: Any = None                # plain Python data when status == "done"
     message: str = ""                 # why it stopped, when it did not finish
-    awaiting: Optional[dict] = None   # {"step": "1", "asking": ...} when suspended
+    awaiting: Optional[dict] = None   # {"step": "1", "kind": "approval", "asking": ...} when suspended
     replayed: int = 0                 # steps answered from the journal instead of being run again
 
     @property
@@ -261,8 +262,12 @@ class Project:
         r = RunResult(outcome.run_id, outcome.status, to_jsonable(outcome.result) if outcome.status == "done" else None,
                       outcome.message, None, outcome.replayed)
         if outcome.status == "suspended":
-            r.awaiting = {"step": outcome.step, "asking": to_jsonable(outcome.value)}
+            r.awaiting = self._awaiting(outcome.run_id)
         return r
+
+    def _awaiting(self, run_id: str) -> Optional[dict]:
+        a = awaiting(self.journal, run_id)
+        return None if a is None else {k: to_jsonable(v) for k, v in a.items() if k != "type"}
 
     def run(self, flow: str, *args, file: Optional[str] = None, auto_approve: bool = False,
             thread: Optional[str] = None, **kwargs) -> RunResult:
@@ -288,13 +293,15 @@ class Project:
         return self._result(outcome)
 
     def resume(self, run_id: str, *, approve: Optional[bool] = None, rerun: bool = False,
-               by: str = "python", reason: Optional[str] = None, edit: Any = NO_EDIT) -> RunResult:
+               by: str = "python", reason: Optional[str] = None, edit: Any = NO_EDIT,
+               answer: Any = NO_EDIT) -> RunResult:
         """Continue a run: answer its pending approval (approve=True/False, with an optional `reason` for a
         rejection, which `human.review` hands to the flow), or retry one that errored.
 
         `edit=value` answers a pending `human.review` with a changed value (the flow gets `edited(value)`). The
         value is JSON-shaped (dicts, lists, str, int, float, bool, None) and must fit the reviewed value's type;
-        if it does not, GanymedeUsageError is raised and the run keeps waiting."""
+        if it does not, GanymedeUsageError is raised and the run keeps waiting. `answer=value` answers a pending
+        `human.ask` the same way."""
         run = self.journal.get_run(run_id)
         if run is None:
             raise GanymedeUsageError(f"no run `{run_id}` in {self.journal.path}")
@@ -302,20 +309,22 @@ class Project:
             raise GanymedeUsageError("reason must be a str")
         if edit is not NO_EDIT and approve is False:
             raise GanymedeUsageError("edit= approves the review with a changed value; it cannot go with approve=False")
-
-        def loader(source: str) -> Checker:
-            unit = compile_stored(source, run["file_path"] or None, parse=_parse)
-            if unit.errors:
-                raise GanymedeCheckError(Path(unit.path or "stored source"), unit.source, unit.errors, unit)
-            return unit.chk
-
         try:
-            outcome = resume_run(self.journal, run_id, loader, self._provider_now(), self._tracer(),
+            outcome = resume_run(self.journal, run_id, lambda source: self._stored(run), self._provider_now(),
+                                 self._tracer(),
                                  self._opts(decision=approve, decision_source=f"api:{by}", rerun=rerun, reason=reason,
-                                            edit=to_jsonable(edit) if edit is not NO_EDIT else NO_EDIT))
+                                            edit=to_jsonable(edit) if edit is not NO_EDIT else NO_EDIT,
+                                            answer=to_jsonable(answer) if answer is not NO_EDIT else NO_EDIT))
         except InvalidEdit as e:
             raise GanymedeUsageError(str(e)) from None
         return self._result(outcome)
+
+    def _stored(self, run: dict) -> Checker:
+        """The checked source a run started with (it replays that, whatever the files say now)."""
+        unit = compile_stored(run["source"], run["file_path"] or None, parse=_parse)
+        if unit.errors:
+            raise GanymedeCheckError(Path(unit.path or "stored source"), unit.source, unit.errors, unit)
+        return unit.chk
 
     def get(self, run_id: str) -> RunResult:
         """The current state of a run, without running anything."""
@@ -324,10 +333,32 @@ class Project:
             raise GanymedeUsageError(f"no run `{run_id}` in {self.journal.path}")
         r = RunResult(run_id, run["status"], to_jsonable(loads(run["result"])) if run["result"] else None,
                       run["error"] or "")
-        pending = self.journal.pending_step(run_id) if run["status"] == "suspended" else None
-        if pending:
-            r.awaiting = {"step": pending["step"], "asking": to_jsonable((loads(pending["input"]) or {}).get("value"))}
+        if run["status"] == "suspended":
+            r.awaiting = self._awaiting(run_id)
         return r
+
+    def signal(self, run_id: str, event: str, value: Any = None) -> RunResult:
+        """Send `event` (declared `event NAME: Type` in the run's source) to a run, with a value that fits its type.
+        If the run is waiting for it in `event.wait`, it continues now, and the result says how far it got;
+        otherwise the event is kept until the run waits for it. GanymedeUsageError if the run has ended, does not
+        declare the event, or the value does not fit."""
+        run = self.journal.get_run(run_id)
+        if run is None:
+            raise GanymedeUsageError(f"no run `{run_id}` in {self.journal.path}")
+        try:
+            waiting = deliver_event(self.journal, run_id, self._stored(run), event, to_jsonable(value))
+        except InvalidEdit as e:
+            raise GanymedeUsageError(str(e)) from None
+        return self.resume(run_id) if waiting else self.get(run_id)
+
+    def cancel(self, run_id: str) -> RunResult:
+        """Cancel a run for good: it stops at its next step (tool workers it runs in this process are stopped at
+        once) and can never be resumed. GanymedeUsageError if it had already ended."""
+        if self.journal.get_run(run_id) is None:
+            raise GanymedeUsageError(f"no run `{run_id}` in {self.journal.path}")
+        if not cancel_run(self.journal, run_id):
+            raise GanymedeUsageError(f"run `{run_id}` has already ended ({self.journal.get_run(run_id)['status']})")
+        return self.get(run_id)
 
     def runs(self, status: Optional[str] = None, limit: int = 50, thread: Optional[str] = None) -> list:
         return [{k: r[k] for k in ("run_id", "flow", "status", "trigger", "created", "thread")}

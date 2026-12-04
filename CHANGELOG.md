@@ -16,10 +16,11 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 ## 0.15.0 - unreleased
 
 New in language version 1, with nothing removed: a program that checked clean before still does and means the
-same, except that `per` and `thread` are now keywords, so a `.gmd` file that uses either as a name must rename it.
-**The journal format is now 2**: a format 1 journal is upgraded the first time this version opens it, after a
-copy is saved as `journal.db.format1.bak`, and an older `gmd` cannot open it afterwards. Runs started before
-resume as they were. The HTTP API (1) is unchanged; its additions are optional. In the Python API, a custom
+same, except that `per`, `thread` and `event` are now keywords, so a `.gmd` file that uses any of them as a
+name must rename it. **The journal format is now 3**: an older journal is upgraded the first time this version
+opens it, after a copy is saved as `journal.db.format<N>.bak`, and an older `gmd` cannot open it afterwards.
+Runs started before resume as they were. The HTTP API (1) is unchanged; its additions are optional, and a run's
+`status` may now also be `cancelled`. In the Python API, a custom
 `provider=` keeps working; it is offered new optional keywords only if its `complete()` accepts them.
 
 - **Settings for each agent**: `with { max_tokens: 800, rounds: 2, retries: 0, temperature: 0.0, thinking: 8k,
@@ -59,6 +60,24 @@ resume as they were. The HTTP API (1) is unchanged; its additions are optional. 
   until you clear it: `gmd threads`, `gmd threads show ID` and `gmd threads clear ID`, with the same in Python
   (`threads()`, `thread_memory()`, `clear_thread()`) and over HTTP (`GET /threads`, `GET` and `DELETE
   /threads/{id}`). `gmd runs --thread ID` lists a thread's runs.
+- **Flows can wait for answers, events and time**, for as long as it takes, without holding a process:
+  - `let qty: Int in 1..100 = await human.ask("How many?")` asks a person for a typed value. An answer that does
+    not fit is refused and the run keeps waiting. Answer at the terminal, or later with
+    `gmd resume RUN --answer 3`, `app.resume(run_id, answer=3)` or `POST /runs/{id}/answer` (the approver token
+    may answer too).
+  - `event payment_received: Payment` declares something from outside, and
+    `match await event.wait("payment_received", 48h) { received(p) => ... timed_out => ... }` waits for it. Send
+    it with `gmd signal RUN payment_received --value-file payment.json`, `app.signal(...)` or
+    `POST /runs/{id}/events/payment_received`; a value that does not fit is refused, and an event sent early is
+    kept until the run asks for it.
+  - `await time.sleep(24h)` waits. `gmd serve` wakes such runs on time, and times out `event.wait`s; without it,
+    `gmd resume RUN` continues a run whose time is up.
+  - Durations are written `30s`, `5min`, `2h` or `7d`. New checks: E089 (`human.ask` with nothing saying what
+    type its answer is), E090 (a duration out of place, or zero) and E091 (an event that is not declared).
+- **Cancel a run**: `gmd cancel RUN`, `app.cancel(run_id)` or `POST /runs/{id}/cancel` ends a run for good,
+  whether it is waiting or working. A working run stops at its next step, and its tool workers are stopped at
+  once when it runs in the same process. A cancelled run cannot be resumed; `gmd resume` on one exits with
+  code 11.
 - **Windows**: a `ganymede.toml` saved with a UTF-8 byte-order mark (as PowerShell 5.1's
   `Set-Content -Encoding utf8` and older Notepad write it) no longer fails with "invalid TOML" on line 1. A
   manifest that is not UTF-8 at all now gets a clear message instead of a Python error.

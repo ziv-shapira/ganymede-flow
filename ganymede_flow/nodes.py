@@ -150,6 +150,15 @@ class ImportDecl:
 
 
 @dataclass
+class EventDecl:
+    """`event payment_received: Payment`: what may be sent to a run waiting in `event.wait("payment_received", ...)`."""
+    name: str
+    type: list                         # list[Variant]
+    pos: Pos = NOPOS
+    doc: Optional[str] = None
+
+
+@dataclass
 class Program:
     decls: list = field(default_factory=list)
 
@@ -207,6 +216,14 @@ class Call:
     awaited: bool = False
     pos: Pos = NOPOS
     review_type: Optional[list] = None  # `human.review(x)`: the type an edit must fit, as JSON (set by the checker)
+    answer_type: Optional[list] = None  # `human.ask(q)`: the type the answer must fit, as JSON (set by the checker)
+
+
+@dataclass
+class Quantity:
+    """A duration such as `48h`: only as the argument of `time.sleep` or `event.wait` (else E090)."""
+    text: str
+    pos: Pos = NOPOS
 
 
 @dataclass

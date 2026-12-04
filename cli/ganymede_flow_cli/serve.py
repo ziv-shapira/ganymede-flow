@@ -35,9 +35,10 @@ from ganymede_flow.estimate import missing_prices
 from ganymede_flow.journal import Journal, ThreadError, loads, new_run_id
 from ganymede_flow.modules import Unit, compile_file, compile_stored
 from ganymede_flow.project import Manifest, ServeConfig
-from ganymede_flow.runner import RunOptions, check_edit, execute_run, require_thread, resume_run
+from ganymede_flow.runner import (RunOptions, awaiting, cancel_run, check_answer, check_edit, deliver_event,
+                                  execute_run, require_thread, resume_run)
 from ganymede_flow.trace import Tracer
-from ganymede_flow.typeops import TypeEnv, ValidationError
+from ganymede_flow.typeops import TypeEnv, ValidationError, variants_from_json
 from ganymede_flow.values import to_jsonable
 
 ACTIVE_STATUSES = ("queued", "running", "suspended")
@@ -225,10 +226,11 @@ class Service:
                                + "; ".join(d.message for d in unit.errors))
         return unit.chk
 
-    def _run_resume(self, run_id, decision, who, rerun, reason=None, edit=NO_EDIT) -> None:
+    def _run_resume(self, run_id, decision, who, rerun, reason=None, edit=NO_EDIT, answer=NO_EDIT) -> None:
         resume_run(self.journal, run_id, self._loader, self.provider_factory(),
                    Tracer(enabled=False),
-                   self._opts(decision=decision, decision_source=who, rerun=rerun, reason=reason, edit=edit))
+                   self._opts(decision=decision, decision_source=who, rerun=rerun, reason=reason, edit=edit,
+                              answer=answer))
 
     def _submit(self, run_id: str, fn: Callable) -> None:
         with self._lock:
@@ -260,23 +262,35 @@ class Service:
                "result": to_jsonable(loads(run["result"])) if run["result"] else None,
                "error": run["error"], "thread": run.get("thread")}
         if run["status"] == "suspended":
-            pending = self.journal.pending_step(run_id)
-            if pending:
-                out["awaiting"] = {"step": pending["step"],
-                                   "kind": "review" if pending["name"] == "human.review" else "approval",
-                                   "asking": to_jsonable((loads(pending["input"]) or {}).get("value"))}
+            a = awaiting(self.journal, run_id)
+            if a:
+                out["awaiting"] = self._awaiting_json(a, run)
+        return out
+
+    def _awaiting_json(self, a: dict, run: dict) -> dict:
+        """`awaiting` as the HTTP API gives it: a timed wait's end as ISO time, and a question's answer type as
+        the JSON Schema an answer must fit."""
+        out = {"step": a["step"], "kind": a["kind"], "asking": to_jsonable(a["asking"])}
+        if a.get("until") is not None:
+            out["until"] = _iso(a["until"])
+        if a["kind"] == "input" and a.get("type"):
+            try:                            # the run's own types: an answer may be a record it declares
+                out["schema"] = self._loader(run["source"]).tenv.schema(variants_from_json(a["type"]))
+            except (ValidationError, KeyError, RuntimeError):
+                pass
         return out
 
     def approver_view(self, run_id: str, *, waiting: bool = True) -> dict:
         """What the approver token may see of a run: its flow, status and times, and the value it is waiting on,
-        but not its arguments, result, error or steps. With `waiting`, only a run waiting for an approval is
-        shown at all, and any other run, existing or not, is the same 404."""
+        but not its arguments, result, error or steps. With `waiting`, only a run waiting for a person (an
+        approval, a review or a `human.ask` answer) is shown at all, and any other run, existing or not, is the
+        same 404."""
         run = self.journal.get_run(run_id)
         if run is None:
             raise ServiceError(404, "unknown_run", f"no run `{run_id}` is waiting for an approval")
         full = self.summary(run_id)
         out = {k: full[k] for k in ("run_id", "flow", "status", "created", "updated")}
-        if "awaiting" in full:
+        if full.get("awaiting", {}).get("kind") in ("approval", "review", "input"):    # a person's decision
             out["awaiting"] = full["awaiting"]
         elif waiting:
             raise ServiceError(404, "unknown_run", f"no run `{run_id}` is waiting for an approval")
@@ -318,7 +332,8 @@ class Service:
             if run_id in self._active:
                 raise ServiceError(409, "run_busy", "this run is being worked on right now; try again in a moment")
             run = self.journal.get_run(run_id)
-            if run["status"] != "suspended" or self.journal.pending_step(run_id) is None:
+            if run["status"] != "suspended" or not any(
+                    s["name"] in ("human.approve", "human.review") for s in self.journal.pending_steps(run_id)):
                 raise ServiceError(409, "not_awaiting_approval",
                                    f"run `{run_id}` is `{run['status']}`, not waiting for an approval")
             self.journal.refuse_unsealed(run_id)     # now, so a refused run keeps waiting (500 journal_key)
@@ -346,6 +361,71 @@ class Service:
             self.journal.set_status(run_id, "queued")
             self._submit(run_id, lambda: self._run_resume(run_id, None, f"http:{who}", rerun))
         return self.summary(run_id)
+
+    def answer(self, run_id: str, value, who: str) -> dict:
+        """Answer the `human.ask` a run waits at; checked first, so a bad answer is a 400 and the run keeps waiting."""
+        if self.journal.get_run(run_id) is None:
+            raise ServiceError(404, "unknown_run", f"no run `{run_id}`")
+        with self._lock:
+            if run_id in self._active:
+                raise ServiceError(409, "run_busy", "this run is being worked on right now; try again in a moment")
+            run = self.journal.get_run(run_id)
+            if run["status"] != "suspended":
+                raise ServiceError(409, "not_awaiting_answer", f"run `{run_id}` is `{run['status']}`, not waiting "
+                                                               f"for an answer")
+            self.journal.refuse_unsealed(run_id)
+            try:
+                check_answer(self.journal, run_id, self._loader(run["source"]), value)
+            except InvalidEdit as e:
+                if "not waiting" in str(e):
+                    raise ServiceError(409, "not_awaiting_answer", str(e)) from None
+                raise ServiceError(400, "invalid_answer", str(e)) from None
+            self.journal.set_status(run_id, "queued")
+            self._submit(run_id, lambda: self._run_resume(run_id, None, f"http:{who}", False, answer=value))
+        return self.summary(run_id)
+
+    def send_event(self, run_id: str, name: str, value) -> dict:
+        """Send an event to a run; if it waits for it, it continues in the background."""
+        if self.journal.get_run(run_id) is None:
+            raise ServiceError(404, "unknown_run", f"no run `{run_id}`")
+        with self._lock:
+            run = self.journal.get_run(run_id)
+            if run["status"] in ("done", "failed", "cancelled"):
+                raise ServiceError(409, "run_ended", f"run `{run_id}` is `{run['status']}`, so it takes no events")
+            try:
+                waiting = deliver_event(self.journal, run_id, self._loader(run["source"]), name, value)
+            except InvalidEdit as e:
+                raise ServiceError(400, "bad_event", str(e)) from None
+            if waiting and run_id not in self._active:
+                self.journal.set_status(run_id, "queued")
+                self._submit(run_id, lambda: self._run_resume(run_id, None, "http:event", False))
+        return {**self.summary(run_id), "delivered": waiting}
+
+    def cancel(self, run_id: str) -> dict:
+        if self.journal.get_run(run_id) is None:
+            raise ServiceError(404, "unknown_run", f"no run `{run_id}`")
+        if not cancel_run(self.journal, run_id):
+            raise ServiceError(409, "run_ended", f"run `{run_id}` has already ended")
+        return self.summary(run_id)
+
+    def wake_due(self, now: Optional[float] = None) -> list:
+        """Resume suspended runs whose timed wait has ended (`time.sleep`, an `event.wait` timeout)."""
+        woken = []
+        for run_id in self.journal.due_runs(time.time() if now is None else now):
+            with self._lock:
+                if run_id in self._active or self.journal.get_run(run_id)["status"] != "suspended":
+                    continue
+                self.journal.set_status(run_id, "queued")
+                self._submit(run_id, lambda rid=run_id: self._run_resume(rid, None, "timer", False))
+                woken.append(run_id)
+        return woken
+
+    def wake_forever(self, stop: threading.Event, interval: float = 1.0) -> None:
+        while not stop.wait(interval):
+            try:
+                self.wake_due()
+            except Exception as e:  # noqa: BLE001  (the waker must keep going)
+                self.log(f"waking runs failed: {type(e).__name__}: {e}")
 
     # ---------------------------------------------------------------- webhooks
     @staticmethod

@@ -62,11 +62,14 @@ flow triage(message: Text) -> Text
   `ok(value) | failed(Error)`, and `human.review` hands a person's rejection reason back to the flow, so it can
   revise instead of stopping, or lets them approve their own edited version. `match` makes sure every outcome is handled.
 - **Durable runs.** Every model call, tool call and human decision is recorded in SQLite, so a run can wait days
-  for approval, survive a crash, and resume by replaying finished steps instead of re-running them. With a key
+  for approval, survive a crash, and resume by replaying finished steps instead of re-running them. A flow can
+  ask a person a typed question (`human.ask`), wait for an outside event with a timeout (`event.wait`) or sleep
+  (`time.sleep`), and any run can be cancelled. With a key
   set, what the journal holds is encrypted (AES-256-GCM), and a run whose journal was tampered with is not
   resumed.
 - **Serve it.** `gmd serve` exposes an HTTP API to start runs, approve or reject paused ones (with an approver
-  token that sees only what it is asked to decide), plus signed webhooks and schedules.
+  token that sees only what it is asked to decide), answer their questions, send them events and cancel them,
+  plus signed webhooks and schedules. It wakes runs whose wait is over.
 - **Editor support.** A language server (`gmd lsp`) with diagnostics, hover, go-to-definition and completion,
   and a VS Code extension.
 
@@ -122,7 +125,8 @@ If the run stops at `human.approve`, answer at the console, or later with `gmd r
 | `gmd doctor` | Check Python, the API key, models, the journal, and every `.gmd` file and its tools. |
 | `gmd check` | Type- and capability-check `.gmd` files, like a compiler. |
 | `gmd estimate` | Show a flow's worst case before running it. |
-| `gmd run` / `gmd resume` | Start a run; continue one that paused or stopped. |
+| `gmd run` / `gmd resume` | Start a run; continue one that paused or stopped (`--approve`, `--answer VALUE`, ...). |
+| `gmd signal` / `gmd cancel` | Send an event to a run waiting in `event.wait`; cancel a run for good. |
 | `gmd runs` / `gmd show` | List runs; show one step by step. |
 | `gmd threads` | List threads; show what one remembers (`show ID`); forget it (`clear ID`). |
 | `gmd journal keygen` / `encrypt` / `rekey` | Make a key for encrypting the journal (`GANYMEDE_JOURNAL_KEY`); encrypt runs written before it was set; change the key. |

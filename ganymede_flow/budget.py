@@ -30,6 +30,19 @@ _COST = re.compile(r"^\$(\d+(?:\.\d+)?)$")
 _TIME = re.compile(r"^(\d+(?:\.\d+)?)(ms|s|min|h)$")
 _COUNT = re.compile(r"^\d+$")
 _TOKENS = re.compile(r"^(\d+(?:\.\d+)?)([km]?)$")
+_WAIT = re.compile(r"^(\d+(?:\.\d+)?)(s|min|h|d)$")
+_WAIT_UNITS_S = {"s": 1, "min": 60, "h": 3600, "d": 86400}
+
+
+def wait_seconds(text: str) -> float:
+    """A wait's length (`time.sleep(24h)`, `event.wait(name, 2d)`) in seconds; ValueError if it is not one."""
+    m = _WAIT.match(str(text).strip())
+    if not m:
+        raise ValueError(f"a wait needs a number and a unit (s, min, h or d), like 30s, 48h or 7d, not `{text}`")
+    seconds = float(m.group(1)) * _WAIT_UNITS_S[m.group(2)]
+    if seconds <= 0:
+        raise ValueError(f"a wait must be longer than zero, not `{text}`")
+    return seconds
 
 
 @dataclass(frozen=True)

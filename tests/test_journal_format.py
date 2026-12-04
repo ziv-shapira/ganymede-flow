@@ -133,13 +133,13 @@ INSERT INTO journal (run_id, step, sub, kind, name, input, status, ts)
 """
 
 
-def test_a_format_1_journal_is_upgraded_to_format_2_with_its_runs():
+def test_a_format_1_journal_is_upgraded_to_the_current_format_with_its_runs():
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "j.db")
         write_db(p, FORMAT_1, user_version=1)
         before = sha(p)
         with Journal(p) as j:
-            assert j.format == 2
+            assert j.format == JOURNAL_FORMAT
             runs = {r["run_id"]: r for r in j.list_runs()}
             assert set(runs) == {"run_00000001", "run_00000002"}
             assert runs["run_00000001"]["thread"] is None and runs["run_00000002"]["trigger"] == "api"
@@ -150,9 +150,43 @@ def test_a_format_1_journal_is_upgraded_to_format_2_with_its_runs():
             j.create_run("run_00000003", "triage", {}, "src", None, [], thread="t")       # the new parts work
             j.add_exchange("t", "classify", "run_00000003", "0", "Q", "A")
             assert j.thread_history("t", "classify", None, 3) == [("Q", "A")]
-        assert {"thread", "thread_upto"} <= columns(p, "runs")
+        assert {"thread", "thread_upto", "wake_at"} <= columns(p, "runs")
         backup = os.path.join(d, "j.db.format1.bak")
         assert sha(backup) == before and file_format(backup) == 1
+
+
+# Format 2 as 0.15.0's P-8 wrote it: format 1 plus threads.
+FORMAT_2 = FORMAT_1.replace("trigger TEXT, engine_version TEXT, language TEXT\n",
+                            "trigger TEXT, engine_version TEXT, language TEXT, thread TEXT, thread_upto INTEGER\n") \
+    .replace("'cli', '0.14.0', '1')", "'cli', '0.14.0', '1', 'conv-1', 0)") \
+    .replace("'api', '0.14.0', '1')", "'api', '0.14.0', '1', NULL, NULL)") + """
+CREATE TABLE thread_memory (
+    thread TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL, run_id TEXT NOT NULL, step TEXT NOT NULL,
+    question TEXT NOT NULL, answer TEXT NOT NULL, ts REAL NOT NULL,
+    PRIMARY KEY (thread, seq), UNIQUE (run_id, step)
+);
+CREATE INDEX thread_memory_agent ON thread_memory (thread, agent, seq);
+INSERT INTO thread_memory VALUES ('conv-1', 'classify', 1, 'run_00000001', '0', 'Q', 'A', 1.5);
+"""
+
+
+def test_a_format_2_journal_is_upgraded_to_format_3_with_its_threads():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "j.db")
+        write_db(p, FORMAT_2, user_version=2)
+        before = sha(p)
+        with Journal(p) as j:
+            assert j.format == 3 == JOURNAL_FORMAT
+            assert j.get_run("run_00000001")["thread"] == "conv-1"
+            assert j.thread_history("conv-1", "classify", None, 3) == [("Q", "A")]
+            assert j.pending_step("run_00000001")["name"] == "human.approve"
+            assert j.get_run("run_00000001")["wake_at"] is None and j.events("run_00000001") == []
+            j.add_event("run_00000001", "paid", '{"ref": "x"}')                      # the new parts work
+            assert [e["name"] for e in j.events("run_00000001")] == ["paid"]
+            assert j.due_runs(10.0**12) == []
+        assert "wake_at" in columns(p, "runs") and "value" in columns(p, "events")
+        backup = os.path.join(d, "j.db.format2.bak")
+        assert sha(backup) == before and file_format(backup) == 2
 
 
 def test_a_newer_journal_is_refused_and_left_untouched():
