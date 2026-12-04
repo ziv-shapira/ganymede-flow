@@ -27,6 +27,7 @@ from ganymede_flow import nodes as N
 from ganymede_flow.checker import Checker
 from ganymede_flow.diagnostics import Diagnostic
 from ganymede_flow.modules import compile_text
+from ganymede_flow.stdlib import HELPERS
 from ganymede_flow.parser import GanymedeSyntaxError, MissingDependency  # noqa: F401  (re-exported for tests)
 
 KEYWORDS = ["import", "type", "caps", "tool", "agent", "flow", "needs", "uses", "tools", "model", "within", "grants",
@@ -35,7 +36,7 @@ KEYWORDS = ["import", "type", "caps", "tool", "agent", "flow", "needs", "uses", 
             "and", "or", "not", "try", "with", "break", "matching", "min", "memory", "per", "thread", "event", "state",
             "test", "mock", "real", "expect"]
 BUILTINS = ["human.approve", "human.review", "human.ask", "event.wait", "time.sleep",
-            "list.len", "list.append", "list.contains", "text.of", "calls"]
+            "list.len", "list.append", "list.contains", "text.of", "calls", *sorted(HELPERS)]
 BUILTIN_DOCS = {
     "human.approve": "```flow\nhuman.approve(value)\n```\nPauses the run until a person approves or rejects. "
                      "With nobody at a console the run suspends; answer with `gmd resume RUN --approve` or "

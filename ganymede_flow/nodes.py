@@ -270,6 +270,7 @@ class Call:
     answer_type: Optional[list] = None  # `human.ask(q)`: the type the answer must fit, as JSON (set by the checker)
     calls_of: Optional[str] = None      # `calls(name)` in a test: how often `name` was called (set by the checker)
     loose: bool = False                 # `edited(v)` / `rejected(r)` / `received(v)` in a mock of a person or event
+    as_float: bool = False              # `list.sum(xs)` of a list of Floats (set by the checker)
 
 
 @dataclass

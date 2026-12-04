@@ -501,6 +501,7 @@ hides the old one from there on (shadowing).
 | `a + b`, `a - b`, `a * b`, `a / b`, `a % b`, `-a` | `Int` for two `Int`s, `Float` for two `Float`s, never mixed (E076). See [Arithmetic](#arithmetic). |
 | `a + b` on two `Text`s | `Text`: the two joined. A number must be turned into `Text` first, with `text.of(n)` (E076). |
 | `text.of(x)` | `Text`. `x` is an `Int`, `Float`, `Bool` or a variant without a payload (E012). |
+| `text.lower(t)`, `list.sort(xs)`, `math.round(x)`, ... | see [Built-in helpers](#built-in-helpers) |
 | `( e )` | the type of `e`. For grouping: `(a or b) and c`. |
 | `try f(...)` | `ok(T) \| failed(Error)`, where `T` is what `f` returns. See [below](#recoverable-failures-and-reviews). |
 | `par for x in xs max N { e }` | a list of the type of `e`: `e` once per item of the list `xs`, in parallel, in the list's order. `max N` is required (E020). See [Run-time behaviour](#run-time-behaviour). |
@@ -528,15 +529,8 @@ of the same level group left to right. So `not x < 3 and ok` means `(not (x < 3)
   (`human.review` is the same, except that a rejection is a value; see
   [Recoverable failures and reviews](#recoverable-failures-and-reviews).) Without a person available (`gmd serve`, or `gmd run` without a terminal), the run
   **suspends** and is resumed later with the decision.
-- **List built-ins.** Lists are values: nothing changes a list in place, and these return new values.
-
-  | Call | Type | Meaning |
-  |---|---|---|
-  | `list.len(xs)` | `Int` | The number of items. |
-  | `list.append(xs, x)` | a list of both | A new list: `xs` with `x` at the end. |
-  | `list.contains(xs, x)` | `Bool` | Whether any item equals `x`. |
-
-  Built-in names cannot be declared again (E003). An item is `xs[i]` (above).
+- **List built-ins** `list.len`, `list.append` and `list.contains`, and the other helpers for text, lists and
+  numbers, are listed under [Built-in helpers](#built-in-helpers). An item is `xs[i]` (above).
 - <a id="building-records-and-variants"></a>**Records and variants.** A flow can build the values it passes on
   and returns:
 
@@ -638,6 +632,65 @@ type Ticket = {
 - A description is a text after a type (`type T = ... "text"`) or after a field's type. It is sent as the
   JSON Schema `description`. Single variants cannot have one, because a JSON enum has no per-value
   descriptions.
+
+## Built-in helpers
+
+Helpers that only compute: they call nothing, are not journaled (a resumed run computes them again, with the
+same result), cannot be mocked, and never fail for arguments of the right type, so `try` has nothing to catch
+in them (E071). The one exception is an `Int` result outside 64 bits, which fails the run as arithmetic does.
+Each takes exactly the arguments shown (E014), of the types shown (E012). Lists and texts are values: a helper
+returns a new one and never changes its argument. Built-in names cannot be declared again (E003).
+
+**Text**
+
+| Call | Type | Meaning |
+|---|---|---|
+| `text.of(x)` | `Text` | An `Int`, `Float`, `Bool` or variant without a payload as text (see [Expressions](#expressions)). |
+| `text.len(t)` | `Int` | The number of characters (Unicode code points). |
+| `text.lower(t)`, `text.upper(t)` | `Text` | In lower or upper case. |
+| `text.trim(t)` | `Text` | Without white space at either end. |
+| `text.contains(t, part)` | `Bool` | Whether `part` occurs in `t`. Every text contains `""`. |
+| `text.starts_with(t, part)`, `text.ends_with(t, part)` | `Bool` | Whether `t` begins or ends with `part`. |
+| `text.replace(t, old, new)` | `Text` | Every `old` in `t` replaced by `new`. An empty `old` changes nothing. |
+| `text.split(t, sep)` | `[Text]` | The pieces of `t` between each `sep`, empty pieces included (`text.split("a,,b", ",")` is `["a", "", "b"]`). With `sep` `""`, the words of `t`: it splits on runs of white space and gives no empty pieces. |
+| `text.join(xs, sep)` | `Text` | The texts of the list `xs` with `sep` between them. `xs` must be a list of `Text`. |
+| `text.slice(t, start, end)` | `Text` | The characters from `start` up to, not including, `end`. A negative position counts from the end (`-1` is the last character), and positions past either end are clamped, so it never fails: `text.slice(t, 0, 280)` is at most 280 characters. |
+| `text.to_int(t)` | `number(Int) \| not_a_number` | `t` read as a whole number: digits with an optional sign, white space around allowed. Anything else, or a number outside 64 bits, is `not_a_number`. |
+| `text.to_float(t)` | `number(Float) \| not_a_number` | `t` read as a decimal number (`1.5`, `-2`, `.5`, `1e3`). |
+
+A `text.to_int` or `text.to_float` result is `match`ed like any union:
+
+```
+match text.to_int(answer) {
+  number(n) => return n
+  not_a_number => fail "not a number: " + answer
+}
+```
+
+**Lists**
+
+| Call | Type | Meaning |
+|---|---|---|
+| `list.len(xs)` | `Int` | The number of items. |
+| `list.append(xs, x)` | a list of both | `xs` with `x` at the end. |
+| `list.contains(xs, x)` | `Bool` | Whether any item equals `x`. |
+| `list.concat(xs, ys)` | a list of both | The items of `xs`, then those of `ys`. |
+| `list.slice(xs, start, end)` | the type of `xs` | The items from `start` up to, not including, `end`; negative positions and positions past the ends work as for `text.slice`. |
+| `list.reverse(xs)` | the type of `xs` | The items in reverse order. |
+| `list.unique(xs)` | the type of `xs` | Each item once, where it first appears. |
+| `list.sort(xs)` | the type of `xs` | The items from smallest to largest. `xs` must be a list of `Int`s, of `Float`s or of `Text`s (texts sort by code point, so `"B"` comes before `"a"`). |
+| `list.sum(xs)` | `Int` or `Float` | The sum of a list of `Int`s, or of `Float`s. `0` (or `0.0`) for an empty list. |
+| `list.min(xs, fallback)`, `list.max(xs, fallback)` | the item type | The smallest or largest item of a list of `Int`s, `Float`s or `Text`s, or `fallback` when the list is empty. `fallback` must have the items' type. |
+
+**Numbers**
+
+| Call | Type | Meaning |
+|---|---|---|
+| `math.min(a, b)`, `math.max(a, b)` | the type of `a` | The smaller or larger of two `Int`s or two `Float`s (never mixed). |
+| `math.abs(x)` | the type of `x` | The absolute value of an `Int` or `Float`. |
+| `math.round(x)` | `Int` | The nearest whole number, halves away from zero (`2.5` is `3`, `-2.5` is `-3`). An `Int` stays as it is. |
+| `math.floor(x)`, `math.ceil(x)` | `Int` | The whole number below or above `x`. |
+| `math.to_float(n)` | `Float` | An `Int` as a `Float`, to do arithmetic with one: `math.to_float(list.len(xs))`. |
 
 ## Recoverable failures and reviews
 
@@ -903,7 +956,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E000 | Syntax error. |
 | E001 | Unknown name: variable, function, tool or variant. |
 | E002 | Unknown type, including a capitalized name in a `type` body that is not a declared type, and a variant with a payload whose name starts with a capital letter. |
-| E003 | Duplicate declaration (type, capability set, or tool/agent/flow), a declaration of a built-in name (`human.approve`, `human.review`, `list.len`, `text.of`, …, and the types `Text`, `Int`, `Float`, `Bool`, `Unit` and `Error`), a tool, agent or flow with the same name as a variant that has a payload, a record field or parameter declared twice, a name bound twice in one `par`, or a variant declared with different payloads. |
+| E003 | Duplicate declaration (type, capability set, or tool/agent/flow), a declaration of a built-in name (`human.approve`, `human.review`, `list.len`, `text.of`, `math.round`, …, and the types `Text`, `Int`, `Float`, `Bool`, `Unit` and `Error`), a tool, agent or flow with the same name as a variant that has a payload, a record field or parameter declared twice, a name bound twice in one `par`, or a variant declared with different payloads. |
 | E004 | Unknown capability set. |
 | E005 | A capability set refers to itself. |
 | E012 | Type mismatch in an argument, assignment or `return`. |

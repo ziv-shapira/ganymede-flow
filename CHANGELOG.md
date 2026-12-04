@@ -25,6 +25,13 @@ Runs started before resume as they were. The HTTP API (1) is unchanged; its addi
 `provider=` keeps working; it is offered new optional keywords only if its `complete()` accepts them. The Python
 API adds `Project.test()`, `Project.eval()`, `TestResult` and `EvalResult`.
 
+- **Built-in helpers for text, lists and numbers**, so everyday computing no longer needs a tool:
+  `text.lower`, `text.trim`, `text.split`, `text.join`, `text.replace`, `text.slice`, `text.contains` and more;
+  `list.sort`, `list.unique`, `list.concat`, `list.slice`, `list.sum`, `list.max(xs, fallback)`;
+  `math.round`, `math.min`, `math.abs`, `math.to_float`. `text.to_int(t)` returns `number(n)` or
+  `not_a_number` for you to `match`. They are checked like any call and never fail on valid input. A tool,
+  agent or flow you declared with one of these names must be renamed. See "Built-in helpers" in the language
+  reference.
 - **State per thread**: declare facts a conversation keeps across runs, with a type and a default
   (`state profile: Profile per thread = { plan: free, visits: 0 }`), read them with `thread.profile` and
   replace them with `thread.profile = ...`. Reads see the thread's current value and are journaled, so a resumed

@@ -12,10 +12,12 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional
 
 from . import nodes as N
+from . import stdlib
 import operator
 
 from .budget import wait_seconds
 from .checker import WAITS
+from .stdlib import HELPERS
 from .effects import NO_EVENT
 from .errors import BudgetExceeded, ExpectFailed, FlowFail, RuntimeFlowError, Suspended, failure_of
 from .trace import Tracer
@@ -587,6 +589,11 @@ class Interpreter:
             if verdict == "approved":
                 return Variant("approved")
             return Variant("edited", payload) if verdict == "edited" else Variant("rejected", payload or "")
+        if c.name in HELPERS:
+            try:
+                return stdlib.call(c.name, args, as_float=c.as_float)
+            except ValueError as e:                    # an Int result outside 64 bits, as for arithmetic
+                raise RuntimeFlowError(f"line {c.pos.line}: `{c.name}`: {e}") from None
         if c.name.startswith("list."):
             return self.list_call(c, args)
         if c.name == "text.of":

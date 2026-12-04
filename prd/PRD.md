@@ -118,6 +118,7 @@ the tool*, not left to discipline:
 | R-LANG-28 | Prompt authoring: `"""..."""` text blocks span lines with no escapes, the line after the opening quotes and the closing quotes' own line dropped and common indentation removed, wherever a string goes. An agent's body may be `{ file "path" }`: a UTF-8 file relative to the declaring `.gmd` file (not a `.gmd`), read and checked like an inline prompt and stored with the run's source, so a resume uses the prompt it started with; `file` is not a keyword. Prompts are templates: `{name.field}` inserts, `{for x in list}...{end}` repeats, `{if flag}` / `{if not flag}` ... `{else}` ... `{end}` include on a `Bool`, `{{` is a literal `{`, and a tag alone on its line takes the line. | Built |
 | R-LANG-29 | Prompt templates match variants: `{if path == variant}` and `{if path != variant}` include a section when a value is (or is not) that variant, matched by name, payload or not; `{else if COND}` chains another condition (any `{if}` form) before an optional `{else}`, and one `{end}` closes the chain. | Built |
 | R-LANG-30 | `state NAME: T per thread = DEFAULT` declares typed state a thread keeps across runs (`state` is a keyword). `thread.NAME` reads the thread's value when it is read (live), or the default if none was written; `thread.NAME = e` replaces it whole. Reads and writes are journaled steps; only flows use state (agents get it as arguments). `test` declarations start every state at its default and keep writes for that test. | Built |
+| R-LANG-31 | Pure built-in helpers, not journaled or mockable, that never fail for well-typed arguments (except an `Int` result outside 64 bits): `text.len/lower/upper/trim/contains/starts_with/ends_with/replace/split/join/slice/to_int/to_float`, `list.concat/slice/reverse/unique/sort/sum/min/max`, `math.min/max/abs/round/floor/ceil/to_float`. `text.to_int`/`to_float` return `number(T) \| not_a_number`; `list.min`/`max` take a fallback for an empty list; slices clamp. | Built |
 | R-LANG-10 | `and`, `or`, `not` and `try` are keywords and `Error` is a built-in type, in language version 1 (a deliberate break while there are no users; see §9). | Shipped 0.9.0 |
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
@@ -158,6 +159,7 @@ the tool*, not left to discipline:
 | R-CHK-19 | Prompt templates: unpaired `{for}` / `{if}` / `{else}` / `{end}` are E096; `{for}` over a non-list or `{if}` on a non-`Bool` is E097; names not in scope (parameters, loop variables) are E050 and unknown fields E018, positioned inside text blocks and prompt files; a prompt file that is missing, not UTF-8, a `.gmd` file or not a relative path is E070. | Built |
 | R-CHK-20 | A prompt's `{if x == v}` / `{if x != v}` where `x`'s type is not wholly variants, or has no variant `v`, is E098 (an error, where a flow's `==` with an impossible variant is only W004: a template has nothing else to go wrong). `{else if}` pairs up under E096 and its condition is checked like `{if}`'s. | Built |
 | R-CHK-21 | E099: `thread.NAME` with no `state NAME` declared, a write to one field of a state, or a default that calls something or reads a state. Defaults and writes are type-checked (E012), limits included; mocks cannot use state (E094); states share a namespace of their own (E003 for a duplicate). | Built |
+| R-CHK-22 | Helper calls are typed: E014 for the wrong number of arguments, E012 for an argument of the wrong type (with a hint: `text.of`, `math.to_float`, `math.round`); `list.sort`/`min`/`max` take lists of `Int`, `Float` or `Text` only, `list.sum` of `Int` or `Float`, `math.min`/`max` two of the same number type. Helper names are built-in (E003 to declare one; E071 for `try`). | Built |
 
 ### 5.3 Agents and models
 
@@ -337,6 +339,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~Run-time enforcement for capability kinds beyond `fs`, `net`, `shell`~~ | Shipped 0.12.0 | Moved to §5 (R-TOOL-5, R-CHK-15); see the decisions below. Security review finding 8. |
 | ~~Network scoping for TypeScript tools~~ | Shipped 0.13.0 | Moved to §5 (R-TOOL-6); see the decisions below. Security review finding 9. |
 | Publish the VS Code extension to the Marketplace | Proposed | Currently only attached to GitHub releases. |
+| ~~A standard library of pure helpers~~ | Built | Moved to §5 (R-LANG-31, R-CHK-22); see the decisions below. |
 | Host-code agents (E067) | Proposed | Reserved in language 1; would need a design and likely a new language version. |
 | ~~Journal encryption at rest~~ | Shipped 0.12.0 | Moved to §5 (R-RUN-9); see the decisions below. |
 | ~~Journal key rotation~~ | Shipped 0.13.0 | Moved to §5 (R-RUN-10); see the decisions below. |
@@ -358,11 +361,29 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 
 P-6 to P-11 came from asking what Ganymede lacks for an expert to write agentic flows in it rather than in
 Python or LangGraph, and covered the patterns that could not be written. All six are built: see their decisions
-below. P-12 followed P-8 and is built too. Smaller gaps (a standard library of pure helpers, `Option` and `Map` types, namespaced imports, approval
+below. P-12 followed P-8 and is built too. Smaller gaps (`Option` and `Map` types, namespaced imports, approval
 of single tool calls inside an agent, image and document inputs, MCP tools, streaming, OpenTelemetry, a
 Postgres journal) are left for later proposals. A new sketch keeps the existing guarantees: the checker still
 proves capabilities only shrink, `gmd estimate` still shows a worst case, and a resumed run still replays rather
 than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
+
+### Decisions taken for pure helpers (now R-LANG-31, R-CHK-22)
+
+- **Three namespaces of plain calls**: `text.`, `list.` and `math.`, beside the existing `text.of` and
+  `list.len/append/contains`. No methods (`t.lower()`) and no higher-order `map`/`filter`: `par for` and `for`
+  already transform lists, and functions as values would be a language change.
+- **Total, so `try` stays meaningful**: no helper fails for arguments of the right type. Slices clamp, `""`
+  as a `text.split` separator splits on white space, an empty `text.replace` pattern changes nothing, and
+  `list.sum([])` is 0. The only failure is an `Int` result outside 64 bits, as for arithmetic.
+- **Parsing returns a variant** (settled with the owner, 2026-12-04): `text.to_int(t)` is
+  `number(Int) | not_a_number`, so the flow must handle bad input, with no `Option` type needed.
+- **`list.min`/`list.max` take a fallback** (settled with the owner, 2026-12-04) returned for an empty list,
+  rather than failing or needing a match.
+- **Numbers stay unmixed**: `math.to_float` and `math.round`/`floor`/`ceil` are the explicit conversions,
+  matching arithmetic's rule (E076). `math.round` rounds halves away from zero, as people expect, not to even.
+- **Ordering only where `<` exists**: `list.sort`, `min` and `max` take lists of `Int`, `Float` or `Text`;
+  sorting records by a field was left out.
+- **Not journaled**: helpers are recomputed on replay, which gives the same result because they are pure.
 
 ### Decisions taken for P-12 (retired; now R-LANG-30, R-CHK-21, R-RUN-15, R-CLI-11, R-SRV-14, R-PY-12)
 
@@ -824,3 +845,4 @@ than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
 | 2026-12-04 | Built several scorers and repeated runs for evals: R-CLI-10 and R-PY-11 added as Built, the §9 row retired with the decisions taken (scores named by scorer; spread per case; old baselines load). |
 | 2026-12-04 | Added the P-12 sketch (typed state per thread), replacing the §9 row for typed key-value state per thread. Four open questions. |
 | 2026-12-04 | Built P-12: R-LANG-30, R-CHK-21, R-RUN-15, R-CLI-11, R-SRV-14 and R-PY-12 added as Built, the P-12 sketch replaced by the decisions taken (live journaled reads; whole-value writes; a value that no longer fits stops the run; set from outside, checked; journal format 4). |
+| 2026-12-04 | Built a standard library of pure helpers: R-LANG-31 and R-CHK-22 added as Built, the §9 gap retired with the decisions taken (parsing returns `number(T) \| not_a_number`; `list.min`/`max` take a fallback; helpers are total). |
