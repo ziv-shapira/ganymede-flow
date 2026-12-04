@@ -13,7 +13,7 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
-## 0.15.0 - unreleased
+## 0.15.0 - 2026-12-04
 
 New in language version 1, with nothing removed: a program that checked clean before still does and means the
 same, except that `per`, `thread`, `event`, `state`, `approval`, `test`, `mock`, `real`, `expect` and `as` are now keywords, so a `.gmd`
