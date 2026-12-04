@@ -56,7 +56,11 @@ What a version promises:
 - **Names** are letters, digits and `_`, not starting with a digit, and may be dotted: `plan`, `fs.read`,
   `human.approve`, `ticket.urgency`. A dot inside a name is either part of a declared name (`tool fs.read`) or
   field access on a variable (`plan.risk`); see [Expressions](#expressions).
-- **Strings** are double-quoted with JSON escapes (`\n`, `\"`, `\\`, `é`).
+- **Strings** are double-quoted with JSON escapes (`\n`, `\"`, `\\`, `é`), on one line. **Text blocks**,
+  `"""..."""`, may span lines and contain `"` (but not `"""`), and have no escapes. If the opening `"""` ends
+  its line, that line break is not part of the text, and neither is the line the closing `"""` starts on when
+  it holds only spaces. The indentation that every non-blank line after the opening `"""` shares is removed.
+  A text block works wherever a string does. See [Prompts](#prompts) for an example.
 - **Numbers** are `12` or `1.5`. **Quantities**, used in budgets, are `$0.50` or a number with a unit
   (`30s`, `5min`, `60k`). A **duration** (`30s`, `5min`, `2h`, `7d`) is also the length of a wait; see
   [Waiting](#waiting-for-people-events-and-time).
@@ -178,8 +182,9 @@ agent coder(plan: Plan) -> Diff
   { "Implement this plan: {plan}" }
 ```
 
-- The body is a prompt string. `{name}` and `{name.field}` interpolate parameters; any other `{...}` that
-  looks like a name is an error (E050), and a field the parameter's record type does not have is E018.
+- The body is the prompt: a string, a text block, or `file "path"` (see [Prompts](#prompts)). `{name}` and
+  `{name.field}` insert parameters; a name that is not a parameter is E050, and a field the parameter's
+  record type does not have is E018.
 - A tool, agent or flow names each parameter once (E003).
 - Optional clauses, in any order:
   - `uses CAPS`: the authority the agent holds.
@@ -232,6 +237,48 @@ agent coder(plan: Plan) -> Diff
     `gmd threads clear ID` (optionally `--agent NAME`) forgets it. The runs themselves stay. Python and HTTP
     have the same (see their docs).
   - Memory is kept per agent name. Two flows that call the same agent in one thread share its memory.
+
+#### Prompts
+
+A prompt is a template. It is filled in with the call's arguments each time the agent is called.
+
+```
+agent summarize(tickets: [Ticket], strict: Bool) -> Summary
+  { """
+    Summarize these tickets for the on-call engineer.
+
+    {for t in tickets}
+    - {t.summary} (since {t.opened})
+    {end}
+    {if strict}
+    Mention only tickets that block a customer.
+    {else}
+    Mention every ticket, most urgent first.
+    {end}
+    """ }
+
+agent classify(message: Text) -> Ticket
+  { file "prompts/classify.md" }
+```
+
+- **`{name}`, `{name.field}`** insert a parameter, or a loop variable inside its `{for}`. `Text` goes in as it
+  is; anything else as JSON (a variant as `"high"`; use `text.of` in the flow for the bare word).
+- **`{for x in list}...{end}`** repeats a section for each item of a list parameter or field (E097 if it is not
+  a list). Inside, `{x}` and `{x.field}` are the item. Loops may nest.
+- **`{if flag}...{end}`**, with an optional `{else}...` before `{end}`, includes a section when a `Bool`
+  parameter or field is true (E097 if it is not a `Bool`); `{if not flag}` when it is false.
+- **Tags pair up**: a `{for}` or `{if}` without its `{end}`, or an `{end}` or `{else}` with nothing to close, is
+  E096.
+- **A tag alone on its line** (`{for ...}`, `{if ...}`, `{else}`, `{end}`) takes the whole line with it, so a
+  template laid out one tag per line leaves no blank lines behind.
+- **`{{`** is a literal `{`. Any other `{` that does not start a tag or a name, as in JSON examples, is text.
+- **`file "path"`** reads the prompt from a UTF-8 file, relative to the `.gmd` file that declares the agent and
+  in any format but `.gmd`. It is checked like an inline prompt, with diagnostics pointing into the file. A path
+  that is not relative, or a file that does not exist or is not UTF-8, is E070. `file` is not a keyword.
+- **A run keeps its prompts**: prompt files are stored in the journal with the run's source, so a resumed run
+  uses the prompts it started with even if the files have changed since.
+- **Seeing a prompt**: `gmd run --prompts` (and `gmd resume` and `gmd signal`) shows each agent's prompt as it
+  is sent, and `gmd show RUN --prompts` shows the prompt of each agent step of a run.
 
 #### Agents and flows as tools
 
@@ -800,7 +847,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E032 | An agent needs a capability the flow does not grant. |
 | E033 | A sub-flow needs a capability the calling flow does not grant. |
 | E034 | A tool called from a flow needs a capability the flow does not grant. |
-| E050 | A prompt interpolates a name that is not a parameter. |
+| E050 | A prompt inserts, or a `{for}` or `{if}` uses, a name that is neither a parameter nor a loop variable in scope. |
 | E060 | Unknown budget key. |
 | E061 | Unknown host language (use `python` or `ts`). |
 | E062 | A tool's `needs` carries a scope. |
@@ -810,7 +857,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E067 | An agent written in host code (`= python "m:f"`); reserved, not part of language 1. |
 | E068 | A flow that returns a value can reach its end without `return` or `fail`. |
 | E069 | An `if` condition is not a `Bool`. |
-| E070 | An `import` names a file that does not exist, or is not a relative path to a `.gmd` file. |
+| E070 | An `import` names a file that does not exist, or is not a relative path to a `.gmd` file; or an agent's `file "path"` names a prompt file that does not exist, is not UTF-8, is a `.gmd` file, or is not a relative path. |
 | E071 | `try` in front of something it has nothing to catch in, such as `list.len`, `human.review` or building a variant (`rejected("x")`). |
 | E072 | An operand of `and`, `or` or `not` is not a `Bool`. |
 | E073 | `<`, `<=`, `>` or `>=` on values that are not both `Int` or both `Float`. |
@@ -836,6 +883,8 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E093 | A test may call an agent, tool, `human.*` or `event.wait`, directly or through the flows it calls, that it neither mocks nor marks `real`. |
 | E094 | A mock calls an agent, tool, flow or person; a mock only computes its answer. |
 | E095 | `expect` outside a test, or on something that is not a `Bool`; `calls(name)` outside a test, or on something that is not an agent, tool, flow or mockable built-in. |
+| E096 | A prompt's template tags do not pair up: a `{for}` or `{if}` never closed with `{end}`, or an `{end}` or `{else}` with nothing open (or a second `{else}`). |
+| E097 | A prompt's `{for}` over something that is not a list, or `{if}` on something that is not a `Bool`. |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true, because of the types or a declared range (`priority > 5` with `priority: Int in 1..5`). |
 | W005 | A `match` arm that never runs: it comes after `_`, or names a variant an earlier arm matches. |

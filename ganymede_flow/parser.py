@@ -17,6 +17,7 @@ except ImportError:                      # keep the rest of the CLI (e.g. `docto
 
 from . import nodes as N
 from .diagnostics import Diagnostic
+from .prompts import dedent_block
 from .syntaxhelp import brace_depth, describe_expected
 
 _GRAMMAR = Path(__file__).with_name("ganymede.lark")
@@ -65,6 +66,8 @@ def _pos(n) -> N.Pos:
 
 def _unquote(tok) -> str:
     s = str(tok)
+    if s.startswith('"""') and len(s) >= 6:
+        return dedent_block(s[3:-3])[0]
     try:
         return json.loads(s)
     except ValueError:
@@ -193,8 +196,19 @@ def _decl(t: Tree):
                     a.settings.append(N.Setting(str(key), _unquote(val) if kind == "text" else str(val), kind,
                                                 _pos(key)))
             elif d == "prompt_body":
-                a.prompt = _unquote(x.children[0])
-                a.prompt_pos = _pos(x.children[0])
+                tok = x.children[0]
+                a.prompt, a.prompt_pos = _unquote(tok), _pos(tok)
+                if str(tok).startswith('"""'):           # where the text's first character is, for diagnostics
+                    _, dropped, indent = dedent_block(str(tok)[3:-3])
+                    a.prompt_at = (tok.line + 1, 1 + indent, indent) if dropped else \
+                        (tok.line, tok.column + 3, indent)
+            elif d == "prompt_file":
+                word, path = x.children
+                if str(word) != "file":
+                    raise GanymedeSyntaxError(Diagnostic(
+                        "error", "E000", f"unexpected `{word}`: an agent's body is a prompt `{{ \"...\" }}` or "
+                                         f"`{{ file \"path\" }}`", _pos(word), len(str(word))))
+                a.prompt_file, a.prompt_pos = _unquote(path), _pos(path)
             elif d == "agent_body":                      # `= lang "module:function"`, reserved (E067)
                 ref = x.children[0]
                 a.host = (str(ref.children[0]), _unquote(ref.children[1]))

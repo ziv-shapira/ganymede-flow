@@ -17,13 +17,24 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 
 New in language version 1, with nothing removed: a program that checked clean before still does and means the
 same, except that `per`, `thread`, `event`, `test`, `mock`, `real` and `expect` are now keywords, so a `.gmd`
-file that uses any of them as a name must rename it. **The journal format is now 3**: an older journal is upgraded the first time this version
+file that uses any of them as a name must rename it, and a prompt that contains `{{` or a template tag
+(`{end}`, `{else}`, `{for x in y}`, `{if x}`) as plain text now reads it differently (see prompts below). **The journal format is now 3**: an older journal is upgraded the first time this version
 opens it, after a copy is saved as `journal.db.format<N>.bak`, and an older `gmd` cannot open it afterwards.
 Runs started before resume as they were. The HTTP API (1) is unchanged; its additions are optional, and a run's
 `status` may now also be `cancelled`. In the Python API, a custom
 `provider=` keeps working; it is offered new optional keywords only if its `complete()` accepts them. The Python
 API adds `Project.test()`, `Project.eval()`, `TestResult` and `EvalResult`.
 
+- **Prompts that read like prompts**: a `"""` text block runs over several lines, keeps `"` as it is and drops
+  its common indentation, so a long prompt no longer needs `\n` escapes. `{ file "prompts/classify.md" }` reads
+  an agent's prompt from a file next to the `.gmd` file; it is checked like an inline prompt and stored with the
+  run, so a resumed run uses the prompt it started with. Prompts are now templates: `{for t in tickets}...{end}`
+  repeats a section for each item of a list, `{if strict}...{else}...{end}` includes one when a `Bool` is true,
+  and `{{` is a literal `{`. New checks: E096 (tags that do not pair up) and E097 (`{for}` over something that is
+  not a list, `{if}` on something that is not a `Bool`); E070 also covers prompt files. `gmd run --prompts` shows
+  each prompt as it is sent, and `gmd show RUN --prompts` shows a finished run's. This changes the meaning of
+  prompts that contained `{{`, `{end}`, `{else}`, `{for ... in ...}` or `{if ...}` as text: write `{{` for the
+  `{` of those.
 - **Tests in the language**: a `test "name" { ... }` declaration runs flows with every agent, tool, person and
   event wait answered by its own `mock`s (`mock classify(m) = billing`, `mock human.approve(v) = approved`,
   `mock event.wait(name) = received(4)`), or tools marked `real`, then checks the outcome with `expect` and

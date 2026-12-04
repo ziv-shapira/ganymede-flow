@@ -46,6 +46,9 @@ flow triage(message: Text) -> Text
 - **Tuned per agent, any provider.** `with { max_tokens: 800, temperature: 0.0, system: "..." }` sets how each
   agent calls its model. Models can come from Anthropic or any OpenAI-compatible API, and prompts are cached
   where the cost is known.
+- **Prompts you can maintain.** Write a long prompt as a `"""` block or keep it in its own file
+  (`{ file "prompts/classify.md" }`), and shape it with `{for t in tickets}...{end}` and `{if strict}...{end}`.
+  Templates are checked against the agent's parameters, and a run keeps the prompt it started with.
 - **Fan out in parallel.** `par for t in tickets max 20 { summarize(t) }` runs an agent over a list in parallel
   and keeps the results in order, with `[run] max_parallel` to stay within rate limits.
 - **A small, real language.** Records and variants built in flows (`{ t with summary: s }`), arithmetic, text

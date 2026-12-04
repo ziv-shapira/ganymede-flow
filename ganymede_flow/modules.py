@@ -9,8 +9,11 @@ Names share one namespace across the files, so a name declared in two of them is
 Every position in the merged program carries its file's key: the path relative to the entry file's folder, in
 `/` form (the entry file's key is its own name). Diagnostics use it to point at the right file.
 
-A run stores its whole program (`Unit.stored`): the entry file's text when it imports nothing, otherwise a JSON
-bundle of every file. Resuming reads that back, so a run always continues with exactly the code it began with,
+An agent may read its prompt from a file, `{ file "prompts/classify.md" }`, also relative to the file that
+declares it (any extension). Prompt files are part of the program like imported files.
+
+A run stores its whole program (`Unit.stored`): the entry file's text when it imports nothing and reads no prompt
+file, otherwise a JSON bundle of every file. Resuming reads that back, so a run always continues with exactly the code it began with,
 even if an imported file changed since.
 """
 from __future__ import annotations
@@ -32,9 +35,11 @@ BUNDLE_MARK = '{"ganymede_bundle"'
 _DRIVE = re.compile(r"^[A-Za-z]:")
 
 
-def resolve(from_key: str, written: str) -> Optional[str]:
-    """The key an `import` names, or None if it is not a relative path to a .gmd file."""
-    if not written.endswith(".gmd") or written.startswith("/") or "\\" in written or _DRIVE.match(written):
+def resolve(from_key: str, written: str, suffix: Optional[str] = ".gmd") -> Optional[str]:
+    """The key an `import` names, or None if it is not a relative path to a .gmd file (to any file, with
+    `suffix=None`, as for prompt files)."""
+    if (suffix and not written.endswith(suffix)) or written.startswith("/") or "\\" in written \
+            or _DRIVE.match(written) or not written.strip():
         return None
     key = posixpath.normpath(posixpath.join(posixpath.dirname(from_key), written))
     return None if key in (".", "") else key
@@ -75,6 +80,7 @@ class Unit:
         self.chk: Optional[Checker] = None
         self.diagnostics: list = []
         self.imports: list = []                  # the entry file's own imports: (key, ImportDecl)
+        self.prompts: dict = {}                  # prompt file key -> text (`{ file "..." }`)
 
     # ---------------------------------------------------------------- results
     @property
@@ -93,9 +99,12 @@ class Unit:
     @property
     def stored(self) -> str:
         """What a run keeps in the journal: the entry file's text, or a bundle of every file."""
-        if len(self.sources) <= 1:
+        if len(self.sources) <= 1 and not self.prompts:
             return self.source
-        return json.dumps({"ganymede_bundle": 1, "main": self.main, "files": self.sources}, ensure_ascii=False)
+        bundle = {"ganymede_bundle": 1, "main": self.main, "files": self.sources}
+        if self.prompts:
+            bundle["prompts"] = self.prompts
+        return json.dumps(bundle, ensure_ascii=False)
 
     def owns(self, decl) -> bool:
         """Declared in the entry file itself (not imported)?"""
@@ -110,13 +119,13 @@ class Unit:
 
     def render(self, d: Diagnostic) -> str:
         key = d.pos.file or self.main
-        return render(d, self.sources.get(key, ""), self.display(key))
+        return render(d, self.sources.get(key, self.prompts.get(key, "")), self.display(key))
 
     def fresh(self) -> bool:
         """For a unit read from disk: does every file still have the text it was compiled from?"""
         if self.path is None:
             return False
-        for key, text in self.sources.items():
+        for key, text in [*self.sources.items(), *self.prompts.items()]:
             p = self.path if key == self.main else self.path.parent / key
             try:
                 if _read(p) != text:
@@ -127,7 +136,8 @@ class Unit:
 
 
 
-def _compile(main: str, path: Optional[Path], read: Callable, parse: Optional[Callable]) -> Unit:
+def _compile(main: str, path: Optional[Path], read: Callable, parse: Optional[Callable],
+             read_prompt: Optional[Callable] = None) -> Unit:
     from .parser import GanymedeSyntaxError, parse as default_parse
     parse = parse or default_parse
     unit = Unit(main, path)
@@ -156,6 +166,9 @@ def _compile(main: str, path: Optional[Path], read: Callable, parse: Optional[Ca
         _stamp(program, key)
         programs[key] = program
         for d in program.decls:
+            if isinstance(d, N.AgentDecl) and d.prompt_file is not None and not load_prompt(key, d):
+                broken = True
+        for d in program.decls:
             if isinstance(d, N.ImportDecl):
                 target = resolve(key, d.path)
                 if key == main:
@@ -167,6 +180,27 @@ def _compile(main: str, path: Optional[Path], read: Callable, parse: Optional[Ca
                         d.pos, len(d.path) + 2, help='e.g. `import "lib/tickets.gmd"` or `import "../shared.gmd"`'))
                 else:
                     visit(target, d)
+
+    def load_prompt(from_key: str, a: N.AgentDecl) -> bool:
+        target = resolve(from_key, a.prompt_file, suffix=None)
+        why = None
+        if target is None or target.endswith(".gmd"):
+            why = "prompt files are relative paths to a text file that is not a .gmd file"
+        else:
+            try:
+                text = unit.prompts[target] if target in unit.prompts else (read_prompt or read)(target)
+            except (OSError, UnicodeDecodeError):
+                text, why = None, f"{unit.display(target)} is not UTF-8 text"
+            if text is None and why is None:
+                why = f"{unit.display(target)} does not exist"
+        if why is not None:
+            unit.diagnostics.append(Diagnostic(
+                "error", "E070", f"cannot read the prompt file \"{a.prompt_file}\": {why}", a.prompt_pos,
+                len(a.prompt_file) + 2, help="the path is relative to the file that declares the agent"))
+            return False
+        unit.prompts[target] = text
+        a.prompt, a.prompt_key, a.prompt_at = text.replace("\r\n", "\n"), target, (1, 1, 0)
+        return True
 
     visit(main, None)
     if not broken:
@@ -229,8 +263,8 @@ def compile_stored(stored: str, path=None, parse: Optional[Callable] = None) -> 
     path = Path(path) if path else None
     if stored.startswith(BUNDLE_MARK):
         data = json.loads(stored)
-        files, main = data["files"], data["main"]
+        files, main, prompts = data["files"], data["main"], data.get("prompts", {})
     else:
         main = path.name if path else "<input>"
-        files = {main: stored}
-    return _compile(main, path, files.get, parse)
+        files, prompts = {main: stored}, {}
+    return _compile(main, path, files.get, parse, prompts.get)

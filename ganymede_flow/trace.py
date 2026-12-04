@@ -11,9 +11,10 @@ from .values import short
 
 
 class Tracer:
-    def __init__(self, stream=None, enabled: bool = True):
+    def __init__(self, stream=None, enabled: bool = True, prompts: bool = False):
         self.stream = stream or sys.stderr
         self.enabled = enabled
+        self.prompts = prompts             # also show each agent's prompt as sent (`gmd run --prompts`)
         self._tl = threading.local()       # indentation depth is per thread (parallel `par` branches)
         self._lock = threading.RLock()
         self.depth = 0
@@ -64,6 +65,15 @@ class Tracer:
         extra = f"  ({retries} retr{'y' if retries == 1 else 'ies'})" if retries else ""
         self._line(f"{name:<11} → {short(value, 56)}  {secs:.1f}s  "
                    f"{usage.input_tokens:,}→{usage.output_tokens:,} tok{extra}")
+
+    def prompt(self, name: str, text: str) -> None:
+        """An agent's prompt as it is sent, when asked for (`prompts=True`)."""
+        if not (self.enabled and self.prompts):
+            return
+        with self._lock:
+            self._line(f"{name} prompt:")
+            for line in text.splitlines() or [""]:
+                self._line(f"│ {line}", extra_indent=1)
 
     def replayed(self, kind: str, name: str, value) -> None:
         with self._lock:

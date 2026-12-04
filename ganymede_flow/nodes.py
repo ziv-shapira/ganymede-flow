@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Any, Optional
 
 
 @dataclass(frozen=True)
@@ -120,6 +120,10 @@ class AgentDecl:
     settings: list = field(default_factory=list)   # [Setting] from `with { ... }`, in the order written
     doc: Optional[str] = None          # what a model that may call this agent (`tools [...]`) is told it does
     per_thread: bool = False           # `memory N per thread`: the N are kept across the runs of one thread
+    prompt_at: Optional[tuple] = None  # a `"""` prompt: (line, column) of its first character and the indent removed
+    prompt_file: Optional[str] = None  # `{ file "prompts/x.md" }`, as written; `prompt` is its text once read
+    prompt_key: Optional[str] = None   # that file's key (relative to the entry file's folder), once read
+    template: Any = None               # the prompt as a template (prompts.parse), set by the checker
 
 
 @dataclass

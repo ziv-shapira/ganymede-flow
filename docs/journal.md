@@ -36,8 +36,9 @@ Every migration is kept for that reason.
 Each run row stores:
 
 - the **source** it started with, which is replayed on resume even if the `.gmd` file has changed since. For a
-  file that imports others, this is a JSON bundle of every file (`{"ganymede_bundle": 1, "main": ...,
-  "files": {...}}`), so imported files are pinned too,
+  file that imports others or reads a prompt file, this is a JSON bundle of every file (`{"ganymede_bundle": 1,
+  "main": ..., "files": {...}, "prompts": {...}}`, `prompts` only when there are prompt files), so imported
+  files and prompt files are pinned too,
 - the **ganymede-flow version** that started it (`engine_version`),
 - the **language version** of its source (`language`).
 

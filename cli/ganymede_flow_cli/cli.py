@@ -354,7 +354,7 @@ def cmd_run(args) -> int:
     provider = _provider(args, manifest)
 
     journal = _open_journal(args, manifest)
-    tracer = Tracer(enabled=not args.quiet)
+    tracer = Tracer(enabled=not args.quiet, prompts=args.prompts)
     base_dirs = (manifest.host_dirs() if manifest else []) + [path.resolve().parent, path.resolve().parent.parent,
                                                               Path.cwd()]
     opts = _run_options(args, manifest, path.resolve().parent, thread=args.thread)
@@ -401,7 +401,7 @@ def cmd_resume(args) -> int:
     if args.answer is not None:                     # `--answer VALUE`: for a pending human.ask
         edit.update(answer=args.answer, answer_is_text=True)
     opts = _run_options(args, manifest, Path.cwd(), rerun=args.rerun, decision=decision, reason=reason, **edit)
-    tracer = Tracer(enabled=not args.quiet)
+    tracer = Tracer(enabled=not args.quiet, prompts=args.prompts)
     try:
         outcome = resume_run(journal, args.run_id, loader, _provider(args, manifest), tracer, opts)
     except InvalidEdit as e:
@@ -455,7 +455,7 @@ def cmd_signal(args) -> int:
         print(f"event `{args.event}` kept for run {args.run_id}; it takes it when it waits for it", file=sys.stderr)
         return 0
     opts = _run_options(args, manifest, Path.cwd(), decision_source="cli:signal")
-    tracer = Tracer(enabled=not args.quiet)
+    tracer = Tracer(enabled=not args.quiet, prompts=args.prompts)
     outcome = resume_run(journal, args.run_id, _stored_loader(run), _provider(args, manifest), tracer, opts)
     return _report(outcome, tracer, journaled=True)
 
@@ -513,6 +513,25 @@ def cmd_threads(args) -> int:
     return 0
 
 
+def _show_prompt(chk, row: dict) -> None:
+    """An agent step's prompt, rendered again from the run's stored source and the step's input."""
+    from ganymede_flow.effects import render_prompt
+    text, why = None, "the run's stored source does not check"
+    if chk is not None:
+        agent = chk.callables.get(row["name"])
+        why = "not an agent with a prompt in the run's source"
+        try:
+            if agent is not None and agent.prompt is not None and row["input"]:
+                text = render_prompt(agent, loads(row["input"]))
+        except Exception as e:  # noqa: BLE001  (showing a run never fails on one step)
+            why = str(e)
+    if text is None:
+        print(f"        (prompt not shown: {why})")
+        return
+    for line in text.splitlines() or [""]:
+        print(f"        │ {line}")
+
+
 def cmd_show(args) -> int:
     journal = _open_journal(args, _manifest(Path.cwd()), must_exist=True)
     run = journal.get_run(args.run_id)
@@ -529,6 +548,10 @@ def cmd_show(args) -> int:
         print(f"note:   {run['error']}")
     if run["result"]:
         print(f"result: {short(loads(run['result']), 100)}")
+    stored = None
+    if args.prompts:
+        unit = compile_stored(run["source"], run["file_path"] or None, parse=_parse)
+        stored = None if unit.errors else unit.chk
     print(f"\n{'step':>7}  {'kind':<6} {'name':<16} {'status':<8} {'tokens':>12} {'cost':>9} {'ms':>7}")
     for r in journal.steps(args.run_id):
         tokens = f"{r['tokens_in']:,}→{r['tokens_out']:,}" if r["sub"] == 0 and r["kind"] == "agent" else ""
@@ -547,6 +570,8 @@ def cmd_show(args) -> int:
                 except (ValueError, KeyError, TypeError):
                     pass
             print(f"        ! {text[:110]}")
+        if args.prompts and r["sub"] == 0 and r["kind"] == "agent":
+            _show_prompt(stored, r)
         if r["sub"] == 0 and r["kind"] == "human" and r["status"] == "ok":
             decision = loads(r["output"]) or {}
             if decision.get("reason"):
@@ -900,6 +925,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--mock", metavar="FILE", help="replay scripted agent responses instead of calling a model")
     r.add_argument("--yes", action="store_true", help="auto-approve human.approve steps")
     r.add_argument("--quiet", action="store_true", help="suppress the execution trace")
+    r.add_argument("--prompts", action="store_true", help="show each agent's prompt as it is sent")
     r.add_argument("--model", help="override the model for every agent")
     r.add_argument("--no-journal", action="store_true", help="do not persist this run (cannot be resumed)")
     r.add_argument("--thread", metavar="ID",
@@ -924,6 +950,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--mock", metavar="FILE", help="scripted responses (replayed steps are skipped automatically)")
     s.add_argument("--yes", action="store_true")
     s.add_argument("--quiet", action="store_true")
+    s.add_argument("--prompts", action="store_true", help="show each agent's prompt as it is sent")
     s.add_argument("--model")
     journal_opt(s)
     s.set_defaults(fn=cmd_resume)
@@ -935,6 +962,7 @@ def build_parser() -> argparse.ArgumentParser:
     sg.add_argument("--value-file", metavar="FILE", help="read the value from FILE instead")
     sg.add_argument("--mock", metavar="FILE", help="scripted responses for the rest of the run")
     sg.add_argument("--quiet", action="store_true")
+    sg.add_argument("--prompts", action="store_true", help="show each agent's prompt as it is sent")
     sg.add_argument("--model")
     journal_opt(sg)
     sg.set_defaults(fn=cmd_signal)
@@ -959,6 +987,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     w = sub.add_parser("show", help="show one run and its journal")
     w.add_argument("run_id")
+    w.add_argument("--prompts", action="store_true", help="also show the prompt each agent step was sent")
     journal_opt(w)
     w.set_defaults(fn=cmd_show)
 

@@ -115,6 +115,7 @@ the tool*, not left to discipline:
 | R-LANG-25 | `ganymede.toml` is UTF-8 and may start with a UTF-8 BOM, like source files (R-LANG-9); a manifest that is not UTF-8 is a manifest error, not a crash. | Built |
 | R-LANG-26 | Waits: `human.ask(question)` gives a person's answer, of the type where it goes (typed `let`, assigned variable, parameter, `return`), checked like a review edit (R-LANG-24): one that does not fit is refused and the run keeps waiting. `event NAME: Type "doc"?` declares an event; `event.wait("NAME", d)` gives `received(T) \| timed_out`; `time.sleep(d)` waits. A duration `d` is a number with `s`, `min`, `h` or `d`, more than zero, and only the length of a wait. A wait suspends the run in the journal; its end is fixed when first reached. `event` is a keyword. | Built |
 | R-LANG-27 | Tests: `test "name" { mock... real... stmt* }` declarations run their body like a flow returning `Unit` that may call any flow, with no model, network or journal. `mock NAME(params) = value` or `{ block }` answers every call of an agent or tool, or of `human.approve`, `human.review`, `human.ask` or `event.wait` (giving the values a person or event would); `real T1, T2` runs tools in the sandbox. `expect cond` fails the test when false, showing both sides of a comparison; `calls(name)` counts calls so far. A mock's answer is checked against the call's type (shape before the run, limits and people's answers when it runs). Budgets apply, each mocked agent call counting as one call with no tokens or cost; `time.sleep` takes no time. `test`, `mock`, `real` and `expect` are keywords. | Built |
+| R-LANG-28 | Prompt authoring: `"""..."""` text blocks span lines with no escapes, the line after the opening quotes and the closing quotes' own line dropped and common indentation removed, wherever a string goes. An agent's body may be `{ file "path" }`: a UTF-8 file relative to the declaring `.gmd` file (not a `.gmd`), read and checked like an inline prompt and stored with the run's source, so a resume uses the prompt it started with; `file` is not a keyword. Prompts are templates: `{name.field}` inserts, `{for x in list}...{end}` repeats, `{if flag}` / `{if not flag}` ... `{else}` ... `{end}` include on a `Bool`, `{{` is a literal `{`, and a tag alone on its line takes the line. | Built |
 | R-LANG-10 | `and`, `or`, `not` and `try` are keywords and `Error` is a built-in type, in language version 1 (a deliberate break while there are no users; see §9). | Shipped 0.9.0 |
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
@@ -152,6 +153,7 @@ the tool*, not left to discipline:
 | R-CHK-16 | An agent's `with { ... }`: an unknown or repeated key is E086; a value of the wrong kind, out of range or in conflict is E087; `{name}` in `system` is E088. | Built |
 | R-CHK-17 | `human.ask` with nothing saying its answer's type is E089; a duration anywhere but a wait's length, a wait's length that is not a duration, or a zero duration is E090; `event.wait` on an undeclared event, or one not named by a text literal, is E091. | Built |
 | R-CHK-18 | Tests: a `mock` or `real` of a flow, an undeclared name, a built-in, an agent marked `real`, or a name given twice is E092; anything a test may reach through the flows it calls that would call a model, tool, person or event, and is neither mocked nor `real`, is E093; a mock that calls anything is E094; `expect` outside a test or on a non-`Bool`, and `calls()` outside a test or on a name it cannot count, are E095; a mock or `real` nothing reaches is W007. A mock names all of the call's parameters or none (E014) and ends every path with `return` (E068). | Built |
+| R-CHK-19 | Prompt templates: unpaired `{for}` / `{if}` / `{else}` / `{end}` are E096; `{for}` over a non-list or `{if}` on a non-`Bool` is E097; names not in scope (parameters, loop variables) are E050 and unknown fields E018, positioned inside text blocks and prompt files; a prompt file that is missing, not UTF-8, a `.gmd` file or not a relative path is E070. | Built |
 
 ### 5.3 Agents and models
 
@@ -222,6 +224,7 @@ the tool*, not left to discipline:
 | R-CLI-5 | `gmd run --thread ID` starts a run in a thread; `gmd runs --thread ID` lists a thread's runs; `gmd threads` lists threads, `gmd threads show ID` shows what one remembers, `gmd threads clear ID [--agent NAME]` forgets it (R-AGT-11). | Built |
 | R-CLI-6 | `gmd resume RUN --answer VALUE` answers a `human.ask` (the text as typed for `Text`, JSON otherwise; refused if it does not fit). `gmd signal RUN NAME [VALUE \| --value-file F]` sends an event and continues the run if it waits for it. `gmd cancel RUN` cancels a run; resuming it exits with code 11. A suspended run's report says what it waits for and how to continue it. | Built |
 | R-CLI-7 | `gmd test [FILES] [-k NAME] [--quiet]` runs the `test` declarations of the project's `.gmd` files (or the files given), prints each result and why a failure failed, and exits 1 if a test fails or a file with tests does not check (0 when there are none). `gmd eval FILE FLOW --cases F.jsonl --score FLOW [--budget USD] [--baseline F] [--out F] [--mock F] [--model M]` runs the flow once per case (a JSON object whose keys name its parameters), journaled, scores each result with a flow returning `Float` that gets its parameters by name from the case plus `result`, and reports each case, the mean (a failed case scores 0.0), failures and cost. It refuses to start if the worst case of the flow and scorer times the cases exceeds `--budget`, or cannot be priced when a budget is given; a run that stops to wait is cancelled; `--out` saves the scores and `--baseline` compares per case, exiting 1 if the mean drops. | Built |
+| R-CLI-8 | `gmd run`, `resume` and `signal` take `--prompts` to print each agent's prompt as sent; `gmd show RUN --prompts` renders each agent step's prompt from the run's stored source and the step's input. | Built |
 
 ### 5.8 HTTP server (`gmd serve`) — spec: [http-api.md](../docs/http-api.md)
 
@@ -333,66 +336,43 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~P-10~~ Tests, input-matched mocks and evals | Built | Retired; moved to §5 (R-LANG-27, R-CHK-18, R-AGT-12, R-CLI-7, R-PY-8); see the decisions below. |
 | A Python testing helper for pytest | Proposed | Left out of P-10, which keeps tests in the language: `ganymede_flow.testing` with mocks given as Python functions, for application developers. |
 | Scorers and judges beyond one flow | Proposed | Left out of P-10: an eval takes one scorer flow (which may call a judge agent). Several named scores per case, and repeated runs per case to measure variance, would follow. |
-| P-11 Prompt authoring: multiline text, prompt files and templates | Proposed | Sketch below. Real prompts are long; today they are one string with `\n` escapes. |
+| ~~P-11~~ Prompt authoring: multiline text, prompt files and templates | Built | Retired; moved to §5 (R-LANG-28, R-CHK-19, R-CLI-8); see the decisions below. |
+| Matching on variants in prompt templates | Proposed | Left out of P-11: `{match t.urgency}{high}...{end}`, or `{if t.urgency == high}`. `{if}` takes only a `Bool` for now. |
 
 ### Proposal sketches
 
-These came from asking what Ganymede lacks for an expert to write agentic flows in it rather than in Python or
-LangGraph. P-6 to P-11 cover the patterns that could not be written (P-6 to P-10 are built: see their
-decisions below);
-smaller gaps (a standard library of
-pure helpers, `Option` and `Map` types, namespaced imports, approval of single tool calls inside an agent,
-image and document inputs, MCP tools, streaming, OpenTelemetry, a Postgres journal) are left for later
-proposals. Diagnostic codes below are placeholders ("a new error"); real codes are assigned when a proposal is
-built, and then go into [language.md](../docs/language.md).
+P-6 to P-11 came from asking what Ganymede lacks for an expert to write agentic flows in it rather than in
+Python or LangGraph, and covered the patterns that could not be written. All six are built: see their decisions
+below. Smaller gaps (a standard library of pure helpers, `Option` and `Map` types, namespaced imports, approval
+of single tool calls inside an agent, image and document inputs, MCP tools, streaming, OpenTelemetry, a
+Postgres journal) are left for later proposals. A new sketch keeps the existing guarantees: the checker still
+proves capabilities only shrink, `gmd estimate` still shows a worst case, and a resumed run still replays rather
+than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
 
-Every sketch keeps the existing guarantees: the checker still proves capabilities only shrink, `gmd estimate`
-still shows a worst case, and a resumed run still replays rather than re-runs. New keywords would be a break
-in language version 1, taken while there are no users and noted in the CHANGELOG, as for `try`, `with` and
-`memory`.
+### Decisions taken for P-11 (retired; now R-LANG-28, R-CHK-19, R-CLI-8)
 
-#### P-11 Prompt authoring: multiline text, prompt files and templates
-
-**Problem.** A real prompt is 50–300 lines. Today it is one double-quoted string with `\n` escapes, inside the
-`.gmd` file, and it can only insert parameters as they are: a list of tickets goes in as JSON, with no way to
-format each item or include a section only when it applies.
-
-**Sketch.**
-
-```
-agent summarize(tickets: [Ticket], strict: Bool) -> Summary
-  { """
-    Summarize these tickets for the on-call engineer.
-
-    {for t in tickets}
-    - [{t.urgency}] {t.summary}
-    {end}
-    {if strict}
-    Mention only tickets that block a customer.
-    {end}
-    """ }
-
-agent classify(message: Text) -> Ticket
-  { file "prompts/classify.md" }
-```
-
-- **`"""` text** runs over several lines, with the common leading indentation removed and no escapes needed
-  for `"`. It works wherever a text literal does, in flows too.
-- **`file "path"`** reads the prompt from a file, relative to the `.gmd` file, like `import` (E070's rules).
-  The file is checked like an inline prompt (E050, E018) and kept in the journal with the sources, so a
-  resumed run uses the prompt it started with (R-RUN-3).
-- **Templates**: `{for x in param.list}...{end}` repeats a section for each item, and
-  `{if param.flag}...{else}...{end}` includes one when a `Bool` is true. They read only parameters and their
-  fields, so prompts stay checkable (R-LANG-7). Text goes in as it is; other values as JSON, as today.
-- `gmd show` and `gmd run --trace` show the rendered prompt.
-
-**Compatibility.** `"""` is new syntax and additive. `{for ...}` and `{if ...}` in a prompt are literal text
-today, and `{end}` inserts a parameter named `end`, so this changes the meaning of valid prompts: a v1 break,
-noted in the CHANGELOG (`end` would become a keyword). `file` becomes a keyword. No journal change: prompt
-files travel with the sources.
-
-**Open questions.** Allow `{match t.urgency}{urgent}...{end}` on variants in templates, or only `Bool`s? A way
-to write a literal `{for` in a prompt (`{{`)?
+- **`"""` text blocks** have no escapes at all, so a prompt can hold `"`, `\` and JSON as written; they cannot
+  hold `"""`. As in Swift and Kotlin, the line break after an opening `"""` and the closing `"""`'s own line are
+  not part of the text, so a block ends without a trailing newline. Only the lines after the opening `"""` are
+  dedented. They work wherever a string does.
+- **`file` is not a keyword**: `{ file "path" }` is read as a name followed by a string, and any other name there
+  is a syntax error. `file` is a common parameter name, so reserving it would have broken more programs than
+  it served. Prompt files may have any extension but `.gmd`, follow `import`'s path rules (E070), must be UTF-8,
+  and are stored in the run's source bundle (`"prompts"`), with no journal format change.
+- **Templates**: `{for x in path}`, `{if path}`, `{if not path}`, `{else}`, `{end}`, where a path is a parameter
+  or a loop variable and its fields. Loops nest. `{if}` takes only a `Bool`, answering the sketch's open
+  question; matching on variants in templates is left as a proposal (§9). `{{` is a literal `{`, the other open
+  question; any other `{` that does not start a tag or a name stays text, so JSON examples need no escaping.
+- **`end` is not a keyword** either: `{end}` is a template tag, so a parameter named `end` cannot be inserted,
+  which is the only change to what a name means.
+- **A tag alone on its line takes the line**, so templates can be laid out one tag per line.
+- **Checked like the rest**: unpaired tags are E096; `{for}` over a non-list and `{if}` on a non-`Bool` are E097;
+  unknown names are still E050 and unknown fields E018. Diagnostics point at the right line and column inside a
+  text block or a prompt file.
+- **Seeing prompts**: `gmd run --prompts` (and `resume`, `signal`) prints each prompt as sent, in the trace;
+  `gmd show RUN --prompts` renders each agent step's prompt again from the run's stored source and the step's
+  input. The sketch's `--trace` does not exist; the trace is on unless `--quiet`.
+- **Variants still go in as JSON** (`"high"`), as before; `text.of` in the flow gives the bare word.
 
 ### Decisions taken for P-10 (retired; now R-LANG-27, R-CHK-18, R-AGT-12, R-CLI-7, R-PY-8)
 
@@ -730,3 +710,4 @@ to write a literal `{for` in a prompt (`{{`)?
 | 2026-12-04 | Built P-8: R-AGT-11, R-RUN-12, R-CLI-5, R-SRV-11 and R-PY-6 added as Built, the P-8 sketch replaced by the decisions taken (no thread locking: runs see a snapshot). Thread expiry and per-thread state added to §9 as proposals. |
 | 2026-12-04 | Built P-9: R-LANG-26, R-CHK-17, R-RUN-13, R-CLI-6, R-SRV-12 and R-PY-7 added as Built, the P-9 sketch replaced by the decisions taken (events are declared; journal format 3; cooperative cancel). Webhooks that send events added to §9 as a proposal; §8 updated. |
 | 2026-12-04 | Built P-10: R-LANG-27, R-CHK-18, R-AGT-12, R-CLI-7 and R-PY-8 added as Built, R-CLI-1 updated, the P-10 sketch replaced by the decisions taken (people and events mocked with `mock`; reachability checked; scorers are flows). A Python testing helper and richer scorers added to §9 as proposals. |
+| 2026-12-04 | Built P-11: R-LANG-28, R-CHK-19 and R-CLI-8 added as Built, the P-11 sketch replaced by the decisions taken (`file` and `end` are not keywords; `{if}` takes only a `Bool`; `{{` escapes). Matching on variants in templates added to §9 as a proposal. The proposal-sketch introduction now says P-6 to P-11 are all built. |

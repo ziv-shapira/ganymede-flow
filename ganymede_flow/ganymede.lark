@@ -64,6 +64,7 @@ within_clause: "within" budget
 settings_clause: "with" "{" setting ("," setting)* "}"
 setting: NAME ":" (QUANTITY | NUMBER | ESCAPED_STRING)
 agent_body: "{" ESCAPED_STRING "}" -> prompt_body
+          | "{" NAME ESCAPED_STRING "}" -> prompt_file   // `{ file "prompts/classify.md" }` (`file` is not a keyword)
           | host_ref
 
 flow_decl: "flow" NAME "(" params ")" "->" union_type ESCAPED_STRING? (grants_clause | within_clause)* block
@@ -160,7 +161,10 @@ NUMBER: /[0-9]+(\.[0-9]+)?/
 QUANTITY.2: /\$[0-9]+(\.[0-9]+)?|[0-9]+(\.[0-9]+)?[a-z]+/
 COMMENT: /\/\/[^\n]*/
 
-%import common.ESCAPED_STRING
+// A text: `"..."` with JSON escapes on one line, or `"""..."""` over several lines with no escapes (its common
+// indentation is removed; see prompts.dedent_block)
+%import common._STRING_ESC_INNER
+ESCAPED_STRING: /"""[\s\S]*?"""/ | "\"" _STRING_ESC_INNER "\""
 %import common.WS
 %ignore WS
 %ignore COMMENT

@@ -21,7 +21,8 @@ from typing import Any, Optional
 from . import nodes as N
 from .agentsettings import settings_of
 from .budget import BudgetMeter, estimate_input_tokens, strict_limits
-from .checker import INTERP, covers_kind
+from . import prompts
+from .checker import covers_kind
 from .errors import (AmbiguousEffect, BudgetExceeded, FlowFail, HostError, ProviderError, RuntimeFlowError,
                      ValidationFailure, failure_of)
 from .host import InProcessBridge
@@ -36,6 +37,17 @@ MODEL_ALIASES = {"fast": "claude-haiku-5-5", "default": "claude-sonnet-5-5", "la
 
 class _BadArguments(Exception):
     """A model called an agent or flow with arguments that do not fit its parameters."""
+
+
+def render_prompt(agent, args: dict) -> str:
+    """An agent's prompt for these arguments: its template (prompts.py) with parameters inserted."""
+    nodes = agent.template
+    if nodes is None:                    # not checked (a hand-built program): parse it now
+        nodes = agent.template = prompts.parse(agent.prompt)[0]
+    try:
+        return prompts.render(nodes, args, render)
+    except prompts.RenderError as e:
+        raise RuntimeFlowError(f"prompt of `{agent.name}`: {e}") from None
 
 
 def _alias(name: str) -> str:
@@ -225,7 +237,9 @@ class LiveEffects(Effects):
             messages, rounds = saved["messages"], saved["rounds"]
             sp = saved.get("spent") or {}
         else:
-            messages = self.history(agent) + [{"role": "user", "content": self._render_prompt(agent, args)}]
+            question = self._render_prompt(agent, args)
+            self.tracer.prompt(agent.name, question)
+            messages = self.history(agent) + [{"role": "user", "content": question}]
             rounds, sp = 0, {}
         model, retries = self._model(agent), 0
         options = {}                             # passed only when set, so older custom providers keep working
@@ -347,15 +361,7 @@ class LiveEffects(Effects):
         return resolve_model(agent, self.models, self.model_override)
 
     def _render_prompt(self, agent, args: dict) -> str:
-        def sub(m):
-            root, *path = m.group(1).split(".")
-            if root not in args:
-                raise RuntimeFlowError(f"prompt of `{agent.name}` refers to unknown variable `{m.group(1)}`")
-            v = args[root]
-            for seg in path:
-                v = v[seg]
-            return render(v)
-        return INTERP.sub(sub, agent.prompt)
+        return render_prompt(agent, args)
 
     def _system(self, agent, plain: bool, own: Optional[str] = None) -> str:
         parts = [own] if own else []             # the agent's `system`, first: the same on every call
