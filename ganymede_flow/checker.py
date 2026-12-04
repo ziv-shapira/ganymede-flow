@@ -595,9 +595,25 @@ class Checker:
         needs_all = []
         for tname in a.tools:
             t = self.callables.get(tname)
+            if isinstance(t, (N.AgentDecl, N.FlowDecl)):
+                # an agent or flow it may call: its authority is handed down, so it must be within `uses`,
+                # scopes included, as for an agent or flow a flow calls (E032, E033)
+                kind = "agent" if isinstance(t, N.AgentDecl) else "flow"
+                need = self.resolve(t.uses if kind == "agent" else t.grants)
+                needs_all += need
+                missing = uncovered(uses, need)
+                if missing:
+                    self.err("E031",
+                             f"{kind} `{tname}` needs {fmt_caps(missing)}, but agent `{a.name}` does not declare it",
+                             a.pos, len(a.name),
+                             notes=[f"`{a.name}` declares uses {fmt_caps(uses)}",
+                                    f"`{tname}` requires {fmt_caps(need)} (declared at line {t.pos.line})"],
+                             help=f"add {fmt_caps(missing)} to `uses`, or remove `{tname}` from `tools`")
+                continue
             if not isinstance(t, N.ToolDecl):
                 self.err("E001", f"unknown tool `{tname}`", a.pos, len(a.name),
-                         help=self.dym(tname, [n for n, d in self.callables.items() if isinstance(d, N.ToolDecl)]))
+                         help=self.dym(tname, [n for n, d in self.callables.items()
+                                               if isinstance(d, (N.ToolDecl, N.AgentDecl, N.FlowDecl))]))
                 continue
             needs = self.resolve(t.needs)
             needs_all += needs
@@ -743,6 +759,8 @@ class Checker:
                 return name
             if isinstance(d, N.FlowDecl):
                 self._calls_in(d.body, todo)
+            elif isinstance(d, N.AgentDecl):
+                todo.update(d.tools)                  # agents and flows it may call as tools
         return None
 
     def check_parallel_memory(self, node, what: str, pos) -> None:
@@ -753,20 +771,28 @@ class Checker:
                      help="call it before or after, or drop `memory` from it")
 
     def check_recursion(self) -> None:
-        flows = {n: d for n, d in self.callables.items() if isinstance(d, N.FlowDecl)}
+        """E066: a flow or agent that can reach itself, through flows it calls and the agents and flows agents may
+        call as tools. Only flows and agents that are part of such a cycle are reported."""
+        nodes = {n: d for n, d in self.callables.items() if isinstance(d, (N.FlowDecl, N.AgentDecl))}
         graph = {}
-        for n, d in flows.items():
+        for n, d in nodes.items():
             called: set = set()
-            self._calls_in(d.body, called)
-            graph[n] = sorted(c for c in called if c in flows)
-        for start, d in flows.items():
+            if isinstance(d, N.FlowDecl):
+                self._calls_in(d.body, called)
+            else:
+                called.update(d.tools)
+            graph[n] = sorted(c for c in called if c in nodes)
+        for start, d in nodes.items():
             seen, stack = set(), list(graph[start])
             while stack:
                 n = stack.pop()
                 if n == start:
-                    self.err("E066", f"flow `{start}` calls itself, directly or through other flows, "
+                    what = "flow" if isinstance(d, N.FlowDecl) else "agent"
+                    self.err("E066", f"{what} `{start}` calls itself, directly or through other flows and agents, "
                                      f"so nothing bounds how long it runs",
-                             d.pos, len(start), help="use `loop max N` for repetition instead of recursion")
+                             d.pos, len(start),
+                             help="use `loop max N` for repetition instead of recursion" if what == "flow" else
+                                  "an agent cannot reach itself through its `tools`; remove one of the calls")
                     break
                 if n not in seen:
                     seen.add(n)

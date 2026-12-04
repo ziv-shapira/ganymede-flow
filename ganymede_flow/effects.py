@@ -18,11 +18,12 @@ import time
 from contextlib import contextmanager, nullcontext
 from typing import Any, Optional
 
+from . import nodes as N
 from .agentsettings import settings_of
 from .budget import BudgetMeter, estimate_input_tokens, strict_limits
 from .checker import INTERP, covers_kind
 from .errors import (AmbiguousEffect, BudgetExceeded, FlowFail, HostError, ProviderError, RuntimeFlowError,
-                     ValidationFailure)
+                     ValidationFailure, failure_of)
 from .host import InProcessBridge
 from .sandbox import compute_policy, scope_is_a_path
 from .providers import ToolCall, Usage
@@ -31,6 +32,10 @@ from .typeops import TypeEnv, ValidationError
 from .values import render, short, to_jsonable
 
 MODEL_ALIASES = {"fast": "claude-haiku-5-5", "default": "claude-sonnet-5-5", "large": "claude-opus-5-5"}
+
+
+class _BadArguments(Exception):
+    """A model called an agent or flow with arguments that do not fit its parameters."""
 
 
 def _alias(name: str) -> str:
@@ -120,7 +125,11 @@ class LiveEffects(Effects):
         self.recorder = None            # set by JournaledEffects: checkpoints + tool-call records
         self._tl = threading.local()    # per-thread last_call (parallel `par` branches)
         self.interactive = sys.stdin.isatty() if interactive is None else interactive
-        self.tool_alias = {_alias(n): d for n, d in checker.callables.items() if hasattr(d, "needs")}
+        # what a model may name in a tool call: tools, and agents and flows (when its agent lists them)
+        self.tool_alias = {_alias(n): d for n, d in checker.callables.items()
+                           if isinstance(d, (N.ToolDecl, N.AgentDecl, N.FlowDecl))}
+        self.outer: Effects = self      # what the interpreter calls (JournaledEffects wraps this one)
+        self.interp = None              # set by the runner: runs flows an agent calls as tools
         self.memory: dict = {}          # agent name -> its last `memory N` (question, answer) pairs in this run
 
     # ------------------------------------------------------------------ memory
@@ -257,9 +266,10 @@ class LiveEffects(Effects):
                             rec.save_checkpoint(messages, rounds, spent())
 
                 if calls:
-                    t_tools = time.monotonic()
+                    t_tools, nested_before = time.monotonic(), self._nested_ms()
                     results = [self._tool_result_for_model(agent, tc) for tc in calls]
-                    dt = int((time.monotonic() - t_tools) * 1000)
+                    # agents and flows called as tools record their own time: count only the rest here
+                    dt = max(0, int((time.monotonic() - t_tools) * 1000) - (self._nested_ms() - nested_before))
                     ms_acc += dt
                     messages.append({"role": "user", "content": results})
                     if rec:
@@ -337,35 +347,98 @@ class LiveEffects(Effects):
 
     # ------------------------------------------------------------------ tools
     def _tool_specs(self, agent) -> list:
+        """What the model is told it may call: tools, and the agents and flows in `tools [...]`, each described by
+        the text after its return type (and its parameters by the text after theirs)."""
         specs = []
         for tn in agent.tools:
             t = self.chk.callables.get(tn)
-            if t is None or not hasattr(t, "needs"):
+            if not isinstance(t, (N.ToolDecl, N.AgentDecl, N.FlowDecl)):
                 continue
+            default = (f"Host tool `{t.name}` ({t.host_lang})." if isinstance(t, N.ToolDecl) else
+                       f"Ask agent `{t.name}` to do this part of the work; it answers with its result."
+                       if isinstance(t, N.AgentDecl) else f"Run the workflow `{t.name}`; it returns its result.")
+            props = {}
+            for p in t.params:
+                s = dict(self.types.schema(p.type))
+                if p.doc:
+                    s["description"] = p.doc
+                props[p.name] = s
             specs.append({
                 "name": _alias(t.name),
-                "description": f"Host tool `{t.name}` ({t.host_lang}).",
-                "input_schema": {"type": "object",
-                                 "properties": {p.name: self.types.schema(p.type) for p in t.params},
-                                 "required": [p.name for p in t.params]},
+                "description": t.doc or default,
+                "input_schema": {"type": "object", "properties": props, "required": [p.name for p in t.params]},
             })
         return specs
+
+    def _nested_ms(self) -> int:
+        """Milliseconds this thread has spent inside agents and flows called as tools (they meter their own)."""
+        return getattr(self._tl, "nested_ms", 0)
+
+    def _callee_args(self, decl, raw: dict) -> dict:
+        """The arguments a model gave an agent or flow it called, checked against its parameters, limits
+        included, as a flow's arguments would be."""
+        args = {}
+        for p in decl.params:
+            if p.name not in raw:
+                raise ValidationError(f"missing argument `{p.name}`")
+            v = self.types.validate(p.type, raw[p.name])
+            args[p.name] = self.interp.conform(v, self.chk.type_set(p.type)) if self.interp else v
+        return args
+
+    def _call_callee(self, agent, decl, args: dict) -> Any:
+        """An agent or flow the model called as a tool, called as a flow would call it; its steps are journaled
+        under this tool call."""
+        if isinstance(decl, N.AgentDecl):
+            return self.outer.call_agent(decl, args)
+        if self.interp is None:
+            raise RuntimeFlowError(f"agent `{agent.name}` can call flow `{decl.name}` only inside a run")
+        return self.interp.run_flow(decl, args)
 
     def _tool_result_for_model(self, agent, tc) -> dict:
         tool = self.tool_alias.get(tc.name)
         name = tool.name if tool else tc.name.replace("__", ".")
+        callee = isinstance(tool, (N.AgentDecl, N.FlowDecl))
         rec = self.recorder
         if rec:
             prior = rec.lookup_tool(tc.id)
             if prior is not None and prior["block"] is not None:
                 return prior["block"]              # already ran before the interruption: never run twice
-            if prior is not None:                  # started, but we never saw it finish
+            if prior is not None and not callee:   # started, but we never saw it finish
                 rec.confirm_rerun(name)            # raises unless idempotent or --rerun
+            # (an agent or flow called as a tool is safe to enter again: its own steps replay from the journal)
         sub = rec.tool_started(name, tc.id, tc.input) if rec else None
         t0 = time.monotonic()
         ms = lambda: int((time.monotonic() - t0) * 1000)  # noqa: E731
+        if callee and tool.name in agent.tools:
+            try:
+                try:
+                    args = self._callee_args(tool, tc.input or {})
+                except ValidationError as e:
+                    raise _BadArguments(str(e)) from None
+                t_callee, base = time.monotonic(), self._nested_ms()
+                try:
+                    with rec.nested(sub) if rec else nullcontext():
+                        result = self._call_callee(agent, tool, args)
+                finally:            # set, not added: callees of the callee are inside this time already
+                    self._tl.nested_ms = base + int((time.monotonic() - t_callee) * 1000)
+            except Exception as e:  # noqa: BLE001  (what `try` would catch goes back to the model; the rest stops)
+                caught = ("invalid_arguments", str(e)) if isinstance(e, _BadArguments) else failure_of(e)
+                if caught is None:
+                    raise
+                self.tracer.tool(name, False, caught[1])
+                block = {"type": "tool_result", "tool_use_id": tc.id, "content": f"Error ({caught[0]}): {caught[1]}",
+                         "is_error": True}
+                if rec:
+                    rec.tool_finished(sub, False, block, ms())
+                return block
+            content = (result if isinstance(result, str) else render(result)) or "(ok)"
+            self.tracer.tool(name, True, short(tc.input, 48))
+            block = {"type": "tool_result", "tool_use_id": tc.id, "content": content}
+            if rec:
+                rec.tool_finished(sub, True, block, ms())
+            return block
         try:
-            if tool is None or tool.name not in agent.tools:
+            if tool is None or tool.name not in agent.tools or callee:
                 raise PermissionError(f"tool `{tc.name}` is not available to `{agent.name}`")
             self._enforce(self.chk.resolve(agent.uses), f"agent `{agent.name}`", tool, tc.input)
             result = self._exec(tool, tc.input, self.chk.resolve(agent.uses))

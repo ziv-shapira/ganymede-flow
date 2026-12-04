@@ -52,6 +52,13 @@ Neither `caught` nor `reason` is a format change: no table changed. A `caught` s
 source uses `try`, which a `gmd` older than 0.9.0 cannot parse, so it never resumes such a run; an older `gmd`
 ignores `reason`.
 
+**Agents and flows an agent calls as tools.** The agent's tool call is a sub-row of its step, as any tool call
+is (`sub` 1, 2, ...). The steps of the agent or flow it called get ids under that call: the `sub`-th tool call of
+the agent at step `3` gives steps `3.<sub>.0`, `3.<sub>.1`, and so on, nested further as needed. They replay by
+this structure, as `par` branches do. This is not a format change either: such steps only appear in a run whose
+source lists an agent or flow in `tools [...]`, which a `gmd` older than 0.15.0 rejects (E001), so it never
+resumes such a run.
+
 ## Encryption
 
 The journal holds everything a run handled. To keep that unreadable to anyone who gets the file, set a key:

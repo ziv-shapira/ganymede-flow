@@ -37,13 +37,15 @@ cap_spec: cap_list
         | NAME -> cap_set_ref
 
 // ---------- declarations ----------
+// A text after a parameter's type, or after a tool's, agent's or flow's return type, describes it to a model
+// that may call it (as a tool, or as an agent's `tools`).
 params: (param ("," param)*)?
-param: NAME ":" union_type
+param: NAME ":" union_type ESCAPED_STRING?
 
-tool_decl: "tool" NAME "(" params ")" "->" union_type "needs" cap_spec IDEMPOTENT? host_ref
+tool_decl: "tool" NAME "(" params ")" "->" union_type ESCAPED_STRING? "needs" cap_spec IDEMPOTENT? host_ref
 host_ref: "=" NAME ESCAPED_STRING
 
-agent_decl: "agent" NAME "(" params ")" "->" union_type (uses_clause | tools_clause | model_clause | memory_clause | within_clause | settings_clause)* agent_body
+agent_decl: "agent" NAME "(" params ")" "->" union_type ESCAPED_STRING? (uses_clause | tools_clause | model_clause | memory_clause | within_clause | settings_clause)* agent_body
 uses_clause: "uses" cap_spec
 tools_clause: "tools" "[" NAME ("," NAME)* "]"
 model_clause: "model" NAME
@@ -55,7 +57,7 @@ setting: NAME ":" (QUANTITY | NUMBER | ESCAPED_STRING)
 agent_body: "{" ESCAPED_STRING "}" -> prompt_body
           | host_ref
 
-flow_decl: "flow" NAME "(" params ")" "->" union_type (grants_clause | within_clause)* block
+flow_decl: "flow" NAME "(" params ")" "->" union_type ESCAPED_STRING? (grants_clause | within_clause)* block
 grants_clause: "grants" cap_spec
 
 budget: "{" budget_item ("," budget_item)* "}"

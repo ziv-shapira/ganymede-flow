@@ -111,8 +111,16 @@ def _union(t: Tree) -> list:
 
 
 def _params(t: Tree) -> list:
-    return [N.Param(str(p.children[0]), _union(p.children[1]), _pos(p.children[0]))
+    return [N.Param(str(p.children[0]), _union(p.children[1]), _pos(p.children[0]),
+                    _unquote(p.children[2]) if len(p.children) > 2 else None)
             for p in t.children]
+
+
+def _split_doc(children: list) -> tuple:
+    """A declaration's children after its return type: (its description or None, the rest)."""
+    if children and isinstance(children[0], Token) and children[0].type == "ESCAPED_STRING":
+        return _unquote(children[0]), children[1:]
+    return None, children
 
 
 def _budget(t: Tree) -> dict:
@@ -154,14 +162,16 @@ def _decl(t: Tree):
     if k == "caps_decl":
         return N.CapsDecl(str(c[0]), _capspec(c[1]), _pos(c[0]))
     if k == "tool_decl":
-        host = c[-1]
-        idem = any(isinstance(x, Token) and x.type == "IDEMPOTENT" for x in c[4:-1])
-        return N.ToolDecl(str(c[0]), _params(c[1]), _union(c[2]), _capspec(c[3]),
+        doc, rest = _split_doc(c[3:])
+        host = rest[-1]
+        idem = any(isinstance(x, Token) and x.type == "IDEMPOTENT" for x in rest[1:-1])
+        return N.ToolDecl(str(c[0]), _params(c[1]), _union(c[2]), _capspec(rest[0]),
                           str(host.children[0]), _unquote(host.children[1]), _pos(c[0]),
-                          idempotent=idem)
+                          idempotent=idem, doc=doc)
     if k == "agent_decl":
-        a = N.AgentDecl(str(c[0]), _params(c[1]), _union(c[2]), pos=_pos(c[0]))
-        for x in c[3:]:
+        doc, rest = _split_doc(c[3:])
+        a = N.AgentDecl(str(c[0]), _params(c[1]), _union(c[2]), pos=_pos(c[0]), doc=doc)
+        for x in rest:
             d = str(x.data)
             if d == "uses_clause":
                 a.uses = _capspec(x.children[0])
@@ -187,8 +197,9 @@ def _decl(t: Tree):
                 a.host = (str(ref.children[0]), _unquote(ref.children[1]))
         return a
     if k == "flow_decl":
-        f = N.FlowDecl(str(c[0]), _params(c[1]), _union(c[2]), [], pos=_pos(c[0]))
-        for x in c[3:-1]:
+        doc, rest = _split_doc(c[3:])
+        f = N.FlowDecl(str(c[0]), _params(c[1]), _union(c[2]), [], pos=_pos(c[0]), doc=doc)
+        for x in rest[:-1]:
             d = str(x.data)
             if d == "grants_clause":
                 f.grants = _capspec(x.children[0])

@@ -161,6 +161,8 @@ the tool*, not left to discipline:
 | R-AGT-6 | `with { max_tokens, rounds, retries, temperature, thinking, system }` on an agent sets how its model calls are made; a key left out takes the `[run]` value. Budgets' pre-call check and `gmd estimate` use the agent's own `max_tokens`, `rounds` and `retries`. `system` is sent before Ganymede's own instructions and cannot interpolate (E088). `thinking` needs `max_tokens` above it in the same `with` and excludes `temperature` (E087). A custom provider is passed `temperature`, `thinking` and `cache` only if its `complete()` accepts them; a setting it cannot take is a provider error. | Built |
 | R-AGT-7 | `[providers.NAME]` in `ganymede.toml` (`kind = "anthropic"` or `"openai"` for OpenAI-compatible chat completions, `key_env`, `base_url`) receives models written `NAME:model`; bare ids go to Anthropic. Keys come only from environment variables, read when a provider is first called; a missing one is a provider error, so the run stays resumable. `gmd doctor` reports each provider's key variable. | Built |
 | R-AGT-8 | Prompt caching: Ganymede asks the provider to cache the tools, system prompt and conversation so far, for models priced with both `cache_read` and `cache_write` in `[prices]` or with no price; a model priced with only `input` and `output` is not cached. Cached input is priced with the cache prices, else as input (never lower). The pre-call budget check and `gmd estimate` price every input token at the dearer of `input` and `cache_write`. | Built |
+| R-AGT-9 | An agent's `tools [...]` may list agents and flows. The model sees each as a tool (input: its parameters); arguments are checked against them, limits included (a misfit goes back to the model as `invalid_arguments`); the result goes back as text or JSON. A callee's `uses` / `grants` must be within the agent's `uses`, scopes included (E031); reaching itself through `tools` is E066; a memory agent reachable from `par` this way is E084. What `try` would catch goes back to the model as a tool error; breaches, provider errors and capability violations stop the run. Callee spend counts toward the agent's and enclosing budgets, and `gmd estimate` adds `tools_per_round` calls of the dearest callee per model call. A callee flow may suspend for a person; the agent continues from its checkpoint. Callee steps are journaled under the tool call (`step.sub.n`) and replay by structure; a replayed agent step re-counts its callees' spend. No journal format change. | Built |
+| R-AGT-10 | A text after a tool's, agent's or flow's return type, or after a parameter's type, describes it to a model that may call it (the tool's `description`, the parameter's JSON Schema `description`). | Built |
 
 ### 5.4 Tools and sandbox — spec: [security.md](../docs/security.md)
 
@@ -305,7 +307,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~Journal key rotation~~ | Shipped 0.13.0 | Moved to §5 (R-RUN-10); see the decisions below. |
 | ~~Fixes for the 2026-12-03 security review~~ | Shipped 0.14.0 | Moved to §5 (R-TOOL-7, R-RUN-11); finding 16 was a documentation fix. |
 | ~~P-6~~ Per-agent model settings, providers and prompt caching | Built | Retired; moved to §5 (R-AGT-6 to R-AGT-8, R-CHK-16); see the decisions below. |
-| P-7 Agents and flows as tools, and tool descriptions | Proposed | Sketch below. The orchestrator–worker pattern: a model delegates to a typed sub-agent or flow. |
+| ~~P-7~~ Agents and flows as tools, and tool descriptions | Built | Retired; moved to §5 (R-AGT-9, R-AGT-10); see the decisions below. |
 | P-8 Memory that lasts across runs (threads) | Proposed | Sketch below. Conversational agents need memory keyed by a thread, not one run. Likely journal format 2. |
 | P-9 Waiting for input, events and time; cancelling runs | Proposed | Sketch below. `human.ask`, `event.wait`, `time.sleep`, and `cancel` in the CLI, HTTP and Python. |
 | P-10 Tests, input-matched mocks and evals | Proposed | Sketch below. Typed `test` declarations checked like flows; `gmd test`; `gmd eval` over a dataset. |
@@ -314,7 +316,8 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 ### Proposal sketches
 
 These came from asking what Ganymede lacks for an expert to write agentic flows in it rather than in Python or
-LangGraph. P-6 to P-11 cover the patterns that could not be written (P-6 is built: see its decisions below);
+LangGraph. P-6 to P-11 cover the patterns that could not be written (P-6 and P-7 are built: see their
+decisions below);
 smaller gaps (a standard library of
 pure helpers, `Option` and `Map` types, namespaced imports, approval of single tool calls inside an agent,
 image and document inputs, MCP tools, streaming, OpenTelemetry, a Postgres journal) are left for later
@@ -325,59 +328,6 @@ Every sketch keeps the existing guarantees: the checker still proves capabilitie
 still shows a worst case, and a resumed run still replays rather than re-runs. New keywords would be a break
 in language version 1, taken while there are no users and noted in the CHANGELOG, as for `try`, `with` and
 `memory`.
-
-#### P-7 Agents and flows as tools, and tool descriptions
-
-**Problem.** An agent's `tools [...]` takes only `tool` declarations (`checker.py`), so a model cannot decide
-to hand part of its work to a specialist. Routing is possible only through `match` in a flow, which fixes the
-shape of the work in advance. This "orchestrator and workers" pattern is the most common one in agent
-systems. Separately, tools reach the model with a generic description ("Host tool `x` (python)"), so the model
-has to guess what each tool does.
-
-**Sketch.**
-
-```
-agent researcher(question: Text) -> Findings  "Searches the web and returns cited findings."
-  uses [net] tools [http.get]
-  { "..." }
-
-flow deep_dive(topic: Text) -> Report "Writes a full report; slow and expensive."
-  grants [net]
-{ ... }
-
-agent lead(task: Text) -> Plan
-  uses [net]
-  tools [researcher, deep_dive, fs.read]
-  with { rounds: 6 }
-  { "Answer the task. Delegate research instead of guessing.\n\n{task}" }
-
-tool fs.read(path: Text "A path inside the project") -> Text "Reads a UTF-8 text file."
-  needs [fs.read] idempotent = python "tools.fs:read"
-```
-
-- `tools [...]` may name tools, agents and flows. Each reaches the model as a tool whose input schema is the
-  callee's parameters and whose description is the text after its signature (R-LANG-21's description rule,
-  extended to tools, agents and flows). The result goes back as JSON of the callee's return type.
-- **Capabilities**: a callee agent's `uses`, or a callee flow's `grants`, must be within the calling agent's
-  `uses`, extending E031. Authority still only shrinks.
-- **Recursion**: an agent may not reach itself through `tools`, extending E066 to agent and flow edges, so the
-  call graph stays finite and the estimate bounded.
-- **Budgets**: what a callee spends counts toward the calling agent's `within` and every enclosing one.
-  `gmd estimate` counts `rounds × tool calls per round × the callee's worst case`. That can be large, which is
-  the point: B001 tells the author before money is spent.
-- **Failures**: an invalid answer, a tool error or `fail` in the callee returns to the model as a tool error,
-  as tool failures do today. Budget breaches, provider errors and capability violations stop the run, as with
-  `try` (R-LANG-12).
-- **Suspension**: a callee flow may reach `human.approve`. The agent's conversation is already checkpointed
-  before each tool call, so the run suspends and resumes the agent loop where it was.
-- **Memory**: tool calls in one round run one after another today, so a `memory` agent may be a callee, unless
-  parallel tool calls are added later (then E084 applies).
-
-**Compatibility.** Additive in language 1. Journal: the callee's steps must nest under the tool call's step so
-replay finds them; whether today's sub-step ids carry that or it needs format 2 is the first thing to settle.
-
-**Open questions.** Should a callee see any of the caller's conversation (a "handoff"), or only its typed
-arguments? This sketch says only arguments, which keeps prompts checkable (R-LANG-7).
 
 #### P-8 Memory that lasts across runs (threads)
 
@@ -551,6 +501,27 @@ files travel with the sources.
 
 **Open questions.** Allow `{match t.urgency}{urgent}...{end}` on variants in templates, or only `Bool`s? A way
 to write a literal `{for` in a prompt (`{{`)?
+
+### Decisions taken for P-7 (retired; now R-AGT-9, R-AGT-10)
+
+- **A callee sees only its typed arguments**, not the caller's conversation (no "handoff"), which keeps prompts
+  checkable (R-LANG-7) and answered the sketch's open question.
+- **Capabilities reuse E031** (rather than a new code), now also covering agents and flows in `tools`, and are
+  checked with scopes, as authority handed down from a flow is (E032, E033), not by kind only as for tools.
+- **Recursion reuses E066**, now over flows and agents together; every member of a cycle is reported.
+- **Arguments a model gets wrong go back to it** as `invalid_arguments`, rather than failing the run: a model
+  can fix its call, as it does with a tool error.
+- **The journal needed no format change.** The callee's steps take ids under the agent's tool call
+  (`step.sub.n`), which the existing structural ids and replay already handle; such runs cannot be resumed by a
+  `gmd` that cannot check their source. Building it showed two things the sketch missed: a whole agent step
+  replayed from the journal must also re-count its callees' spend toward budgets (their steps are not visited
+  again), and the caller's tool-round time must leave out the callees' time, which they record themselves, or
+  `time` budgets would count it twice.
+- **Re-entering an interrupted callee is safe** without `--rerun`, unlike a non-idempotent tool: its own steps
+  replay from the journal.
+- **The estimate** adds `[estimate] tools_per_round` calls of the dearest callee per model call of the agent: an
+  upper bound under the same assumption tools already use.
+- **Descriptions** reuse R-LANG-21's rule (a text after the type) for tools, agents, flows and parameters.
 
 ### Decisions taken for P-6 (retired; now R-AGT-6 to R-AGT-8, R-CHK-16)
 
@@ -773,3 +744,4 @@ to write a literal `{for` in a prompt (`{{`)?
 | 2026-12-04 | Added proposals P-6 to P-11 (per-agent model settings and providers, agents and flows as tools, thread memory, waiting for input/events/time and cancelling, tests and evals, prompt authoring), with sketches in §9, from a review of what agentic flows need beyond Python or LangGraph. |
 | 2026-12-04 | Built P-6: R-AGT-6 to R-AGT-8 and R-CHK-16 added as Built, the P-6 sketch replaced by the decisions taken. |
 | 2026-12-04 | Added R-LANG-25 (a `ganymede.toml` with a UTF-8 BOM loads), Built. |
+| 2026-12-04 | Built P-7: R-AGT-9 and R-AGT-10 added as Built, the P-7 sketch replaced by the decisions taken. |

@@ -40,6 +40,8 @@ flow triage(message: Text) -> Text
   descriptions on fields, go to the model with the schema and are checked at run time.
 - **Agents that remember.** `memory 10` lets an agent see its last 10 questions and answers in a run;
   without it, every call starts fresh.
+- **Agents that delegate.** `tools [researcher, deep_dive]` lets a model hand work to other agents and flows,
+  with their authority checked to be narrower, their spend inside the caller's budget, and their steps journaled.
 - **Tuned per agent, any provider.** `with { max_tokens: 800, temperature: 0.0, system: "..." }` sets how each
   agent calls its model. Models can come from Anthropic or any OpenAI-compatible API, and prompts are cached
   where the cost is known.

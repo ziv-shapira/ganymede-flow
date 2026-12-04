@@ -53,6 +53,7 @@ class JournaledEffects(Effects):
         self._lock = threading.RLock()
         self._prompt_lock = threading.Lock()
         inner.recorder = self
+        inner.outer = self                  # an agent or flow an agent calls as a tool is journaled too
 
     # ------------------------------------------------------------------ step ids
     def _ctx(self) -> list:
@@ -83,6 +84,18 @@ class JournaledEffects(Effects):
         finally:
             self._tl.ctx = old
 
+    @contextmanager
+    def nested(self, sub: int):
+        """An agent or flow that the agent at the current step calls as a tool (its `sub`-th tool call): its steps
+        get ids under that call ("3.2.0", "3.2.1", ...), so they replay by structure as `par` branches do. The
+        agent's own step is current again afterwards, for the rest of its tool calls and checkpoints."""
+        old_ctx, old_cur = getattr(self._tl, "ctx", None), getattr(self._tl, "cur", None)
+        self._tl.ctx = [tuple(int(x) for x in str(old_cur).split(".")) + (sub,), 0]
+        try:
+            yield
+        finally:
+            self._tl.ctx, self._tl.cur = old_ctx, old_cur
+
     def budget_scope(self, label: str, budget):
         return self.inner.budget_scope(label, budget)
 
@@ -108,11 +121,19 @@ class JournaledEffects(Effects):
                 "input": input_value, "kind": kind, "name": name}
 
     def _account(self, row: dict) -> None:
-        """Spend recorded by an earlier session counts toward budgets again when its step is replayed."""
+        """Spend recorded by an earlier session counts toward budgets again when its step is replayed. An agent's
+        step replayed whole also brings back what the agents and flows it called as tools spent: their steps,
+        under it, are not visited again."""
         meter = self.inner.meter
-        if meter is not None:
-            meter.replay(row["rounds"] or 0, (row["tokens_in"] or 0) + (row["tokens_out"] or 0),
-                         row["cost"] or 0, row["duration_ms"] or 0)
+        if meter is None:
+            return
+        rows = [row]
+        if row["kind"] == "agent":
+            prefix = f"{row['step']}."
+            rows += [r for r in self.j.steps(self.run_id) if r["sub"] == 0 and r["step"].startswith(prefix)]
+        for r in rows:
+            meter.replay(r["rounds"] or 0, (r["tokens_in"] or 0) + (r["tokens_out"] or 0),
+                         r["cost"] or 0, r["duration_ms"] or 0)
 
     def _raise_breach(self, p: dict):
         self._account(p["row"])

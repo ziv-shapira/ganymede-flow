@@ -87,6 +87,7 @@ class Param:
     name: str
     type: list                         # list[Variant]
     pos: Pos = NOPOS
+    doc: Optional[str] = None          # `path: Text "A path in the project"`: told to a model that calls it
 
 
 @dataclass
@@ -99,6 +100,7 @@ class ToolDecl:
     host_target: str = ""
     pos: Pos = NOPOS
     idempotent: bool = False           # safe to re-run if interrupted mid-call (reads, pure lookups)
+    doc: Optional[str] = None          # the text after its return type: what a model is told it does
 
 
 @dataclass
@@ -116,6 +118,7 @@ class AgentDecl:
     pos: Pos = NOPOS
     memory: Optional[int] = None       # `memory N`: earlier questions and answers in this run it sees, at most N
     settings: list = field(default_factory=list)   # [Setting] from `with { ... }`, in the order written
+    doc: Optional[str] = None          # what a model that may call this agent (`tools [...]`) is told it does
 
 
 @dataclass
@@ -136,6 +139,7 @@ class FlowDecl:
     grants: Optional[CapSpec] = None
     budget: Optional[dict] = None
     pos: Pos = NOPOS
+    doc: Optional[str] = None          # what a model that may call this flow (`tools [...]`) is told it does
 
 
 @dataclass

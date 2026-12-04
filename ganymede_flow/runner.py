@@ -146,6 +146,7 @@ def execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, o
                           edit=opts.edit, edit_step=opts.edit_step)
     interp = Interpreter(chk, fx, tracer, **({"max_parallel": opts.max_parallel} if opts.max_parallel else {}))
     fx.interp = interp
+    inner.interp = interp                   # runs flows an agent calls as tools
     journal.set_status(run_id, "running")
 
     def out(status, code, **kw):

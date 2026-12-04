@@ -37,6 +37,17 @@ working; it is offered new optional keywords only if its `complete()` accepts th
   two cache prices to turn caching on. Budgets still never let a call start that could go past a limit.
 - **Thinking**: with an Anthropic model, `thinking` turns on extended thinking, and the model's thinking is kept
   through tool rounds as the API requires.
+- **Agents can delegate to agents and flows**: an agent's `tools [...]` may now list agents and flows as well as
+  tools, so the model decides when to hand part of its work to a specialist. Their arguments are checked against
+  their parameters, their answers go back to the model, and what they spend counts toward the caller's budgets;
+  `gmd estimate` includes it. A flow called this way may wait for a person, and the agent picks up where it
+  stopped once that is answered. Their steps are journaled under the tool call, so a resumed run replays them.
+  A listed agent's `uses`, or a flow's `grants`, must be within the calling agent's `uses` (E031 now says so too),
+  and an agent that can reach itself through `tools` is E066.
+- **Descriptions for what a model may call**: a text after a tool's, agent's or flow's return type, or after a
+  parameter's type, is what the model is told it does:
+  `tool fs.read(path: Text "A path in the project") -> Text "Reads a text file." needs [...] = ...`. Before,
+  every tool was described to the model only as "Host tool `name`".
 - **Windows**: a `ganymede.toml` saved with a UTF-8 byte-order mark (as PowerShell 5.1's
   `Set-Content -Encoding utf8` and older Notepad write it) no longer fails with "invalid TOML" on line 1. A
   manifest that is not UTF-8 at all now gets a clear message instead of a Python error.

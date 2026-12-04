@@ -144,6 +144,14 @@ tool http.get(url: Text) -> Text
   run and pass `--rerun`.
 - `= python "module:function"` or `= ts "module:function"` names the host code. Python modules are found on the
   `[host] paths` from `ganymede.toml`; TypeScript needs Node 22.6 or newer.
+- **Descriptions.** A text after a tool's, agent's or flow's return type says what it does, and a text after a
+  parameter's type says what that parameter is. They are what a model is told when it may call it (an agent's
+  `tools`); without one, the model gets a generic line.
+
+  ```
+  tool fs.read(path: Text "A path inside the project") -> Text "Reads a UTF-8 text file."
+    needs [fs.read] idempotent = python "tools.fs:read"
+  ```
 
 ### `agent`
 
@@ -163,7 +171,8 @@ agent coder(plan: Plan) -> Diff
 - A tool, agent or flow names each parameter once (E003).
 - Optional clauses, in any order:
   - `uses CAPS`: the authority the agent holds.
-  - `tools [a, b]`: the tools the model may call.
+  - `tools [a, b]`: what the model may call: tools, and also agents and flows (see
+    [Agents and flows as tools](#agents-and-flows-as-tools)).
   - `model NAME`: a model alias (`fast`, `large`, `default`, or any alias in `[models]`) or a model id.
   - `memory N`: the agent remembers its last `N` questions and answers in this run (see below).
   - `within { ... }`: a budget.
@@ -185,6 +194,48 @@ agent coder(plan: Plan) -> Diff
     memory 10
     { "Answer the student's question: {question}" }
   ```
+
+#### Agents and flows as tools
+
+```
+agent researcher(question: Text "What to find out") -> Findings "Searches the web; returns cited facts."
+  uses [net] tools [http.get]
+  { "..." }
+
+flow deep_dive(topic: Text) -> Report "A full report. Slow and expensive: only when asked."
+  grants [net]
+{ ... }
+
+agent lead(task: Text) -> Plan
+  uses [net]
+  tools [researcher, deep_dive, fs.read]
+  with { rounds: 6 }
+  { "Plan this task. Delegate research instead of guessing.\n\n{task}" }
+```
+
+An agent's `tools` may name agents and flows as well as tools, so the model decides when to hand part of the
+work to them.
+
+- The model sees each one as a tool whose input is its parameters, described by its description (see
+  [`tool`](#tool)). What it returns goes back to the model: a `Text` as it is, anything else as JSON.
+- **Arguments are checked** against the parameters, limits included. Arguments that do not fit go back to the
+  model as a tool error (`invalid_arguments`), and nothing is called.
+- **Authority only shrinks**: a listed agent's `uses`, or a listed flow's `grants`, must be within the calling
+  agent's `uses`, scopes included (E031). Its tools run with its own authority, as when a flow calls it.
+- **No recursion**: an agent that can reach itself through `tools`, directly or through flows and other agents,
+  is E066.
+- **Failures go back to the model**: what `try` would catch (an answer still invalid after its retries, a tool
+  error, a rejected `human.approve`, a `fail`) becomes a tool error the model can react to. A budget breach, a
+  provider error and a capability violation stop the run, as they always do.
+- **Budgets**: what a callee spends counts toward the calling agent's `within` and every budget around it.
+  `gmd estimate` counts up to `[estimate] tools_per_round` calls of the dearest callee in each of the agent's
+  model calls, so a deep delegation shows its worst case before anything runs.
+- **People**: a flow called this way may wait for a person (`human.approve`). The run suspends; once it is
+  answered, the agent continues its conversation where it stopped.
+- **Journal**: the callee's steps are recorded under the tool call, so a resumed run replays them instead of
+  running them again.
+- **Memory**: tool calls in one model turn run one after another, so a `memory` agent may be listed. A `memory`
+  agent reachable this way from inside `par` or `par for` is E084, as for any call.
 
 #### Agent settings
 
@@ -248,7 +299,9 @@ flow triage(message: Text) -> Text
 
 - `grants CAPS` is the authority the flow hands to what it calls. With no `grants`, the flow holds none.
 - `within { ... }` is a budget for the whole flow, including sub-flows.
-- A flow may call agents, tools and other flows, but not itself, directly or indirectly (E066).
+- A flow may call agents, tools and other flows, but not itself, directly or indirectly, also through an
+  agent's `tools` (E066).
+- A text after the return type describes the flow to a model that may call it (see [`tool`](#tool)).
 
 ## Statements
 
@@ -523,7 +576,7 @@ Authority only shrinks as it is handed down. The checker proves, before anything
 
 | Rule | Code |
 |---|---|
-| Every tool an agent lists needs only kinds the agent's `uses` covers. | E031 |
+| Every tool an agent lists needs only kinds the agent's `uses` covers; every agent or flow it lists has `uses` or `grants` within it, scopes included. | E031 |
 | Every agent a flow calls has `uses` within the flow's `grants`. | E032 |
 | Every sub-flow's `grants` are within the calling flow's `grants`. | E033 |
 | Every tool a flow calls directly needs only kinds its `grants` cover. | E034 |
@@ -611,7 +664,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E017 | A `match` arm names a variant the value can never be. |
 | E018 | Unknown record field, in a flow or in a prompt's `{name.field}`. |
 | E020 | `loop`, `for` or `par for` without `max N`. |
-| E031 | A tool needs a capability its agent's `uses` does not cover. |
+| E031 | A tool needs a capability its agent's `uses` does not cover, or an agent or flow in an agent's `tools` holds authority its `uses` does not cover. |
 | E032 | An agent needs a capability the flow does not grant. |
 | E033 | A sub-flow needs a capability the calling flow does not grant. |
 | E034 | A tool called from a flow needs a capability the flow does not grant. |
@@ -621,7 +674,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E062 | A tool's `needs` carries a scope. |
 | E063 | A scoped grant covers a tool with no `path` parameter (not for `net` or `shell`, whose scopes the workers check). |
 | E064 | Malformed budget value. |
-| E066 | A flow calls itself, directly or through other flows. |
+| E066 | A flow or agent calls itself, directly or through other flows and agents, including through an agent's `tools`. |
 | E067 | An agent written in host code (`= python "m:f"`); reserved, not part of language 1. |
 | E068 | A flow that returns a value can reach its end without `return` or `fail`. |
 | E069 | An `if` condition is not a `Bool`. |
@@ -639,7 +692,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E081 | A type that contains itself, directly or through other types. |
 | E082 | A `match` arm binds a payload (`low(x)`, `_(x)`) that the variant does not have. |
 | E083 | A type name that does not start with a capital letter. |
-| E084 | An agent with `memory` called inside `par` or `par for`, directly or through a flow. |
+| E084 | An agent with `memory` called inside `par` or `par for`, directly or through a flow or another agent's `tools`. |
 | E085 | `memory 0`: an agent must remember at least 1 exchange. |
 | E086 | An agent's `with { ... }` has a key that is not a setting, or gives a key twice. |
 | E087 | An agent setting with a value of the wrong kind or out of range, or settings that conflict: `thinking` without `max_tokens` above it in the same `with`, or `thinking` with `temperature`. |
