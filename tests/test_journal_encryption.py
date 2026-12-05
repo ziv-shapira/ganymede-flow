@@ -150,6 +150,17 @@ def test_a_sealed_value_cannot_be_moved_to_another_run(tmp_path):
 
 
 @needs_crypto
+def test_encrypted_runs_counts_each_run_once_whatever_holds_its_sealed_values(tmp_path):
+    with Journal(tmp_path / "j.db", KEY) as j:
+        assert j.encrypted_runs() == 0
+        j.create_run("run_a", "f", {"t": "a"}, "src", None, [])
+        j.create_run("run_b", "f", {"t": "b"}, "src", None, [])
+        j.add_exchange("thread-1", "shout", "run_a", "0", "question", "answer")    # thread memory too
+        j.add_exchange("thread-1", "shout", "run_b", "0", "question", "answer")
+        assert j.encrypted_runs() == 2
+
+
+@needs_crypto
 def test_plain_runs_stay_readable_and_gmd_journal_encrypt_seals_them(monkeypatch):
     monkeypatch.delenv("GANYMEDE_JOURNAL_KEY", raising=False)
     root = project()
