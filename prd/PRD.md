@@ -124,6 +124,7 @@ the tool*, not left to discipline:
 | R-LANG-34 | `[Text: T]` is a map from `Text` keys to `T`, in the order keys were first added; literals `["a": 1]` and `[:]`. Helpers `map.get` (gives `T?`), `map.get_or` (with a fallback), `map.has`, `map.set`, `map.remove`, `map.keys`, `map.values` and `map.len` are pure, like R-LANG-31's; maps are values, never changed in place. | Shipped 0.15.0 |
 | R-LANG-35 | `import "path.gmd" as NAME` imports a file under a prefix: its types, capability sets, tools, agents and flows, and those of files it imports without `as`, are written `NAME.x` (types `NAME.T`, in `uses`, `tools`, mocks, `gmd run`); inside the file they keep their short names. Variants, events and states keep their names. Prefixes chain (`gh.u.x`); a file imported several ways is one file. A plain import stays flat. `as` is a keyword; an alias that is not one word, is used twice in a file, or names built-in functions is E070. | Shipped 0.15.0 |
 | R-LANG-36 | `Image` and `Document` are built-in records `{ path, url, data, media_type }` (all `Text?`), with exactly one of `path`, `url` or `data` (base64 with `media_type`); images are PNG, JPEG, GIF or WebP, documents PDF or plain text, at most 32 MB. Pure helpers `image.file/url/data` and `document.file/url/data` build them. Checked where a value enters the type, like limits. An agent parameter of these types (optional, or in a list) is sent as image or document blocks before the prompt's text, labelled with its name, and shown in the prompt as a placeholder; a `path` is read when the agent is called and needs `fs.read` covering it in the agent's `uses`. The journal keeps values as given. | Shipped 0.15.0 |
+| R-LANG-37 | `fail` takes any `Text` expression as its message (`fail "late: " + ref`), not only a text literal; anything else is E012. Its calls count for budgets, estimates and what a test must mock. | Built |
 | R-LANG-10 | `and`, `or`, `not` and `try` are keywords and `Error` is a built-in type, in language version 1 (a deliberate break while there are no users; see §9). | Shipped 0.9.0 |
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
@@ -298,6 +299,14 @@ the tool*, not left to discipline:
 |---|---|---|
 | R-ED-1 | Language server (`gmd lsp`): diagnostics, hover, go-to-definition, completion. | Shipped 0.8.0 |
 | R-ED-2 | VS Code extension (syntax highlighting + `gmd lsp` client), shipped as `.vsix` on each GitHub release. | Shipped 0.8.0 |
+
+### 5.11 Trying it out
+
+| ID | Requirement | Status |
+|---|---|---|
+| R-TRY-1 | An example gallery in `examples/*/`: complete projects, each with a README and `test` declarations, covering parallel work, scoped capabilities, approvals, reviews, thread memory and state, documents and event waits. The test suite fails if one does not check with no errors or warnings, or one of its tests fails. | Built |
+| R-TRY-2 | A browser playground (`playground/`), published to GitHub Pages from `main`, runs the engine built from the same commit in Pyodide: check with clickable diagnostics, `test` declarations, and runs with a mock script, where approvals are approved and a run waiting for an answer, an event or time can be continued. Runs of unchanged files share an in-memory journal and one thread. Tools do not run in the browser. | Built |
+| R-TRY-3 | The README opens with an animated recording of `gmd check`, `estimate`, `run` and `resume`, made from real output by `docs/demo/record.py`. | Built |
 
 ## 6. Non-functional requirements
 
@@ -995,3 +1004,5 @@ Taken while building:
 | 2026-12-04 | Built MCP tools: R-TOOL-9 and R-CHK-24 added as Built, the §9 gap retired with the decisions taken (typed declarations; servers declared and checked statically, W008; stdio and HTTP, one server per run); §8 updated. |
 | 2026-12-04 | Built the smaller gaps of §9: namespaced imports (R-LANG-35), image and document inputs (R-LANG-36, R-CHK-25, R-AGT-15), streaming (R-AGT-16, R-RUN-17, R-CLI-12, R-SRV-15, R-PY-13), OpenTelemetry traces (R-RUN-18) and a PostgreSQL journal (R-RUN-16), added as Built, with the decisions taken (an optional `as`; built-in `Image` and `Document`; events plus model text on the CLI, SSE and Python; a standard-library OTLP exporter; an optional psycopg extra); R-RUN-1 and NFR-2 updated. |
 | 2026-12-04 | Released 0.15.0: every Built item in §5 and §9 marked Shipped 0.15.0; current release updated. The rows added for the smaller gaps of §9 got their missing status column. |
+| 2026-12-05 | Added R-LANG-37 (`fail` takes any Text), Built. `gmd run --no-journal` now reports a run that has to wait as failed instead of leaving it suspended in a journal that is gone. |
+| 2026-12-05 | Added §5.11 Trying it out: the example gallery (R-TRY-1), the browser playground (R-TRY-2) and the README recording (R-TRY-3), Built, toward G6. |
