@@ -99,7 +99,7 @@ for_stmt: "for" NAME "in" expr "max" NUMBER block   // so is a `for`'s: a longer
 par_stmt: "par" "{" let_stmt* "}"
 within_stmt: "within" budget block ("on_exceed" block)?
 return_stmt: "return" expr
-fail_stmt: "fail" ESCAPED_STRING
+fail_stmt: "fail" expr                       // any Text: the failure's message
 break_stmt: "break"                           // leaves the innermost `loop` or `for`
 // Only a call can stand alone as a statement (nothing else has an effect). This also keeps `xs[0]` unambiguous:
 // a line starting with `[` can never be a statement of its own.

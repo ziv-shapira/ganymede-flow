@@ -478,7 +478,7 @@ class Return:
 
 @dataclass
 class Fail:
-    message: str
+    message: Any                       # an expression giving Text
     pos: Pos = NOPOS
 
 

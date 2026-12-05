@@ -764,6 +764,8 @@ class Checker:
                                 f"`{tname}` is declared at line {t.pos.line}"],
                          help=f"add {fmt_caps(missing)} to `uses`, "
                               f"or remove `{tname}` from `tools`")
+        if any(media.media_kind(p.type) for p in a.params):
+            needs_all.append(N.Cap("fs.read"))      # it reads the files of its Image and Document parameters
         for u in uses:
             if not any(covers_kind(u, n) for n in needs_all):
                 self.warn("W001",
@@ -1102,6 +1104,8 @@ class Checker:
             self._calls_in(node.value, out)
         elif isinstance(node, N.Return):
             self._calls_in(node.value, out)
+        elif isinstance(node, N.Fail):
+            self._calls_in(node.message, out)
         elif isinstance(node, N.ExprStmt):
             self._calls_in(node.expr, out)
         elif isinstance(node, N.Expect):
@@ -1254,6 +1258,11 @@ class Checker:
             if t is not None and t != BOOL:
                 self.err("E095", f"`expect` needs a Bool, but this is {fmt_t(t)}", s.pos, 6,
                          help="compare it: `expect x == value`")
+        elif isinstance(s, N.Fail):
+            t = self.expr(s.message, env, TEXT)
+            if t is not None and not self.fits(t, TEXT):
+                self.err("E012", f"`fail` takes a Text message, but this is {fmt_t(t)}", s.pos, 4,
+                         help='turn it into Text first, e.g. `fail "over the limit: " + text.of(n)`')
         elif isinstance(s, N.Return) and self.ret is None:       # a mock of a person or event: checked when run
             self.expr(s.value, env)
         elif isinstance(s, N.Return):

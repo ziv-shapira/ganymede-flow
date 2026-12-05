@@ -315,7 +315,7 @@ def _stmt(t: Tree):
     if k == "return_stmt":
         return N.Return(_expr(c[0]), p)
     if k == "fail_stmt":
-        return N.Fail(_unquote(c[0]), p)
+        return N.Fail(_expr(c[0]), p)
     if k == "break_stmt":
         return N.Break(p)
     if k == "block":

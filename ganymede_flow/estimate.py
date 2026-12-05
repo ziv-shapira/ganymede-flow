@@ -192,6 +192,8 @@ class Estimator:
             return self.expr(s.value, stack)
         if isinstance(s, N.Return):
             return self.expr(s.value, stack)
+        if isinstance(s, N.Fail):
+            return self.expr(s.message, stack)
         if isinstance(s, N.ExprStmt):
             return self.expr(s.expr, stack)
         if isinstance(s, N.If):

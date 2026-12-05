@@ -173,7 +173,7 @@ class Interpreter:
             self.check_limits(flow.ret, v, f"the value `{flow.name}` returns", s.pos)
             raise _Return(v)
         elif isinstance(s, N.Fail):
-            raise FlowFail(s.message)
+            raise FlowFail(self.eval(s.message, scope))
         elif isinstance(s, N.Break):
             raise _Break()
         elif isinstance(s, N.ExprStmt):
@@ -451,6 +451,12 @@ class Interpreter:
             if not isinstance(base, dict):             # the checker (E012) makes this unreachable
                 raise RuntimeFlowError(f"line {e.pos.line}: `with` needs a record, got {base!r}")
             out = dict(base)
+            if e.type_name is None:     # the base's type is known only at run time, as for the value a
+                for f in e.fields:      # `human.review` mock is given: its answer is checked against it after
+                    if f.name not in out:
+                        raise RuntimeFlowError(f"line {e.pos.line}: the record has no field `{f.name}`")
+                    out[f.name] = self.eval(f.value, scope)
+                return out
         fields = self.chk.types[e.type_name].fields
         for f in e.fields:
             out[f.name] = self.conform(self.eval(f.value, scope), self.chk.type_set(fields[f.name]))
