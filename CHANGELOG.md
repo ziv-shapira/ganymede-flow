@@ -13,6 +13,8 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 1.0.1 - unreleased
+
 ## 1.0.0 - 2026-12-05
 
 ganymede-flow 1.0. From this release on, the public Python API only grows: names and their parameters are added
