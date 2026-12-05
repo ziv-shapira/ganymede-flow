@@ -1,0 +1,117 @@
+// Review the changes on a branch before a maintainer sees them: review each changed file in parallel, write one
+// review comment, and let the maintainer approve it, edit it, or send it back with a note.
+//
+//   gmd run src/review.gmd review main                                 (run inside a git repository)
+//   gmd test                                                           (no API key, no git needed)
+
+type Severity = blocker | warning | nit
+
+type Finding = {
+  line:     Int in 1..1000000 "The line in the new version of the file.",
+  severity: Severity,
+  note:     Text max 400       "What is wrong and how to fix it, in one or two sentences."
+}
+
+type FileReview = { file: Text, findings: [Finding] max 10 }
+
+type Summary = {
+  verdict: approve | request_changes,
+  text:    Text max 3000 "The review comment for the pull request, in Markdown."
+}
+
+// Tools declare only the kind of authority they need. The flow below decides the scope: `git` and nothing else.
+tool git.changed_files(base: Text) -> [Text] "Lists the files changed since `base`."
+  needs [shell] idempotent = python "tools.repo:changed_files"
+
+tool git.diff(base: Text, file: Text) -> Text "The diff of one file since `base`."
+  needs [shell] idempotent = python "tools.repo:diff"
+
+tool repo.read(path: Text "A path inside the repository") -> Text "Reads a file of the repository, for context."
+  needs [fs.read] idempotent = python "tools.repo:read"
+
+// The reviewer may read files when it needs context. It cannot write anything or run any program.
+agent review_file(file: Text, diff: Text) -> FileReview
+  uses [fs.read] tools [repo.read]
+  with { rounds: 4, temperature: 0.0 }
+  { """
+    You are reviewing one file of a pull request. Report real problems only: bugs, security issues, missing
+    error handling, misleading names. Do not comment on formatting or style. An empty list of findings is a
+    good answer when the change is fine. Read other files with repo.read only when you need their context.
+
+    File: {file}
+
+    Diff:
+    {diff}
+    """ }
+
+agent summarize(reviews: [FileReview], feedback: Text) -> Summary
+  with { rounds: 2 }
+  { """
+    Write the review comment for a pull request from these reviews of its files. Request changes if any finding
+    is a blocker; otherwise approve. Group findings by file, most severe first, and keep it short.
+
+    {for r in reviews}
+    File {r.file}:
+    {for f in r.findings}
+    - {f.severity}, line {f.line}: {f.note}
+    {end}
+    {end}
+
+    The maintainer's note on your last draft, if any: {feedback}
+    """ }
+
+flow review(base: Text) -> Summary
+  grants [fs.read, shell("git")]
+  within { calls: 70, time: 15min }
+{
+  let files = git.changed_files(base)
+  if list.len(files) > 15 {
+    fail text.of(list.len(files)) + " files changed, more than 15: review this branch in smaller pieces"
+  }
+
+  // One reviewer per file, all at once (at most [run] max_parallel), results in the files' order.
+  let reviews = par for f in files max 15 { review_file(f, git.diff(base, f)) }
+
+  let mut draft = summarize(reviews, "")
+  loop max 3 {
+    match await human.review(draft) {
+      approved       => return draft
+      edited(better) => return better
+      rejected(note) => draft = summarize(reviews, note)
+    }
+  }
+  fail "the maintainer sent back three drafts"
+}
+
+test "a blocker asks for changes, and the maintainer's edit is what gets posted" {
+  mock git.changed_files(base) = ["src/app.py", "README.md"]
+  mock git.diff(base, file) = "+ result = eval(user_input)"
+  mock review_file(file, diff) {
+    if file == "src/app.py" {
+      return { file: file, findings: [{ line: 12, severity: blocker, note: "eval() on user input runs any code." }] }
+    }
+    return { file: file, findings: [] }
+  }
+  mock summarize(reviews, feedback) = { verdict: request_changes, text: "Please remove eval()." }
+  mock human.review(draft) = edited({ verdict: request_changes, text: "Please use ast.literal_eval instead of eval()." })
+
+  expect review("main").text == "Please use ast.literal_eval instead of eval()."
+  expect calls(review_file) == 2
+}
+
+test "a draft sent back is rewritten with the maintainer's note" {
+  mock git.changed_files(base) = ["src/app.py"]
+  mock git.diff(base, file) = "+ x = 1"
+  mock review_file(file, diff) = { file: file, findings: [] }
+  mock summarize(reviews, feedback) {
+    if feedback == "" { return { verdict: approve, text: "LGTM!!!" } }
+    return { verdict: approve, text: "Looks good to me." }
+  }
+  mock human.review(draft) {
+    if draft.text == "LGTM!!!" { return rejected("Write a sentence, not an acronym.") }
+    return approved
+  }
+
+  expect review("main").text == "Looks good to me."
+  expect calls(summarize) == 2
+}

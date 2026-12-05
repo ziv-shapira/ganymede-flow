@@ -1,0 +1,13 @@
+ACME INDUSTRIAL SUPPLY
+Invoice no. 1042
+Date: 2026-11-28
+Currency: USD
+
+Qty   Description                 Unit price    Amount
+200   M6 hex bolts, zinc          $0.25         $50.00
+ 40   M6 nylon lock nuts          $0.15         $6.00
+  2   Cordless drill, 18V         $227.00       $454.00
+
+                                  TOTAL DUE     $510.00
+
+Payment within 14 days by bank transfer.

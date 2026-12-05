@@ -1,0 +1,16 @@
+[project]
+name = "refund-desk"
+language = "1"
+
+[run]
+journal = ".ganymede/journal.db"
+thread_ttl = "90d"           # forget a customer's conversation and refund count after 90 idle days
+
+[host]
+paths = ["."]                # tools are found as tools/orders.py
+
+# The kinds of authority desk.gmd makes up, as file, network and program access. These pretend tools keep
+# their orders in memory, so they need none. A real order system would be, say, ['net("orders.internal")'].
+[capabilities]
+"orders.read" = []
+"orders.write" = []

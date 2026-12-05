@@ -1,0 +1,9 @@
+[project]
+name = "pr-review"
+language = "1"
+
+[run]
+journal = ".ganymede/journal.db"
+
+[host]
+paths = ["."]                # tools are found as tools/repo.py

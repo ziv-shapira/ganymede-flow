@@ -1,0 +1,75 @@
+// A support assistant that can look up orders and issue refunds, where a person approves every refund before it
+// happens, the assistant remembers each customer's conversation, and a customer's fourth refund goes to a person.
+//
+//   gmd run src/desk.gmd help "Order A-1042 arrived broken" --thread customer-7
+//   gmd run src/desk.gmd help "Can I get the money back?" --thread customer-7     (it remembers the order)
+//   gmd test                                                                       (no API key needed)
+
+type Order = {
+  id:          Text matching "^A-[0-9]+$",
+  item:        Text,
+  total_cents: Int in 0..10000000,
+  status:      paid | shipped | delivered | refunded
+}
+
+type Reply = {
+  text:     Text max 1200 "What to send the customer.",
+  refunded: Bool          "Whether you issued a refund in this conversation turn."
+}
+
+// What the desk keeps about each customer (each thread) across their conversations.
+type Customer = { refunds: Int in 0..1000 }
+state customer: Customer per thread = { refunds: 0 }
+
+// `orders.read` and `orders.write` are kinds of authority this project makes up; ganymede.toml says what each
+// may touch. `approval` means a person approves each call the model makes, seeing the arguments it chose.
+tool orders.lookup(order: Text "An order id, like A-1042") -> Order "Looks up an order."
+  needs [orders.read] idempotent = python "tools.orders:lookup"
+
+tool orders.refund(order: Text, amount_cents: Int in 1..50000 "At most $500") -> Text "Refunds an order, in part or in full."
+  needs [orders.write] approval = python "tools.orders:refund"
+
+agent support(message: Text, refunds_so_far: Int) -> Reply
+  uses [orders.read, orders.write] tools [orders.lookup, orders.refund]
+  memory 20 per thread
+  with { rounds: 5, system: "You are the support desk of a small online shop. Be brief and kind. Look orders up before you talk about them. Refund only delivered orders that arrived damaged or never arrived." }
+  { "The customer has had {refunds_so_far} refunds before. Their message:\n\n{message}" }
+
+flow help(message: Text) -> Text
+  grants [orders.read, orders.write]
+  within { calls: 12, time: 5min }     // time waiting for a person does not count
+{
+  let c = thread.customer
+
+  if c.refunds >= 3 {
+    // Past three refunds, a person answers instead. The run waits for them, for days if need be.
+    let reply: Text max 1200 = await human.ask("This customer has had " + text.of(c.refunds) + " refunds. Write the reply to: " + message)
+    return reply
+  }
+
+  let r = support(message, c.refunds)
+  if r.refunded {
+    thread.customer = { c with refunds: c.refunds + 1 }
+  }
+  return r.text
+}
+
+test "refunds are counted per customer, and the fourth goes to a person" {
+  mock support(message, refunds_so_far) = { text: "Refunded, sorry about that!", refunded: true }
+  mock human.ask(question) = "A colleague will call you today."
+
+  expect help("broken") == "Refunded, sorry about that!"
+  expect help("broken again") == "Refunded, sorry about that!"
+  expect help("and again") == "Refunded, sorry about that!"
+  expect thread.customer.refunds == 3
+  expect help("one more") == "A colleague will call you today."
+  expect calls(support) == 3
+}
+
+test "a reply without a refund does not count" {
+  mock support(message, refunds_so_far) = { text: "Your order ships tomorrow.", refunded: false }
+  mock human.ask(question) = "unused"
+  expect help("where is my order?") == "Your order ships tomorrow."
+  expect thread.customer.refunds == 0
+  expect calls(human.ask) == 0
+}

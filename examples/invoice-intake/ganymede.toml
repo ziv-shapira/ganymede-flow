@@ -1,0 +1,6 @@
+[project]
+name = "invoice-intake"
+language = "1"
+
+[run]
+journal = ".ganymede/journal.db"

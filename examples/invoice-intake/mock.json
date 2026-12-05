@@ -1,0 +1,15 @@
+{
+  "read_invoice": [
+    {
+      "vendor": "Acme Industrial Supply",
+      "number": "1042",
+      "currency": "USD",
+      "lines": [
+        {"description": "M6 hex bolts, zinc", "quantity": 200, "unit_cents": 25},
+        {"description": "M6 nylon lock nuts", "quantity": 40, "unit_cents": 15},
+        {"description": "Cordless drill, 18V", "quantity": 2, "unit_cents": 22700}
+      ],
+      "total_cents": 51000
+    }
+  ]
+}
