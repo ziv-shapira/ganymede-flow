@@ -56,6 +56,12 @@ def test_the_program_checks():
     assert codes(SOURCE) == []
 
 
+def test_reading_its_own_files_is_a_use_of_fs_read():
+    # `describe` has no tools, but reads the file of its Image parameter: no least-privilege warning (W001)
+    assert "W001" not in [x.code for x in check(parse(SOURCE))]
+    assert "W001" in [x.code for x in check(parse('agent f(n: Text) -> Text uses [fs.read] { "{n}" }'))]
+
+
 def test_image_and_document_are_built_in_names():
     assert codes("type Image = { a: Text }") == ["E003"]
 

@@ -93,6 +93,24 @@ def test_yes_flag_runs_straight_through_and_no_journal_leaves_no_file():
         cli.parse = original_parse
 
 
+def test_a_run_without_journal_that_must_wait_fails():
+    # its journal is in memory, so a run that stops to wait could never be continued: it is reported as failed
+    decls, script = approval_flow("high")
+    original_parse = cli.parse
+    cli.parse = lambda source: N.Program(decls)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            src, mock = (os.path.join(d, n) for n in ("x.gmd", "mock.json"))
+            open(src, "w", encoding="utf-8").write("x")
+            json.dump(script, open(mock, "w", encoding="utf-8"))
+            code, _, err = call_main("run", src, "build", "t", "--mock", mock, "--no-journal")
+            assert code == 2
+            assert "cannot do with --no-journal" in err and "--yes" in err
+            assert "suspended" not in err.split("cannot do with")[0].splitlines()[-1]
+    finally:
+        cli.parse = original_parse
+
+
 def test_unknown_run_is_a_clean_error():
     with tempfile.TemporaryDirectory() as d:
         journal = os.path.join(d, "j.db")
