@@ -7,10 +7,32 @@
 
 **Typed agent workflows you can put into production.**
 
-You write workflows in ganymede-flow's own small language (`.gmd` files). Agents have typed signatures, control
-flow is ordinary code, capabilities are declared and checked before anything runs, budgets are hard limits, and
-every run is journaled, so it can pause for a person and resume later (even after a crash) without redoing
-finished work.
+An LLM agent that works in a demo tends to break in production. It returns an answer your code can't parse. A
+retry loop runs all night and leaves a bill nobody expected. A tool changes something nobody approved. A crash
+halfway through means starting over, and the customer gets the same email twice. An agent framework lets you
+guard against each of these, but only if you remember to, in every workflow.
+
+ganymede-flow is a small language (`.gmd` files) and a runtime where those guards are part of the language and
+are checked by the tool:
+
+- **Typed answers.** Every agent declares its output type; an answer that doesn't fit is rejected and retried.
+- **Hard budgets.** `within { cost: $0.50 }` is a limit the run cannot pass, and `gmd estimate` shows the worst
+  case before you spend anything.
+- **Least authority.** Tools declare the files, hosts and programs they may touch, the checker proves a flow
+  never hands out more than it was granted, and each tool runs in its own worker process held to that authority.
+- **People in the loop.** `await human.approve(ticket)` pauses a run for minutes or days until someone signs off.
+- **Durable runs.** Every step is journaled, so a run survives a crash and resumes without redoing finished work.
+
+It is for developers taking LLM automations from prototype to production, such as support triage, review bots,
+and research or reporting pipelines, where a wrong answer, a runaway bill or an unapproved action costs
+something real.
+
+**[Try it in your browser](https://ziv-shapira.github.io/ganymede-flow/)**, with nothing to install and no API
+key, or browse the [examples](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples).
+
+![gmd check finds nothing wrong, gmd estimate shows the worst case is within the budget, gmd run stops to wait for approval, and gmd resume --approve finishes the run, replaying the step it had already done](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/demo.svg)
+
+A support-triage flow like the one in that recording:
 
 ```
 type Ticket = { category: billing | bug | feature | other, urgency: routine | urgent, summary: Text }
@@ -75,6 +97,33 @@ flow triage(message: Text) -> Text
   plus signed webhooks and schedules. It wakes runs whose wait is over.
 - **Editor support.** A language server (`gmd lsp`) with diagnostics, hover, go-to-definition and completion,
   and a VS Code extension.
+
+## Why a new language?
+
+A new language has a real cost: new syntax, a new editor extension, and no answers on Stack Overflow yet. It
+pays off when you want the guarantees above **checked by a tool** rather than kept by discipline. Here is how
+ganymede-flow compares with what you might use instead, and when the alternative is the better choice.
+
+- **Plain Python, with Pydantic or Instructor.** It is the most flexible option and there is nothing new to learn.
+  Typed answers are easy, but budgets, limits on what a tool may touch, pausing for a person and resuming after a
+  crash are code you write and maintain yourself. Choose it for a short script, or when the workflow is mostly
+  ordinary code with a model call or two.
+- **LangGraph.** A Python library for agent graphs, with checkpointing, human-in-the-loop interrupts and a large
+  ecosystem of integrations. Because each step is arbitrary Python, nothing checks before a run what a step may
+  touch or what the whole run may cost. Choose it when you need those integrations or arbitrary Python in every
+  step.
+- **Temporal, or another durable-execution engine.** Proven durable workflows in general-purpose languages, with
+  a Temporal service to run. It is not built around models: typed answers, prompts, and token and cost budgets
+  are yours to add. Choose it when the workflow is mostly business process with a few model calls, or you
+  already run Temporal.
+- **BAML.** A language for typed LLM functions (prompts with schemas) that you call from your own code. The
+  workflow around those calls, meaning control flow, approvals, budgets and durability, stays in your
+  application. ganymede-flow's agents cover similar ground, and the flow around them is written and checked in
+  the same language.
+
+Choose ganymede-flow when a workflow is mostly model calls, tools and decisions, and you want to know before it
+runs what it may touch, what it can cost at worst, and that every outcome is handled. It is deliberately not a
+general-purpose language: logic that belongs in a program goes in tools written in Python or TypeScript.
 
 ## Installation
 
@@ -198,6 +247,9 @@ Runs started from Python use the same checks, budgets, journal and sandbox as `g
 
 ## Documentation
 
+- [Playground](https://ziv-shapira.github.io/ganymede-flow/): check, test and run the examples in your browser
+- [Examples](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples): complete projects with tests (a PR
+  reviewer, a research brief, a refund desk with approvals, invoice intake that waits for payment)
 - [Language reference](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/language.md): syntax, types,
   capabilities, budgets, imports, and every diagnostic code
 - [Python API](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/python-api.md)
