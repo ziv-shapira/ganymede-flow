@@ -81,7 +81,7 @@ def loop_body():
                 N.Arm("rejected", "why", N.Assign("plan", N.Call("replan", [N.Ident("plan"), N.Ident("why")]))),
             ]),
         ]),
-        N.Fail("review loop exhausted"),
+        N.Fail(N.Str("review loop exhausted")),
     ]
 
 

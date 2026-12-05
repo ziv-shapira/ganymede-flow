@@ -1,4 +1,4 @@
-"""Turn declared Ganymede types into JSON Schemas and validate model output against them.
+"""Turn declared ganymede-flow types into JSON Schemas and validate model output against them.
 
 Encoding of union types in JSON:
   * `none` (so the missing value of an optional type, `Text?`) -> null
@@ -35,7 +35,7 @@ _ESCAPES_OK = set("dDwWsSbBnrtfv0123456789xu") | set(r"\.^$|?*+()[]{}/-")
 
 def regex_problem(pattern: str) -> Optional[str]:
     """Why `pattern` is not in the portable subset, or None if it is. The model sees the pattern in a JSON
-    Schema (ECMA-262 regex) and Ganymede checks answers with Python's `re`, so only syntax both read the same
+    Schema (ECMA-262 regex) and ganymede-flow checks answers with Python's `re`, so only syntax both read the same
     way is allowed: no inline flags, named groups, lookbehind, atomic or possessive groups, `\\A`/`\\Z`, or
     other escapes only one side knows."""
     i, in_class = 0, False

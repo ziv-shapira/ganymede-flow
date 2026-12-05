@@ -27,7 +27,7 @@ class AgentSettings:
     retries: Optional[int] = None       # invalid answers retried before the call fails
     temperature: Optional[float] = None
     thinking: Optional[int] = None      # tokens of extended thinking per model call, within max_tokens
-    system: Optional[str] = None        # a fixed system prompt, before Ganymede's own instructions
+    system: Optional[str] = None        # a fixed system prompt, before ganymede-flow's own instructions
 
 
 def _tokens(text: str) -> int:
@@ -54,7 +54,7 @@ def parse_settings(settings: list) -> tuple:
             problems.append(("E086", s, f"agent setting `{s.key}` is given twice", None))
             continue
         seen.add(s.key)
-        text = s.text.strip() if s.kind != "text" else s.text
+        text = s.text                   # a text exactly as written; numbers are single tokens, with no spaces
         if s.key == "system":
             if s.kind != "text":
                 bad(s, "`system` must be a text in quotes", 'system: "You are ..."')

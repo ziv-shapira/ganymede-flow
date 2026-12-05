@@ -1,4 +1,4 @@
-"""Ganymede host worker for Python tools (protocol v1).
+"""ganymede-flow host worker for Python tools (protocol v1).
 
 Runs as a separate process. The runtime sends one JSON object per line on stdin and reads one per line on
 stdout; the worker's own stdout is the protocol channel, so everything a tool prints is redirected to stderr.

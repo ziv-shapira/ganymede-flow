@@ -1,4 +1,4 @@
-# Contributing to Ganymede
+# Contributing to ganymede-flow
 
 Thanks for helping. Bug reports, fixes, docs and new examples are all welcome.
 
@@ -48,19 +48,32 @@ ganymede_flow/       the engine (PyPI: ganymede-flow): parser (ganymede.lark), c
 cli/                 the command line (PyPI: ganymede-flow-cli): gmd, serve (HTTP API), lsp
 prd/                 the product requirements document (source of truth for scope)
 docs/                language reference, journal format, Python API, HTTP API, security model
+docs/demo/           the README's terminal recording; `python docs/demo/record.py` makes it again
 tests/               every test, for both packages
-examples/            small .gmd programs used by the tests
+examples/*/          the example projects (tests/test_examples.py keeps them clean and passing)
+examples/*.gmd       small .gmd programs used by the tests
 demo/                a ready-made project
+playground/          the browser playground; `python playground/build.py` builds it into playground/_site
 editors/vscode/      the VS Code extension (a client for `gmd lsp`)
-.github/             CI, the release workflow and their scripts
+.github/             CI, the release and playground workflows and their scripts
 ```
+
+To try the playground locally, build it and serve the folder; it loads Pyodide from a CDN:
+
+```sh
+python playground/build.py
+python -m http.server -d playground/_site 8000
+```
+
+When a change alters what `gmd check`, `estimate`, `run` or `resume` print for the demo project, run
+`python docs/demo/record.py` to record the README animation again.
 
 The engine never imports the CLI (`tests/test_layering.py` enforces it), so `ganymede-flow` stays usable on its
 own as a library.
 
 ## Making a change
 
-- **Keep the PRD true.** [prd/PRD.md](prd/PRD.md) is the source of truth for what Ganymede does and does not
+- **Keep the PRD true.** [prd/PRD.md](prd/PRD.md) is the source of truth for what ganymede-flow does and does not
   do. A change that adds, removes or changes a requirement updates it in the same pull request.
 - **Keep the docs and the code in step.** Several tests compare them: every diagnostic code and keyword must
   appear in [docs/language.md](docs/language.md), and the public Python and HTTP interfaces must match
@@ -72,7 +85,7 @@ own as a library.
   a new format number and a migration, with a test that upgrades a real old file.
 - **Add tests** for what you fix or add, next to the existing ones for that area.
 - **Add a line to [CHANGELOG.md](CHANGELOG.md)** under the `unreleased` section, written for people who use
-  Ganymede.
+  ganymede-flow.
 
 ## Pull requests
 

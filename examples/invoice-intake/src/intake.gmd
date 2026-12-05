@@ -1,0 +1,96 @@
+// Read a supplier's invoice, check that its lines add up, let a person fix what does not, and wait for the payment
+// to be confirmed, for up to a week, without holding a process.
+//
+//   gmd run src/intake.gmd intake inbox/acme-1042.txt
+//   gmd signal RUN_ID payment_sent '{"reference": "WIRE-88", "amount_cents": 51000}'
+//   gmd test                                                           (no API key needed)
+
+type Line = {
+  description: Text max 200,
+  quantity:    Int in 1..100000,
+  unit_cents:  Int in 0..100000000 "The unit price in cents: $12.50 is 1250."
+}
+
+type Invoice = {
+  vendor:      Text max 120,
+  number:      Text max 40 "The invoice number exactly as printed.",
+  currency:    Text matching "^[A-Z]{3}$" "An ISO 4217 code, like USD.",
+  lines:       [Line] max 200,
+  total_cents: Int in 0..1000000000 "The total due as printed, in cents."
+}
+
+type Payment = { reference: Text max 60, amount_cents: Int }
+event payment_sent: Payment "Accounts payable sent the payment."
+
+// The agent may read files under inbox/ and nothing else, so a path pointing elsewhere fails the run instead.
+agent read_invoice(invoice: Document) -> Invoice
+  uses [fs.read("inbox/**")]
+  with { temperature: 0.0, rounds: 2 }
+  { "Copy the fields of this invoice exactly as printed. Do not correct anything. {invoice}" }
+
+flow intake(path: Text) -> Text
+  grants [fs.read("inbox/**")]
+  within { calls: 4, time: 5min }
+{
+  let mut inv = read_invoice(document.file(path))
+
+  let mut sum = 0
+  for l in inv.lines max 200 {
+    sum = sum + l.quantity * l.unit_cents
+  }
+
+  if sum != inv.total_cents {
+    // Lines that do not add up go to a person, who can correct the invoice or turn it down.
+    match await human.review(inv) {
+      approved       => {}
+      edited(fixed)  => inv = fixed
+      rejected(why)  => fail "invoice " + inv.number + " turned down: " + why
+    }
+  }
+
+  await human.approve(inv)              // someone signs off before it is paid
+
+  match await event.wait("payment_sent", 7d) {
+    received(p) => {
+      if p.amount_cents != inv.total_cents {
+        fail "invoice " + inv.number + " is for " + text.of(inv.total_cents) + " cents, but " + text.of(p.amount_cents) + " were paid"
+      }
+      return inv.number + " paid (" + p.reference + ")"
+    }
+    timed_out => fail "invoice " + inv.number + " was not paid within 7 days"
+  }
+}
+
+test "an invoice that adds up goes straight to sign-off and waits for payment" {
+  mock read_invoice(invoice) = { vendor: "Acme", number: "1042", currency: "USD", total_cents: 2500,
+                                 lines: [{ description: "Bolts", quantity: 100, unit_cents: 25 }] }
+  mock human.review(value) = approved
+  mock human.approve(value) = approved
+  mock event.wait(name) = received({ reference: "WIRE-1", amount_cents: 2500 })
+
+  expect intake("inbox/acme-1042.txt") == "1042 paid (WIRE-1)"
+  expect calls(human.review) == 0
+}
+
+test "a person's correction is what gets paid" {
+  mock read_invoice(invoice) = { vendor: "Acme", number: "1042", currency: "USD", total_cents: 9999,
+                                 lines: [{ description: "Bolts", quantity: 100, unit_cents: 25 }] }
+  mock human.review(value) = edited({ value with total_cents: 2500 })
+  mock human.approve(value) = approved
+  mock event.wait(name) = received({ reference: "WIRE-1", amount_cents: 2500 })
+
+  expect intake("inbox/acme-1042.txt") == "1042 paid (WIRE-1)"
+}
+
+test "no payment within a week fails the run" {
+  mock read_invoice(invoice) = { vendor: "Acme", number: "1042", currency: "USD", total_cents: 2500,
+                                 lines: [{ description: "Bolts", quantity: 100, unit_cents: 25 }] }
+  mock human.review(value) = approved
+  mock human.approve(value) = approved
+  mock event.wait(name) = timed_out
+
+  match try intake("inbox/acme-1042.txt") {
+    ok(r)     => expect false
+    failed(e) => expect e.message == "invoice 1042 was not paid within 7 days"
+  }
+}

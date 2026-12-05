@@ -1,4 +1,4 @@
-"""Ganymede: typed agent workflows in a small language of their own, with declared capabilities, budgets, and runs that
+"""ganymede-flow: typed agent workflows in a small language of their own, with declared capabilities, budgets, and runs that
 pause and resume.
 
     import ganymede_flow
@@ -8,7 +8,7 @@ pause and resume.
 The public Python API is exactly the names in __all__, documented in docs/python-api.md. Every submodule
 (ganymede_flow.parser, .journal, ...) is internal and may change in any release.
 """
-__version__ = "0.15.0"
+__version__ = "1.0.0"
 
 _API = ("load", "run", "Project", "RunResult", "GanymedeError", "GanymedeCheckError", "GanymedeUsageError",
         "RunFailed", "TestResult", "EvalResult", "FlowTester", "FlowFailed", "MockError")

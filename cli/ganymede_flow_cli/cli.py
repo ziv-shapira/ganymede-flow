@@ -29,7 +29,8 @@ from ganymede_flow.parser import MissingDependency, parse
 from ganymede_flow.journal_pg import JournalDatabaseError, is_database_url
 from ganymede_flow.project import LANGUAGE_DEFAULT, Manifest, ManifestError, ServeConfig, discover, journal_location
 from ganymede_flow.providers import MockProvider, build_provider
-from ganymede_flow.runner import RunOptions, cancel_run, deliver_event, require_thread, resume_run, start_run
+from ganymede_flow.runner import (EXIT_FAIL, RunOptions, cancel_run, deliver_event, require_thread, resume_run,
+                                  start_run)
 from ganymede_flow.scaffold import ScaffoldError, create_project
 from .serve import Scheduler, Service
 from ganymede_flow.trace import Tracer
@@ -275,6 +276,18 @@ def _provider(args, manifest=None):
 def _report(outcome, tracer: Tracer, journaled: bool, streamed: bool = False) -> int:
     o, p = outcome, _prog()
     telemetry.flush()                               # traces still being sent, before this process ends
+    if o.status == "suspended" and not journaled:
+        # The journal was in memory only, so a run that stops to wait can never be continued: it has failed.
+        tracer.summary(False, "failed")
+        print(f"✗ the run had to wait, which it cannot do with --no-journal: {o.message}", file=sys.stderr)
+        if o.kind in ("approval", "review", None):
+            print("  run it at a terminal to answer, pass --yes to approve, or run it without --no-journal",
+                  file=sys.stderr)
+        elif o.kind == "input":
+            print("  run it at a terminal to answer, or run it without --no-journal", file=sys.stderr)
+        else:
+            print("  run it without --no-journal, so it can wait", file=sys.stderr)
+        return EXIT_FAIL
     if o.status == "done":
         tracer.summary(True, "done")
         out = to_jsonable(o.result)
@@ -287,10 +300,7 @@ def _report(outcome, tracer: Tracer, journaled: bool, streamed: bool = False) ->
             print(f"  question:     {short(o.value, 100)}", file=sys.stderr)
         elif o.kind in ("approval", "review", None):
             print(f"  asking about: {short(o.value, 100)}", file=sys.stderr)
-        if not journaled:
-            print("  journaling is off, so this run cannot be resumed; rerun with --yes or without --no-journal",
-                  file=sys.stderr)
-        elif o.kind == "input":
+        if o.kind == "input":
             print(f"  answer with:  {p} resume {o.run_id} --answer VALUE    (the text itself for Text, else JSON)",
                   file=sys.stderr)
         elif o.kind == "event":
@@ -923,7 +933,7 @@ def cmd_lsp(args) -> int:
 
 # ---------------------------------------------------------------- main
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="gmd", description="Ganymede: typed agent workflows that can pause and resume.")
+    ap = argparse.ArgumentParser(prog="gmd", description="ganymede-flow: typed agent workflows that can pause and resume.")
     ap.add_argument("--version", action="version", version=VERSION_LINE)
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="command")
 

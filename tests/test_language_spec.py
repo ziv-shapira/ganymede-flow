@@ -178,7 +178,7 @@ def test_a_newer_language_version_is_refused_with_an_upgrade_hint():
 def test_malformed_or_unknown_language_versions_are_refused():
     for bad in ("1", '"1.0"', '"one"', '"01"', '""'):
         assert "version number in quotes" in refused(f"[project]\nlanguage = {bad}\n"), bad
-    assert "no Ganymede language version 0" in refused('[project]\nlanguage = "0"\n')
+    assert "no ganymede-flow language version 0" in refused('[project]\nlanguage = "0"\n')
 
 
 def test_new_projects_declare_the_current_language_version():

@@ -1,4 +1,4 @@
-"""Semantic checks for Ganymede: names, types, and declared capabilities.
+"""Semantic checks for ganymede-flow: names, types, and declared capabilities.
 
 Capability rules (all static, nothing is inferred):
   E031  tool  ⊆ agent : every tool an agent lists needs a capability *kind* the agent's `uses` covers
@@ -490,7 +490,7 @@ class Checker:
                     problem = regex_problem(lims.pattern)
                     if problem:
                         self.err("E079", f"the pattern {json.dumps(lims.pattern)}: {problem}", lims.pos, 8,
-                                 help="the model reads it as a JSON Schema pattern and Ganymede checks it "
+                                 help="the model reads it as a JSON Schema pattern and ganymede-flow checks it "
                                       "with Python, so only what both read the same way is allowed")
 
     def limit_chain(self, variants: Optional[list]) -> list:
@@ -698,7 +698,7 @@ class Checker:
 
     def check_mcp_tool(self, t: N.ToolDecl):
         """E101 for a target that is not `server:tool` or names a server ganymede.toml does not declare; W008, once
-        per server, because Ganymede cannot sandbox an MCP server: `needs` are checked before the run only."""
+        per server, because ganymede-flow cannot sandbox an MCP server: `needs` are checked before the run only."""
         server, sep, name = t.host_target.partition(":")
         if not sep or not MCP_SERVER.fullmatch(server) or not name:
             self.err("E101", f'tool `{t.name}`: an MCP tool is written `= mcp "server:tool"`, not '
@@ -714,7 +714,7 @@ class Checker:
             return
         if server not in self.mcp_warned:
             self.mcp_warned.add(server)
-            self.warn("W008", f"MCP server `{server}` runs outside Ganymede's sandbox: the `needs` of its tools are "
+            self.warn("W008", f"MCP server `{server}` runs outside ganymede-flow's sandbox: the `needs` of its tools are "
                               f"checked before the run, but not enforced while they run", t.pos, len(t.name),
                       help=f"give the server only the access it needs (its own settings, a token with narrow "
                            f"scopes); tool `{t.name}` and the others on `{server}` are trusted to stay within it")
@@ -764,6 +764,8 @@ class Checker:
                                 f"`{tname}` is declared at line {t.pos.line}"],
                          help=f"add {fmt_caps(missing)} to `uses`, "
                               f"or remove `{tname}` from `tools`")
+        if any(media.media_kind(p.type) for p in a.params):
+            needs_all.append(N.Cap("fs.read"))      # it reads the files of its Image and Document parameters
         for u in uses:
             if not any(covers_kind(u, n) for n in needs_all):
                 self.warn("W001",
@@ -1102,6 +1104,8 @@ class Checker:
             self._calls_in(node.value, out)
         elif isinstance(node, N.Return):
             self._calls_in(node.value, out)
+        elif isinstance(node, N.Fail):
+            self._calls_in(node.message, out)
         elif isinstance(node, N.ExprStmt):
             self._calls_in(node.expr, out)
         elif isinstance(node, N.Expect):
@@ -1254,6 +1258,11 @@ class Checker:
             if t is not None and t != BOOL:
                 self.err("E095", f"`expect` needs a Bool, but this is {fmt_t(t)}", s.pos, 6,
                          help="compare it: `expect x == value`")
+        elif isinstance(s, N.Fail):
+            t = self.expr(s.message, env, TEXT)
+            if t is not None and not self.fits(t, TEXT):
+                self.err("E012", f"`fail` takes a Text message, but this is {fmt_t(t)}", s.pos, 4,
+                         help='turn it into Text first, e.g. `fail "over the limit: " + text.of(n)`')
         elif isinstance(s, N.Return) and self.ret is None:       # a mock of a person or event: checked when run
             self.expr(s.value, env)
         elif isinstance(s, N.Return):

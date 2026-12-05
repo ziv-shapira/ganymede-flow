@@ -76,9 +76,28 @@ def test_unknown_or_repeated_keys_are_e086(setting):
 @pytest.mark.parametrize("setting", [
     "rounds: 0", "rounds: 1.5", "retries: 2k", "max_tokens: 0", "max_tokens: \"big\"", "temperature: 1.5",
     "temperature: 5min", "system: 3", "thinking: 2k",                      # thinking needs max_tokens with it
-    "thinking: 8k, max_tokens: 8k", "thinking: 2k, max_tokens: 8k, temperature: 0.5"])
+    "thinking: 8k, max_tokens: 8k", "thinking: 2k, max_tokens: 8k, temperature: 0.5",
+    "max_tokens: 5min", "max_tokens: $5", "thinking: 2h, max_tokens: 8k",    # quantities that are not tokens
+    'rounds: "3"', 'temperature: "0.5"'])                                      # a number written as a text
 def test_bad_values_are_e087(setting):
     assert codes('agent a(m: Text) -> Text with { ' + setting + ' } { "{m}" }') == ["E087"]
+
+
+@pytest.mark.parametrize("value, tokens", [("1", 1), ("1.5k", 1_500), ("1m", 1_000_000), ("2.5m", 2_500_000)])
+def test_token_quantities(value, tokens):
+    src = 'agent a(m: Text) -> Text with { max_tokens: ' + value + ' } { "{m}" }'
+    assert codes(src) == []                                                    # 1 token is the least allowed
+    assert settings_of(agent(src)[1]).max_tokens == tokens
+
+
+def test_thinking_without_max_tokens_suggests_room_for_the_answer():
+    [d] = check(parse('agent a(m: Text) -> Text with { thinking: 2k } { "{m}" }'))
+    assert d.code == "E087" and "max_tokens: 4000" in d.help
+
+
+def test_a_system_prompt_is_kept_exactly_as_written():
+    s = settings_of(agent('agent a(m: Text) -> Text with { system: "  Be brief.\\n" } { "{m}" }')[1])
+    assert s.system == "  Be brief.\n"
 
 
 def test_a_system_prompt_cannot_interpolate():

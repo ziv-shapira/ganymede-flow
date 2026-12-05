@@ -1,4 +1,4 @@
-# The Ganymede language, version 1
+# The ganymede-flow language, version 1
 
 This is the reference for `.gmd` files: what you can write, what the checker enforces, what happens at run
 time, and every diagnostic code. The grammar itself is
@@ -197,8 +197,9 @@ Facts a thread keeps across its runs, such as a customer's plan or how often the
 - **The default** is a plain value of the type: it cannot call anything or read a state (E099). An unknown
   `thread.NAME` is E099 too.
 - **A thread is required.** A flow that may read or write a state, directly or through the flows and agents'
-  `tools` it calls, is refused a run without a thread, as for `memory N per thread`. Without the journal
-  (`--no-journal`) such a run fails at its first read or write.
+  `tools` it calls, is refused a run without a thread, as for `memory N per thread`. With `--no-journal` the
+  journal is kept in memory for that one run, so it reads the defaults and what it writes is forgotten when it
+  ends; thread memory starts empty the same way.
 - **Flows only.** Agents see state only when a flow passes it as an argument, and mocks cannot use it (E094).
 - **A stored value that no longer fits.** If the type changed since a value was written, a read fails the run
   with an error naming the state. Clear it (`gmd threads clear ID --state NAME`) or set a new value, then
@@ -242,7 +243,7 @@ tool http.get(url: Text) -> Text
 #### MCP tools
 
 A tool may run on a [Model Context Protocol](https://modelcontextprotocol.io) server. Declare the server in
-`ganymede.toml`, and each tool you use from it in a `.gmd` file, with Ganymede types:
+`ganymede.toml`, and each tool you use from it in a `.gmd` file, with ganymede-flow types:
 
 ```toml
 [mcp.github]                                # a local server, spoken to over stdio
@@ -271,7 +272,7 @@ tool search_issues(query: Text, repo: Text?) -> [Issue] "Searches GitHub issues.
   protocol error is a tool error: `try` catches it as `tool_error`.
 - Everything else works as for other tools: capability checks for callers, agents' `tools`, `idempotent`,
   `approval`, journaling and replay, `mock` and `real` in tests.
-- **A server runs outside the sandbox.** Ganymede cannot see inside another program, so a tool's `needs` are
+- **A server runs outside the sandbox.** ganymede-flow cannot see inside another program, so a tool's `needs` are
   checked before the run (callers must hold them) but not enforced while it runs; the checker says so once per
   server (W008). The server has whatever access its process, token or settings give it: keep those narrow. A
   local server starts with a clean environment (the variables in `env`, beside `PATH` and the like), in the
@@ -476,14 +477,14 @@ takes the value under `[run]` in `ganymede.toml`, or the built-in default.
 | `retries` | a whole number ≥ 0 | `[run] max_retries` (2) | Invalid answers retried before the call fails. |
 | `temperature` | `0.0` to `1.0` | the provider's | Sampling temperature. |
 | `thinking` | tokens, `8k` | off | Extended thinking per model call, on models that support it. Needs `max_tokens` in the same `with`, above it, and cannot be combined with `temperature`. |
-| `system` | text | none | A system prompt, sent before Ganymede's own instructions (the answer's JSON Schema). It cannot insert `{name}` (E088): it is the same on every call, which is what lets it be cached. |
+| `system` | text | none | A system prompt, sent before ganymede-flow's own instructions (the answer's JSON Schema). It cannot insert `{name}` (E088): it is the same on every call, which is what lets it be cached. |
 
 - An unknown key, or a key given twice, is E086. A value of the wrong kind, out of range, or in conflict with
   another (`thinking` without `max_tokens` above it, or with `temperature`) is E087.
 - `gmd estimate` and budget checks use the agent's own `max_tokens`, `rounds` and `retries`.
 - A provider that does not take a setting fails the call with a provider error, which `try` does not catch and
   which leaves the run resumable (the OpenAI-compatible provider does not take `thinking`).
-- **Prompt caching.** Ganymede asks the provider to cache the stable start of each request: the tools and
+- **Prompt caching.** ganymede-flow asks the provider to cache the stable start of each request: the tools and
   system prompt, and the conversation so far, which later rounds of a call and later calls of a `memory` agent
   reuse. It does so for a model priced with `cache_read` and `cache_write` in `[prices]`, or with no price at all.
   A model priced with only `input` and `output` is not cached, so a cache write, which costs more than plain
@@ -537,7 +538,7 @@ flow triage(message: Text) -> Text
 | `par { let a = e1  let b = e2 }` | Runs the bindings concurrently. Each binds its own name (E003). |
 | `within { budget } { ... } on_exceed { ... }` | A budget for a block, with an optional fallback. |
 | `return e` | Ends the flow with a value that must fit its return type (E012). |
-| `fail "message"` | Ends the run as failed. |
+| `fail e` | Ends the run as failed, with the `Text` `e` as its message (E012 otherwise): `fail "late"`, or `fail "invoice " + inv.number + " was not paid"`. A `try` around the flow gets it as the error's `message`. |
 | `break` | Leaves the innermost `loop` or `for`, also from inside an `if`, `match` or `within` there. Anywhere else it is E077. A loop that may `break` still needs a `return` after it in a flow that returns a value (E068). |
 | `{ ... }` | A nested block, with its own scope. |
 | `f(...)` | A call for its effect, e.g. `await human.approve(ticket)`. Only a call can stand alone as a statement. |
@@ -631,7 +632,7 @@ of the same level group left to right. So `not x < 3 and ok` means `(not (x < 3)
 
 ## Types
 
-Ganymede checks types as **sets of possible variants**. A value of type `routine | urgent` is one of those two;
+ganymede-flow checks types as **sets of possible variants**. A value of type `routine | urgent` is one of those two;
 `Text` is the set `{Text}`.
 
 - **Primitives**: `Text`, `Int`, `Float`, `Bool`, `Unit`. `Int` and `Float` are separate: write `2.0` where a
@@ -785,7 +786,7 @@ type Ticket = {
   `type Tag = Text max 20`, then `[Tag]` or `rejected(Tag)`. An alias with a limit of its own keeps both:
   with `type Tiny = Tag max 5`, both limits hold.
 - **Regexes** are a subset that JSON Schema and Python read the same way, because the model sees the pattern
-  and Ganymede checks answers with Python. Not allowed (E079): inline flags like `(?i)`, named groups,
+  and ganymede-flow checks answers with Python. Not allowed (E079): inline flags like `(?i)`, named groups,
   lookbehind, atomic groups and possessive quantifiers, `{,n}` (write `{0,n}`), `[]`, and escapes only one
   side knows, such as `\A`, `\Z` or `\p{L}`. As in JSON Schema, `\d` and `\w` are ASCII and `$` is the very end
   of the text.
@@ -986,8 +987,10 @@ flow order(item: Text) -> Text {
 - **Waking up.** `gmd serve` resumes a run when its timed wait ends, and as soon as a waited-for event or an
   answer arrives. Without `gmd serve`, `gmd resume RUN` after the time is up continues it; before that, the run
   stays suspended.
-- Without a journal (`--no-journal`) a run cannot suspend, so `event.wait` and `time.sleep` fail the run, and
-  `human.ask` works only at a terminal.
+- With `--no-journal` the journal lasts only as long as the command, so a run cannot wait: `gmd run` reports a
+  run that reaches `event.wait` or `time.sleep` as failed (exit 2), and so too a `human.approve`, `human.review`
+  or `human.ask` that nobody answers at the terminal (`--yes` approves). `Project(journal=":memory:")` in
+  Python keeps its journal until the project is closed, so its runs can wait and be resumed until then.
 - <a id="approving-an-agents-tool-calls"></a>**Approving an agent's tool calls.** A tool marked `approval`
   runs, when an agent's model calls it, only once a person approves that call:
 
@@ -1099,7 +1102,8 @@ Authority only shrinks as it is handed down. The checker proves, before anything
 | Every sub-flow's `grants` are within the calling flow's `grants`. | E033 |
 | Every tool a flow calls directly needs only kinds its `grants` cover. | E034 |
 
-An agent that declares a capability none of its tools use gets a least-privilege warning (W001).
+An agent that declares a capability none of its tools use gets a least-privilege warning (W001). An agent with
+an `Image` or `Document` parameter uses `fs.read` itself, to read the files it is given.
 
 At run time, each tool runs in a separate worker process with a clean environment, limited to the
 capabilities its caller holds, with scopes checked against the actual `path` argument.

@@ -1,0 +1,105 @@
+// Research a topic and write a one-page brief: split it into questions, research them in parallel from one
+// trusted site, keep going when a question fails, and write the brief from what was found.
+//
+//   gmd estimate src/brief.gmd                                    (the worst case, before spending anything)
+//   gmd run src/brief.gmd brief "the history of the metric system"
+//   gmd test                                                      (no API key needed)
+
+type Line      = Text max 200
+type Questions = [Line] max 6
+
+type Source  = { url: Text matching "^https://en\\.wikipedia\\.org/", title: Text max 200 }
+type Finding = { claim: Text max 400 "One fact, in your own words.", source: Source }
+type Notes   = { question: Text, findings: [Finding] max 8 }
+
+type Brief = {
+  title:          Text max 120,
+  summary:        Text max 2500 "Four short paragraphs, citing sources by title.",
+  open_questions: [Line] max 5 "What the research could not answer."
+}
+
+tool web.fetch(url: Text "An https URL") -> Text "Fetches a web page and returns its text."
+  needs [net] idempotent = python "tools.web:fetch"
+
+agent plan(topic: Text) -> Questions
+  model fast
+  with { rounds: 2 }
+  { "List up to six questions that together cover this topic, most important first:\n\n{topic}" }
+
+// The tool can reach any host; this agent may reach only Wikipedia. The worker enforces it while the tool runs.
+agent research(question: Text) -> Notes
+  uses [net("en.wikipedia.org")] tools [web.fetch]
+  with { rounds: 5 }
+  { """
+    Answer this question from English Wikipedia (https://en.wikipedia.org/wiki/...). Fetch the pages you need,
+    then report what you found as separate facts, each with the page it came from. Report only what the pages say.
+
+    Question: {question}
+    """ }
+
+agent write_brief(topic: Text, notes: [Notes]) -> Brief
+  model large
+  with { rounds: 2 }
+  { """
+    Write a one-page brief on: {topic}
+
+    Use only these findings, and cite each source by its title.
+    {for n in notes}
+
+    Question: {n.question}
+    {for f in n.findings}
+    - {f.claim} ({f.source.title})
+    {end}
+    {end}
+    """ }
+
+type Outcome = answered(Notes) | unanswered(Text)
+
+// `try` turns a failed question into a value, so one bad question does not sink the brief.
+flow investigate(question: Text) -> Outcome
+  grants [net("en.wikipedia.org")]
+{
+  match try research(question) {
+    ok(n)     => return answered(n)
+    failed(e) => return unanswered(question)
+  }
+}
+
+flow brief(topic: Text) -> Brief
+  grants [net("en.wikipedia.org")]
+  within { calls: 40, time: 20min }
+{
+  let questions = plan(topic)
+  let outcomes = par for q in questions max 6 { investigate(q) }
+
+  let mut notes: [Notes] = []
+  let mut missed: [Text] = []
+  for o in outcomes max 6 {
+    match o {
+      answered(n)   => notes = list.append(notes, n)
+      unanswered(q) => missed = list.append(missed, q)
+    }
+  }
+  if list.len(notes) == 0 {
+    fail "no question could be researched"
+  }
+
+  let b = write_brief(topic, notes)
+  return { b with open_questions: list.slice(list.concat(missed, b.open_questions), 0, 5) }
+}
+
+test "a question that fails becomes an open question" {
+  mock plan(topic) = ["When was it adopted?", "Who still does not use it?"]
+  mock research(question) {
+    if question == "Who still does not use it?" { fail "the pages did not say" }
+    return { question: question, findings: [{
+      claim:  "France adopted it in 1795.",
+      source: { url: "https://en.wikipedia.org/wiki/Metric_system", title: "Metric system" }
+    }] }
+  }
+  mock write_brief(topic, notes) = { title: "The metric system", summary: "...", open_questions: [] }
+
+  let b = brief("the metric system")
+  expect b.open_questions == ["Who still does not use it?"]
+  expect calls(research) == 2
+}

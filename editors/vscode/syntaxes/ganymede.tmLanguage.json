@@ -1,6 +1,6 @@
 {
   "scopeName": "source.ganymede",
-  "name": "Ganymede",
+  "name": "ganymede-flow",
   "patterns": [
     { "name": "comment.line.double-slash.ganymede", "match": "//.*$" },
     {

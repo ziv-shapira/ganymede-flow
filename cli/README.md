@@ -1,6 +1,6 @@
 # ganymede-flow-cli
 
-`gmd`, the command line for [Ganymede](https://github.com/ziv-shapira/ganymede-flow) typed agent workflows,
+`gmd`, the command line for [ganymede-flow](https://github.com/ziv-shapira/ganymede-flow) typed agent workflows,
 with its HTTP server (`gmd serve`) and language server (`gmd lsp`).
 
 ```sh

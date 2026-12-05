@@ -1,0 +1,15 @@
+[project]
+name = "research-brief"
+language = "1"
+
+[run]
+journal = ".ganymede/journal.db"
+max_parallel = 3             # research three questions at a time, to stay within rate limits
+
+[models]
+default = "claude-sonnet-5-5"
+fast = "claude-haiku-5-5"
+large = "claude-opus-5-5"
+
+[host]
+paths = ["."]                # tools are found as tools/web.py

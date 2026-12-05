@@ -1,15 +1,15 @@
-# Ganymede — Product Requirements Document
+# ganymede-flow — Product Requirements Document
 
 | | |
 |---|---|
-| **Status** | Living document — source of truth for *what* Ganymede is and *why* |
-| **Current release** | 0.15.0 (2026-12-04) |
+| **Status** | Living document — source of truth for *what* ganymede-flow is and *why* |
+| **Current release** | 1.0.0 (2026-12-05) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
 | **Last updated** | 2026-12-04 |
 
 ## How to use this document
 
-This PRD is the single source of truth for Ganymede's product scope: the problem, the users, the
+This PRD is the single source of truth for ganymede-flow's product scope: the problem, the users, the
 requirements, the guarantees and what is deliberately out of scope. Detailed *specifications* live in the
 reference docs and are authoritative for their own detail:
 
@@ -55,7 +55,7 @@ checked by any tool.
 
 **Typed agent workflows you can put into production.**
 
-Ganymede is a small, purpose-built language (`.gmd`) and runtime in which these properties are *checked by
+ganymede-flow is a small, purpose-built language (`.gmd`) and runtime in which these properties are *checked by
 the tool*, not left to discipline:
 
 - agents have typed signatures and their answers are validated,
@@ -124,6 +124,7 @@ the tool*, not left to discipline:
 | R-LANG-34 | `[Text: T]` is a map from `Text` keys to `T`, in the order keys were first added; literals `["a": 1]` and `[:]`. Helpers `map.get` (gives `T?`), `map.get_or` (with a fallback), `map.has`, `map.set`, `map.remove`, `map.keys`, `map.values` and `map.len` are pure, like R-LANG-31's; maps are values, never changed in place. | Shipped 0.15.0 |
 | R-LANG-35 | `import "path.gmd" as NAME` imports a file under a prefix: its types, capability sets, tools, agents and flows, and those of files it imports without `as`, are written `NAME.x` (types `NAME.T`, in `uses`, `tools`, mocks, `gmd run`); inside the file they keep their short names. Variants, events and states keep their names. Prefixes chain (`gh.u.x`); a file imported several ways is one file. A plain import stays flat. `as` is a keyword; an alias that is not one word, is used twice in a file, or names built-in functions is E070. | Shipped 0.15.0 |
 | R-LANG-36 | `Image` and `Document` are built-in records `{ path, url, data, media_type }` (all `Text?`), with exactly one of `path`, `url` or `data` (base64 with `media_type`); images are PNG, JPEG, GIF or WebP, documents PDF or plain text, at most 32 MB. Pure helpers `image.file/url/data` and `document.file/url/data` build them. Checked where a value enters the type, like limits. An agent parameter of these types (optional, or in a list) is sent as image or document blocks before the prompt's text, labelled with its name, and shown in the prompt as a placeholder; a `path` is read when the agent is called and needs `fs.read` covering it in the agent's `uses`. The journal keeps values as given. | Shipped 0.15.0 |
+| R-LANG-37 | `fail` takes any `Text` expression as its message (`fail "late: " + ref`), not only a text literal; anything else is E012. Its calls count for budgets, estimates and what a test must mock. | Shipped 1.0.0 |
 | R-LANG-10 | `and`, `or`, `not` and `try` are keywords and `Error` is a built-in type, in language version 1 (a deliberate break while there are no users; see §9). | Shipped 0.9.0 |
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
@@ -178,9 +179,9 @@ the tool*, not left to discipline:
 | R-AGT-3 | Agents may call declared tools (`tools [...]`) within their `uses` authority. | Shipped 0.8.0 |
 | R-AGT-4 | Mock mode: replay a recorded model script (`--mock mock.json`) so flows run with no API key. | Shipped 0.8.0 |
 | R-AGT-5 | `memory N` on an agent: every call of it in a run continues one conversation that holds its last N questions and final answers. Resume rebuilds it from replayed steps, with no journal format change. `memory` is a keyword; N ≥ 1 (E085); a memory agent cannot be called inside `par` or `par for` (E084). | Shipped 0.11.0 |
-| R-AGT-6 | `with { max_tokens, rounds, retries, temperature, thinking, system }` on an agent sets how its model calls are made; a key left out takes the `[run]` value. Budgets' pre-call check and `gmd estimate` use the agent's own `max_tokens`, `rounds` and `retries`. `system` is sent before Ganymede's own instructions and cannot interpolate (E088). `thinking` needs `max_tokens` above it in the same `with` and excludes `temperature` (E087). A custom provider is passed `temperature`, `thinking` and `cache` only if its `complete()` accepts them; a setting it cannot take is a provider error. | Shipped 0.15.0 |
+| R-AGT-6 | `with { max_tokens, rounds, retries, temperature, thinking, system }` on an agent sets how its model calls are made; a key left out takes the `[run]` value. Budgets' pre-call check and `gmd estimate` use the agent's own `max_tokens`, `rounds` and `retries`. `system` is sent before ganymede-flow's own instructions and cannot interpolate (E088). `thinking` needs `max_tokens` above it in the same `with` and excludes `temperature` (E087). A custom provider is passed `temperature`, `thinking` and `cache` only if its `complete()` accepts them; a setting it cannot take is a provider error. | Shipped 0.15.0 |
 | R-AGT-7 | `[providers.NAME]` in `ganymede.toml` (`kind = "anthropic"` or `"openai"` for OpenAI-compatible chat completions, `key_env`, `base_url`) receives models written `NAME:model`; bare ids go to Anthropic. Keys come only from environment variables, read when a provider is first called; a missing one is a provider error, so the run stays resumable. `gmd doctor` reports each provider's key variable. | Shipped 0.15.0 |
-| R-AGT-8 | Prompt caching: Ganymede asks the provider to cache the tools, system prompt and conversation so far, for models priced with both `cache_read` and `cache_write` in `[prices]` or with no price; a model priced with only `input` and `output` is not cached. Cached input is priced with the cache prices, else as input (never lower). The pre-call budget check and `gmd estimate` price every input token at the dearer of `input` and `cache_write`. | Shipped 0.15.0 |
+| R-AGT-8 | Prompt caching: ganymede-flow asks the provider to cache the tools, system prompt and conversation so far, for models priced with both `cache_read` and `cache_write` in `[prices]` or with no price; a model priced with only `input` and `output` is not cached. Cached input is priced with the cache prices, else as input (never lower). The pre-call budget check and `gmd estimate` price every input token at the dearer of `input` and `cache_write`. | Shipped 0.15.0 |
 | R-AGT-9 | An agent's `tools [...]` may list agents and flows. The model sees each as a tool (input: its parameters); arguments are checked against them, limits included (a misfit goes back to the model as `invalid_arguments`); the result goes back as text or JSON. A callee's `uses` / `grants` must be within the agent's `uses`, scopes included (E031); reaching itself through `tools` is E066; a memory agent reachable from `par` this way is E084. What `try` would catch goes back to the model as a tool error; breaches, provider errors and capability violations stop the run. Callee spend counts toward the agent's and enclosing budgets, and `gmd estimate` adds `tools_per_round` calls of the dearest callee per model call. A callee flow may suspend for a person; the agent continues from its checkpoint. Callee steps are journaled under the tool call (`step.sub.n`) and replay by structure; a replayed agent step re-counts its callees' spend. No journal format change. | Shipped 0.15.0 |
 | R-AGT-10 | A text after a tool's, agent's or flow's return type, or after a parameter's type, describes it to a model that may call it (the tool's `description`, the parameter's JSON Schema `description`). | Shipped 0.15.0 |
 | R-AGT-11 | `memory N per thread` keeps an agent's last N questions and answers across every run started with the same thread id (printable text, 1 to 200 characters). A flow that may call such an agent, through flows and `tools` too, is refused without a thread before a run is created. A run sees the thread as it stood when it started, plus its own calls, so a resume sees the same; runs of one thread may overlap. Memory is per agent name. `per` and `thread` are keywords; E084 and E085 apply. | Shipped 0.15.0 |
@@ -299,6 +300,14 @@ the tool*, not left to discipline:
 | R-ED-1 | Language server (`gmd lsp`): diagnostics, hover, go-to-definition, completion. | Shipped 0.8.0 |
 | R-ED-2 | VS Code extension (syntax highlighting + `gmd lsp` client), shipped as `.vsix` on each GitHub release. | Shipped 0.8.0 |
 
+### 5.11 Trying it out
+
+| ID | Requirement | Status |
+|---|---|---|
+| R-TRY-1 | An example gallery in `examples/*/`: complete projects, each with a README and `test` declarations, covering parallel work, scoped capabilities, approvals, reviews, thread memory and state, documents and event waits. The test suite fails if one does not check with no errors or warnings, or one of its tests fails. | Shipped 1.0.0 |
+| R-TRY-2 | A browser playground (`playground/`), published to GitHub Pages from `main`, runs the engine built from the same commit in Pyodide: check with clickable diagnostics, `test` declarations, and runs with a mock script, where approvals are approved and a run waiting for an answer, an event or time can be continued. Runs of unchanged files share an in-memory journal and one thread. Tools do not run in the browser. | Shipped 1.0.0 |
+| R-TRY-3 | The README opens with an animated recording of `gmd check`, `estimate`, `run` and `resume`, made from real output by `docs/demo/record.py`. | Shipped 1.0.0 |
+
 ## 6. Non-functional requirements
 
 | ID | Requirement |
@@ -388,7 +397,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 
 ### Proposal sketches
 
-P-6 to P-11 came from asking what Ganymede lacks for an expert to write agentic flows in it rather than in
+P-6 to P-11 came from asking what ganymede-flow lacks for an expert to write agentic flows in it rather than in
 Python or LangGraph, and covered the patterns that could not be written. All six are built: see their decisions
 below. P-12 followed P-8 and is built too, and so are the smaller gaps listed after them (namespaced imports,
 image and document inputs, streaming, OpenTelemetry, a PostgreSQL journal). A new sketch keeps the existing guarantees: the checker still
@@ -764,7 +773,7 @@ Taken while building:
   stays `max_tokens`. `thinking` must therefore come with a `max_tokens` above it in the same `with`, rather
   than raising the output allowance silently; and it excludes `temperature`, which thinking models refuse.
 - **`system` cannot interpolate** (E088), so it is the same on every call and can be cached. It goes before
-  Ganymede's own instructions.
+  ganymede-flow's own instructions.
 - **Caching only where its cost is known exactly.** A cache write costs more than plain input, so pricing it as
   input (the sketch's idea) would undercount, against R-BUD-4. Instead a model is cached only when it has both
   cache prices, or no price at all (cost then is not tracked); one priced with only `input` and `output` is not
@@ -791,7 +800,7 @@ Taken while building:
   value goes picks one; otherwise E074. Rejected: always writing the type (`Ticket { ... }`).
 - **A variant with a payload cannot share its name with a tool, agent or flow (E003)**, so `name(x)` is
   never ambiguous. This, and making `with` a keyword, could reject a program that checked clean before. As
-  in 0.9.0, the break is taken in language version 1 because Ganymede has no users yet, and is noted in the
+  in 0.9.0, the break is taken in language version 1 because ganymede-flow has no users yet, and is noted in the
   CHANGELOG.
 - **The copy form `{ r with field: value }` ships with literals**, rather than later.
 - **Records conform to the type they go into at run time.** Building literals showed that a record value
@@ -862,7 +871,7 @@ Taken while building:
 ### Decisions taken for P-1 and P-2 (retired; now R-LANG-10 to R-LANG-13, R-CHK-6, R-RUN-7, R-SRV-7, R-PY-5)
 
 - **Added to language version 1, not a new version.** `and`, `or`, `not` and `try` become keywords, which
-  could reject a program using them as names. That would normally need a new version (R-LANG-8), but Ganymede
+  could reject a program using them as names. That would normally need a new version (R-LANG-8), but ganymede-flow
   has no users yet, so the break is taken now and noted in the CHANGELOG instead.
 - **Word operators** (`and`, `or`, `not`), not `&&`, `||`, `!`, as first proposed; plus `( )` for grouping,
   which the operators need.
@@ -995,3 +1004,6 @@ Taken while building:
 | 2026-12-04 | Built MCP tools: R-TOOL-9 and R-CHK-24 added as Built, the §9 gap retired with the decisions taken (typed declarations; servers declared and checked statically, W008; stdio and HTTP, one server per run); §8 updated. |
 | 2026-12-04 | Built the smaller gaps of §9: namespaced imports (R-LANG-35), image and document inputs (R-LANG-36, R-CHK-25, R-AGT-15), streaming (R-AGT-16, R-RUN-17, R-CLI-12, R-SRV-15, R-PY-13), OpenTelemetry traces (R-RUN-18) and a PostgreSQL journal (R-RUN-16), added as Built, with the decisions taken (an optional `as`; built-in `Image` and `Document`; events plus model text on the CLI, SSE and Python; a standard-library OTLP exporter; an optional psycopg extra); R-RUN-1 and NFR-2 updated. |
 | 2026-12-04 | Released 0.15.0: every Built item in §5 and §9 marked Shipped 0.15.0; current release updated. The rows added for the smaller gaps of §9 got their missing status column. |
+| 2026-12-05 | Added R-LANG-37 (`fail` takes any Text), Built. `gmd run --no-journal` now reports a run that has to wait as failed instead of leaving it suspended in a journal that is gone. |
+| 2026-12-05 | Added §5.11 Trying it out: the example gallery (R-TRY-1), the browser playground (R-TRY-2) and the README recording (R-TRY-3), Built, toward G6. |
+| 2026-12-05 | Released 1.0.0: R-LANG-37 and R-TRY-1 to R-TRY-3 marked Shipped 1.0.0; current release updated. From 1.0 the Python API only grows until 2.0 (NFR-3, python-api.md). |

@@ -163,7 +163,7 @@ jobs:
       - name: Create or update the release with the packages and the extension attached
         env:
           GH_TOKEN: ${{ github.token }}
-          TITLE: Ganymede ${{ needs.check.outputs.version }}
+          TITLE: ganymede-flow ${{ needs.check.outputs.version }}
         run: |
           files=(out/python-packages/* out/vscode-extension/*.vsix)
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then

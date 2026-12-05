@@ -1,6 +1,6 @@
 [project]
 name = "demo"
-language = "1"             # the Ganymede language version these .gmd files are written in
+language = "1"             # the ganymede-flow language version these .gmd files are written in
 
 [run]
 journal = ".ganymede/journal.db"
@@ -19,7 +19,7 @@ fast = "claude-haiku-5-5"
 large = "claude-opus-5-5"
 
 # Budgets that limit `cost` need a price per model: USD per million tokens, from your provider's pricing
-# page. Ganymede never guesses prices. (Budgets on calls, tokens and time need nothing here.)
+# page. ganymede-flow never guesses prices. (Budgets on calls, tokens and time need nothing here.)
 # [prices."claude-sonnet-5-5"]
 # input = 0.0
 # output = 0.0

@@ -8,3 +8,5 @@ dist/
 node_modules/
 *.vsix
 /Claude outputs
+/playground/_site
+/qikly-suite-score

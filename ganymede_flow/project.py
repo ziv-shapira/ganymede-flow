@@ -439,10 +439,10 @@ def _language_version(value, path) -> str:
     newest = max(LANGUAGE_VERSIONS, key=int)
     if int(value) > int(newest):
         from . import __version__
-        raise ManifestError(f"{path}: this project is written in Ganymede language version {value}, but "
+        raise ManifestError(f"{path}: this project is written in ganymede-flow language version {value}, but "
                             f"ganymede-flow {__version__} supports up to version {newest}. Upgrade ganymede-flow "
                             f"and ganymede-flow-cli to run it.")
-    raise ManifestError(f"{path}: there is no Ganymede language version {value} "
+    raise ManifestError(f"{path}: there is no ganymede-flow language version {value} "
                         f"(supported: {', '.join(LANGUAGE_VERSIONS)})")
 
 

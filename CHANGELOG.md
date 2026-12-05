@@ -1,7 +1,7 @@
 # Changelog
 
 Every release of `ganymede-flow`, `ganymede-flow-cli` and the VS Code extension, which share one version number.
-The newest is first. A release's section becomes its GitHub release notes, so write for people who use Ganymede.
+The newest is first. A release's section becomes its GitHub release notes, so write for people who use ganymede-flow.
 
 Each section says when one of the stable interfaces changes:
 
@@ -12,6 +12,52 @@ Each section says when one of the stable interfaces changes:
 To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then follow "Releasing" in
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
+
+## 1.0.0 - 2026-12-05
+
+ganymede-flow 1.0. From this release on, the public Python API only grows: names and their parameters are added
+to, never removed or changed incompatibly, until 2.0 ([python-api.md](docs/python-api.md#compatibility)). The
+language keeps the promise it already made: a program that checks clean under language version 1 keeps checking
+and keeps meaning the same thing ([language.md](docs/language.md#versioning)). Journals are upgraded on first
+open as before ([journal.md](docs/journal.md)).
+
+This release also brings a playground in the browser, four example projects, and `fail` messages built from
+values.
+
+### Before you upgrade
+
+Still language version 1 and journal format 4. The Python API and the HTTP API are unchanged. One behaviour
+changed:
+
+- **`gmd run --no-journal` and waiting**: a run that has to wait now ends with exit code 2 (failed) instead of
+  10 (suspended). A script that treated 10 as "waiting" after `--no-journal` should run without `--no-journal`,
+  since such a run could never be continued anyway.
+
+### What's new
+
+- The product is now called ganymede-flow everywhere: in `gmd` messages and diagnostics, `gmd init` scaffolds,
+  the docs, the VS Code extension's name and the PyPI package descriptions. Package names, the `gmd` command,
+  `.gmd` files and the `X-Ganymede-*` HTTP headers are unchanged.
+- The README now opens with the problems ganymede-flow solves and who it is for, and a new "Why a new
+  language?" section compares it with plain Python, LangGraph, Temporal and BAML, including when each of those
+  is the better choice.
+- **A playground in your browser**: check, test and run the example flows with nothing installed and no API
+  key, at <https://ziv-shapira.github.io/ganymede-flow/>. Runs use the example's mock answers, approvals are
+  approved for you, and a run waiting for an answer or an event can be continued from the page.
+- **Four example projects** in [examples/](examples/), each with a README and tests: a pull-request reviewer, a
+  research brief from one trusted site, a refund desk where a person approves every refund, and invoice intake
+  that waits a week for payment.
+- The README now opens with a short recording of `gmd check`, `estimate`, `run` and `resume`.
+- **`fail` takes any `Text`**, not only a text literal, so a failure can say what went wrong:
+  `fail "invoice " + inv.number + " was not paid within 7 days"`. A message that is not `Text` is E012.
+- `gmd run --no-journal` now reports a run that has to wait (for an approval nobody gives at the terminal, a
+  question, an event or a timer) as failed, with exit code 2 and a hint. Before, it said the run was suspended,
+  though with no journal it could never be continued.
+- Fixed: a `human.review` mock that answers with a changed copy of the value it was given
+  (`mock human.review(v) = edited({ v with total: 7 })`) crashed the test with `KeyError: None`. It now works,
+  and the edit is still checked against the reviewed value's type.
+- Fixed: an agent with an `Image` or `Document` parameter got a least-privilege warning (W001) for the `fs.read`
+  it needs to read those files.
 
 ## 0.15.0 - 2026-12-04
 

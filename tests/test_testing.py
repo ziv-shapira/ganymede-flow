@@ -97,6 +97,65 @@ def tools_dir() -> Path:
     return d
 
 
+REVIEWED_RECORD = """
+type Inv = { n: Text, total: Int in 0..100 }
+agent read(m: Text) -> Inv { "{m}" }
+flow f(m: Text) -> Int {
+  let inv = read(m)
+  match human.review(inv) {
+    approved => return inv.total
+    edited(e) => return e.total
+    rejected(why) => return 0
+  }
+}
+"""
+
+
+@pytest.mark.parametrize("edit, passed, why", [
+    ("{ v with total: 7 }", True, ""),
+    ("{ v with total: 700 }", False, "total"),      # the edit is still checked against the reviewed type
+    ("{ v with nope: 1 }", False, "nope"),
+])
+def test_a_review_mock_may_copy_the_value_it_is_given(edit, passed, why):
+    src = (REVIEWED_RECORD + 'test "t" {\n  mock read(m) = { n: "a", total: 5 }\n'
+           f'  mock human.review(v) = edited({edit})\n  expect f("x") == 7\n}}\n')
+    r = results(src)["t"]
+    assert r.passed is passed, r.message
+    assert why in r.message
+
+
+FAIL_WITH_TEXT = """
+agent name(m: Text) -> Text { "{m}" }
+flow f(n: Int) -> Text {
+  if n > 3 { fail "too many: " + text.of(n) }
+  return "ok"
+}
+flow g(m: Text) -> Text { fail "bad " + name(m) }
+"""
+
+
+def test_fail_takes_any_text():
+    src = FAIL_WITH_TEXT + """test "t" {
+  mock name(m) = "X"
+  match try f(5) {
+    ok(r) => expect false
+    failed(e) => expect e.message == "too many: 5"
+  }
+  match try g("a") {
+    ok(r) => expect false
+    failed(e) => expect e.message == "bad X"
+  }
+}
+"""
+    r = results(src)["t"]
+    assert r.passed, r.message
+
+
+def test_fail_needs_text_and_its_calls_must_be_mocked():
+    assert codes("flow f(n: Int) -> Text { fail n }") == ["E012"]
+    assert "E093" in codes(FAIL_WITH_TEXT + 'test "t" {\n  expect g("a") == "x"\n}\n')     # `name` is not mocked
+
+
 # ---------------------------------------------------------------- checking
 def test_the_example_checks_clean():
     assert codes(SRC) == []
