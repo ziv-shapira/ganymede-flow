@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ganymede-flow playground</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e3e2dd;
+    --accent: #3b5bdb; --accent-ink: #ffffff; --ok: #2b8a3e; --err: #c92a2a; --warn: #b7791f;
+    --code-bg: #fbfbfa; --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #1e1e1c; --ink: #ecebe6; --muted: #a09f98; --line: #34332f;
+      --accent: #7c96ff; --accent-ink: #10131f; --ok: #69db7c; --err: #ff8787; --warn: #ffd43b; --code-bg: #1a1a18;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+         display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line);
+           background: var(--panel); flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  header h1 span { color: var(--muted); font-weight: 400; }
+  header .spacer { flex: 1; }
+  header a { color: var(--muted); text-decoration: none; font-size: 13px; }
+  header a:hover { color: var(--ink); }
+  select, input, button { font: inherit; color: inherit; }
+  select, input[type=text] { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+  button { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  main { flex: 1; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); min-height: 0; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; grid-template-rows: 60vh auto; } }
+  section { display: flex; flex-direction: column; min-height: 0; }
+  section + section { border-left: 1px solid var(--line); }
+  .tabs { display: flex; gap: 2px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .tabs button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted);
+                 padding: 6px 10px; font-family: var(--mono); font-size: 12.5px; }
+  .tabs button[aria-selected=true] { color: var(--ink); border-bottom-color: var(--accent); }
+  .editor { flex: 1; display: flex; min-height: 0; background: var(--code-bg); }
+  .gutter { padding: 12px 8px 12px 12px; text-align: right; color: var(--muted); font: 13px/1.5 var(--mono);
+            user-select: none; overflow: hidden; white-space: pre; min-width: 44px; }
+  textarea { flex: 1; resize: none; border: none; outline: none; padding: 12px 12px 12px 4px; background: transparent;
+             color: var(--ink); font: 13px/1.5 var(--mono); tab-size: 2; white-space: pre; overflow: auto; }
+  .bar { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line);
+         background: var(--panel); flex-wrap: wrap; }
+  .bar label { color: var(--muted); font-size: 13px; }
+  .bar input[type=text] { flex: 1; min-width: 160px; font-family: var(--mono); font-size: 12.5px; }
+  #out { flex: 1; overflow: auto; padding: 14px 16px; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; margin: 0; }
+  #out .ok { color: var(--ok); } #out .err { color: var(--err); } #out .warn { color: var(--warn); }
+  #out .dim { color: var(--muted); }
+  #out a { color: var(--accent); cursor: pointer; text-decoration: underline; }
+  #out .head { font-family: system-ui, sans-serif; font-weight: 600; font-size: 13px; }
+  .continue { display: none; flex-wrap: wrap; gap: 6px 8px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--panel); align-items: center; }
+  .continue.show { display: flex; }
+  .continue input { flex: 1; font-family: var(--mono); font-size: 12.5px; }
+  #waiting { flex-basis: 100%; font-size: 12.5px; }
+  #status { font-size: 12.5px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>ganymede-flow <span>playground</span></h1>
+  <select id="example" aria-label="Example"></select>
+  <span id="status">Loading Python…</span>
+  <span class="spacer"></span>
+  <a href="https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/language.md" target="_blank" rel="noopener">Language reference</a>
+  <a href="https://github.com/ziv-shapira/ganymede-flow" target="_blank" rel="noopener">GitHub</a>
+</header>
+<main>
+  <section>
+    <div class="tabs" id="tabs" role="tablist"></div>
+    <div class="editor">
+      <div class="gutter" id="gutter" aria-hidden="true">1</div>
+      <textarea id="code" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Source"></textarea>
+    </div>
+  </section>
+  <section>
+    <div class="bar">
+      <button id="check" disabled>Check</button>
+      <button id="test" disabled>Run tests</button>
+      <span class="spacer" style="flex:1"></span>
+    </div>
+    <div class="bar">
+      <label for="flow">Run</label>
+      <select id="flow" aria-label="Flow"></select>
+      <input type="text" id="args" aria-label="Arguments" placeholder='argument, or a JSON list of arguments'>
+      <button id="run" class="primary" disabled>Run with mock</button>
+    </div>
+    <pre id="out"><span class="dim">Check finds mistakes the way a compiler does. Run tests runs the file's <b>test</b> declarations.
+Run with mock runs a flow, answering its agents from the mock.json tab, so no API key is needed.
+Approvals are approved for you, and every run is in the thread "playground", so memory and state carry over
+from one run to the next until you edit a file. Tools do not run in the browser.</span></pre>
+    <div class="continue" id="continue">
+      <span id="waiting" class="dim"></span>
+      <input type="text" id="answer" aria-label="Answer">
+      <button id="send">Send</button>
+    </div>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const out = $("out"), code = $("code"), gutter = $("gutter");
+let py = null, manifest = null, files = {}, mock = "{}", tab = null, pendingRun = null;
+
+const PY = String.raw`
+import io, json, shutil
+from pathlib import Path
+import ganymede_flow
+
+ROOT = Path("/project")
+_app = None
+_trace = io.StringIO()
+
+def _write(files_json):
+    if ROOT.exists():
+        shutil.rmtree(ROOT)
+    for name, text in json.loads(files_json).items():
+        p = ROOT / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+
+def _open(files_json, mock_json=None):
+    global _app, _last
+    _last = None
+    if _app is not None:
+        _app.close()
+    _write(files_json)
+    _trace.seek(0)
+    _trace.truncate()
+    _app = ganymede_flow.load(ROOT, journal=":memory:", mock=json.loads(mock_json) if mock_json else {},
+                              trace=_trace)
+    return _app
+
+def _diags(app):
+    out = []
+    for f, ds in app.check().items():
+        for d in ds:
+            out.append({"file": Path(f).relative_to(ROOT).as_posix(), "code": d.code, "level": d.level,
+                        "message": d.message, "help": d.help, "notes": list(d.notes or []),
+                        "line": d.pos.line, "col": d.pos.col})
+    return out
+
+def check(files_json):
+    app = _open(files_json)
+    diags = _diags(app)
+    flows = app.flows() if not any(d["level"] == "error" for d in diags) else []
+    return json.dumps({"diagnostics": diags, "flows": flows})
+
+def test(files_json):
+    app = _open(files_json)
+    diags = [d for d in _diags(app) if d["level"] == "error"]
+    if diags:
+        return json.dumps({"diagnostics": diags, "tests": []})
+    return json.dumps({"diagnostics": [], "tests": [
+        {"name": r.name, "passed": r.passed, "message": r.message, "line": r.line} for r in app.test()]})
+
+def _result(r):
+    trace = _trace.getvalue()
+    _trace.seek(0)
+    _trace.truncate()
+    return json.dumps({"run_id": r.run_id, "status": r.status, "result": r.result, "message": r.message,
+                       "awaiting": r.awaiting, "trace": trace}, default=str)
+
+_last = None
+
+def run(files_json, mock_json, flow, args_json):
+    # Runs of unchanged files share one journal, so a thread's memory and state carry over between them.
+    global _last
+    if _app is None or _last != (files_json, mock_json):
+        _open(files_json, mock_json)
+        _last = (files_json, mock_json)
+    return _result(_app.run(flow, *json.loads(args_json), auto_approve=True, thread="playground"))
+
+def answer(run_id, kind, event, value_json):
+    value = json.loads(value_json)
+    if kind == "event":
+        r = _app.signal(run_id, event, value)
+    elif kind == "input":
+        r = _app.resume(run_id, answer=value)
+    else:
+        r = _app.resume(run_id)
+    return _result(r)
+`;
+
+function esc(s) { return String(s).replace(/[&<>]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c])); }
+function show(html) { out.innerHTML = html; out.scrollTop = 0; }
+function busy(on, what) {
+  for (const b of ["check", "test", "run", "send"]) $(b).disabled = on || !py;
+  $("status").textContent = on ? what : (py ? "Ready" : $("status").textContent);
+}
+
+function renderGutter() {
+  const n = code.value.split("\n").length;
+  gutter.textContent = Array.from({length: n}, (_, i) => i + 1).join("\n");
+  gutter.scrollTop = code.scrollTop;
+}
+code.addEventListener("input", () => { files[tab] !== undefined ? files[tab] = code.value : mock = code.value; renderGutter(); });
+code.addEventListener("scroll", () => { gutter.scrollTop = code.scrollTop; });
+code.addEventListener("keydown", (e) => {
+  if (e.key === "Tab" && !e.shiftKey) {
+    e.preventDefault();
+    document.execCommand("insertText", false, "  ");
+  } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    e.preventDefault(); $("check").click();
+  }
+});
+
+function setTabs(names) {
+  const bar = $("tabs");
+  bar.innerHTML = "";
+  for (const name of names) {
+    const b = document.createElement("button");
+    b.textContent = name; b.setAttribute("role", "tab");
+    b.onclick = () => openTab(name);
+    bar.appendChild(b);
+  }
+}
+function openTab(name) {
+  tab = name;
+  for (const b of $("tabs").children) b.setAttribute("aria-selected", b.textContent === name);
+  code.value = name === "mock.json" ? mock : files[name];
+  code.scrollTop = 0; renderGutter();
+}
+function jump(file, line) {
+  if (file !== tab && files[file] !== undefined) openTab(file);
+  const lines = code.value.split("\n");
+  const start = lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0);
+  code.focus();
+  code.setSelectionRange(start, start + (lines[line - 1] || "").length);
+  code.scrollTop = Math.max(0, (line - 6) * 19.5);
+}
+out.addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-line]");
+  if (a) jump(a.dataset.file, +a.dataset.line);
+});
+
+function loadExample(i) {
+  const ex = manifest.examples[i];
+  files = {...ex.files}; mock = ex.mock;
+  const names = Object.keys(files);
+  setTabs([...names.filter((n) => n !== "ganymede.toml"), "mock.json", "ganymede.toml"]);
+  openTab(ex.main);
+  $("flow").innerHTML = ""; $("args").value = ex.args || "";
+  $("continue").classList.remove("show");
+  if (py) doCheck(true);
+}
+
+function where(d) { return `<a data-file="${esc(d.file)}" data-line="${d.line}">${esc(d.file)}:${d.line}:${d.col}</a>`; }
+function diagHtml(ds) {
+  return ds.map((d) => {
+    const cls = d.level === "error" ? "err" : "warn";
+    let s = `<span class="${cls}">${d.level}[${d.code}]</span>: ${esc(d.message)}\n  --> ${where(d)}\n`;
+    for (const n of d.notes) s += `<span class="dim">  = note: ${esc(n)}</span>\n`;
+    if (d.help) s += `<span class="dim">  = help: ${esc(d.help)}</span>\n`;
+    return s;
+  }).join("\n");
+}
+
+async function call(fn, ...args) {
+  const f = py.globals.get(fn);
+  try { return JSON.parse(f(...args)); } finally { f.destroy(); }
+}
+
+async function doCheck(quiet) {
+  busy(true, "Checking…");
+  try {
+    const r = await call("check", JSON.stringify(files));
+    const errs = r.diagnostics.filter((d) => d.level === "error").length;
+    const warns = r.diagnostics.length - errs;
+    const prev = $("flow").value;
+    $("flow").innerHTML = r.flows.map((f) => `<option>${esc(f)}</option>`).join("");
+    if (r.flows.includes(prev)) $("flow").value = prev;
+    if (!quiet || r.diagnostics.length) {
+      show((r.diagnostics.length ? diagHtml(r.diagnostics) + "\n" : "") +
+           (errs ? `<span class="err">${errs} error${errs > 1 ? "s" : ""}</span>, ${warns} warning${warns === 1 ? "" : "s"}`
+                 : `<span class="ok">✓ checks clean</span>${warns ? `, ${warns} warning${warns === 1 ? "" : "s"}` : ""}` +
+                   `\n<span class="dim">flows: ${r.flows.map(esc).join(", ")}</span>`));
+    }
+  } catch (e) { show(`<span class="err">${esc(e.message || e)}</span>`); }
+  busy(false);
+}
+
+async function doTest() {
+  busy(true, "Running tests…");
+  try {
+    const r = await call("test", JSON.stringify(files));
+    if (r.diagnostics.length) { show(diagHtml(r.diagnostics) + "\n<span class=\"err\">fix the errors above before testing</span>"); return; }
+    const main = manifest.examples[$("example").value]?.main || tab;
+    const lines = r.tests.map((t) => t.passed
+      ? `<span class="ok">✓</span> ${esc(t.name)}`
+      : `<span class="err">✗</span> ${esc(t.name)}  <a data-file="${esc(main)}" data-line="${t.line}">line ${t.line}</a>\n    <span class="err">${esc(t.message)}</span>`);
+    const failed = r.tests.filter((t) => !t.passed).length;
+    show((lines.join("\n") || '<span class="dim">no tests: add a <b>test "name" { ... }</b> declaration</span>') +
+         `\n\n${r.tests.length - failed} passed, ${failed ? `<span class="err">${failed} failed</span>` : "0 failed"}`);
+  } catch (e) { show(`<span class="err">${esc(e.message || e)}</span>`); }
+  finally { busy(false); }
+}
+
+function parseArgs(text) {
+  const t = text.trim();
+  if (!t) return [];
+  if (t.startsWith("[")) { try { return JSON.parse(t); } catch { /* not JSON: one text argument */ } }
+  return [text];
+}
+
+function runHtml(r) {
+  let s = `<span class="dim">${esc(r.trace || `▷ ${r.run_id}\n`)}</span>\n`;
+  if (r.status === "done") {
+    s += `<span class="ok">✓ done</span>\n\n` + esc(typeof r.result === "string" ? r.result : JSON.stringify(r.result, null, 2));
+  } else if (r.status === "suspended") {
+    const a = r.awaiting || {};
+    s += `<span class="warn">⏸ suspended</span>: ${esc(r.message || "")}\n`;
+    s += `<span class="dim">In a real run the journal keeps it waiting, for days if need be. Answer below to continue it.</span>`;
+  } else {
+    s += `<span class="err">✗ ${esc(r.status)}</span>: ${esc(r.message || "")}`;
+  }
+  return s;
+}
+
+function offerContinue(r) {
+  const box = $("continue");
+  pendingRun = null;
+  box.classList.remove("show");
+  if (r.status !== "suspended" || !r.awaiting) return;
+  const a = r.awaiting;
+  pendingRun = {id: r.run_id, kind: a.kind, event: a.asking && a.asking.event};
+  if (a.kind === "event") {
+    $("waiting").textContent = `send event ${a.asking.event} (JSON):`;
+    $("answer").placeholder = "{\"reference\": \"WIRE-88\", \"amount_cents\": 51000}";
+  } else if (a.kind === "input") {
+    $("waiting").textContent = `answer "${a.asking}" (JSON):`;
+    $("answer").placeholder = "\"your answer\"";
+  } else if (a.kind === "time") {
+    $("waiting").textContent = "sleeping: continue now";
+    $("answer").placeholder = "null";
+  } else return;
+  $("answer").value = "";
+  box.classList.add("show");
+}
+
+async function doRun() {
+  const flow = $("flow").value;
+  if (!flow) { await doCheck(); return; }
+  busy(true, "Running…");
+  try {
+    const r = await call("run", JSON.stringify(files), mock, flow, JSON.stringify(parseArgs($("args").value)));
+    show(runHtml(r)); offerContinue(r);
+  } catch (e) { show(`<span class="err">${esc(e.message || e)}</span>`); }
+  finally { busy(false); }
+}
+
+async function doSend() {
+  if (!pendingRun) return;
+  busy(true, "Continuing…");
+  try {
+    const value = $("answer").value.trim() || "null";
+    JSON.parse(value);
+    const r = await call("answer", pendingRun.id, pendingRun.kind, pendingRun.event || "", value);
+    show(runHtml(r)); offerContinue(r);
+  } catch (e) { show(`<span class="err">${esc(e.message || e)}</span>`); }
+  finally { busy(false); }
+}
+
+$("check").onclick = () => doCheck(false);
+$("test").onclick = doTest;
+$("run").onclick = doRun;
+$("send").onclick = doSend;
+$("answer").addEventListener("keydown", (e) => { if (e.key === "Enter") doSend(); });
+$("args").addEventListener("keydown", (e) => { if (e.key === "Enter") doRun(); });
+$("example").onchange = (e) => loadExample(+e.target.value);
+
+(async () => {
+  manifest = await (await fetch("manifest.json")).json();
+  $("example").innerHTML = manifest.examples.map((ex, i) => `<option value="${i}">${esc(ex.title)}</option>`).join("");
+  loadExample(0);
+  try {
+    const pyodide = await loadPyodide();
+    $("status").textContent = "Loading ganymede-flow…";
+    await pyodide.loadPackage(["micropip", "sqlite3"]);
+    const micropip = pyodide.pyimport("micropip");
+    await micropip.install(["lark", new URL(manifest.wheel, location.href).href]);
+    pyodide.runPython(PY);
+    py = pyodide;
+    const v = pyodide.runPython("ganymede_flow.__version__");
+    $("status").textContent = "Ready";
+    document.querySelector("header h1 span").textContent = `playground · ${v}`;
+    await doCheck(true);
+  } catch (e) {
+    $("status").textContent = "Could not load Python";
+    show(`<span class="err">${esc(e.message || e)}</span>`);
+  }
+  busy(false);
+})();
+</script>
+</body>
+</html>
