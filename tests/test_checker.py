@@ -60,9 +60,9 @@ def good_body():
         N.Let("diff", False, call("coder", "plan")),
         N.Match(call("reviewer", "diff"), [
             N.Arm("approved", None, N.Return(N.Ident("diff"))),
-            N.Arm("rejected", "why", N.Fail("rejected")),
+            N.Arm("rejected", "why", N.Fail(N.Str("rejected"))),
         ]),
-        N.Fail("unreachable"),
+        N.Fail(N.Str("unreachable")),
     ]
 
 
@@ -108,12 +108,12 @@ def test_E031_tool_exceeds_agent_uses():
 
 
 def test_capset_expansion():
-    body = [N.Let("plan", False, call("planner", "task")), N.Fail("x")]
+    body = [N.Let("plan", False, call("planner", "task")), N.Fail(N.Str("x"))]
     assert codes(run(N.CapSpec(set_ref="readonly"), body)) == []
 
 
 def test_flow_without_grants_denies_everything():
-    body = [N.Let("plan", False, call("planner", "task")), N.Fail("x")]
+    body = [N.Let("plan", False, call("planner", "task")), N.Fail(N.Str("x"))]
     assert codes(run(None, body)) == ["E032"]
 
 
@@ -133,7 +133,7 @@ def test_E015_assign_to_immutable():
     body = [
         N.Let("plan", False, call("planner", "task")),
         N.Assign("plan", call("planner", "task")),
-        N.Fail("x"),
+        N.Fail(N.Str("x")),
     ]
     assert "E015" in codes(run(spec("fs.read"), body))
 
@@ -141,8 +141,8 @@ def test_E015_assign_to_immutable():
 def test_W004_unreachable_comparison():
     body = [
         N.Let("plan", False, call("planner", "task")),
-        N.If(N.Eq(N.Ident("plan.risk"), N.Ident("critical")), [N.Fail("too risky")]),
-        N.Fail("x"),
+        N.If(N.Eq(N.Ident("plan.risk"), N.Ident("critical")), [N.Fail(N.Str("too risky"))]),
+        N.Fail(N.Str("x")),
     ]
     diags = run(spec("fs.read"), body)
     assert codes(diags) == ["W004"]
