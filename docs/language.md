@@ -197,8 +197,9 @@ Facts a thread keeps across its runs, such as a customer's plan or how often the
 - **The default** is a plain value of the type: it cannot call anything or read a state (E099). An unknown
   `thread.NAME` is E099 too.
 - **A thread is required.** A flow that may read or write a state, directly or through the flows and agents'
-  `tools` it calls, is refused a run without a thread, as for `memory N per thread`. Without the journal
-  (`--no-journal`) such a run fails at its first read or write.
+  `tools` it calls, is refused a run without a thread, as for `memory N per thread`. With `--no-journal` the
+  journal is kept in memory for that one run, so it reads the defaults and what it writes is forgotten when it
+  ends; thread memory starts empty the same way.
 - **Flows only.** Agents see state only when a flow passes it as an argument, and mocks cannot use it (E094).
 - **A stored value that no longer fits.** If the type changed since a value was written, a read fails the run
   with an error naming the state. Clear it (`gmd threads clear ID --state NAME`) or set a new value, then
@@ -537,7 +538,7 @@ flow triage(message: Text) -> Text
 | `par { let a = e1  let b = e2 }` | Runs the bindings concurrently. Each binds its own name (E003). |
 | `within { budget } { ... } on_exceed { ... }` | A budget for a block, with an optional fallback. |
 | `return e` | Ends the flow with a value that must fit its return type (E012). |
-| `fail "message"` | Ends the run as failed. |
+| `fail e` | Ends the run as failed, with the `Text` `e` as its message (E012 otherwise): `fail "late"`, or `fail "invoice " + inv.number + " was not paid"`. A `try` around the flow gets it as the error's `message`. |
 | `break` | Leaves the innermost `loop` or `for`, also from inside an `if`, `match` or `within` there. Anywhere else it is E077. A loop that may `break` still needs a `return` after it in a flow that returns a value (E068). |
 | `{ ... }` | A nested block, with its own scope. |
 | `f(...)` | A call for its effect, e.g. `await human.approve(ticket)`. Only a call can stand alone as a statement. |
@@ -986,8 +987,10 @@ flow order(item: Text) -> Text {
 - **Waking up.** `gmd serve` resumes a run when its timed wait ends, and as soon as a waited-for event or an
   answer arrives. Without `gmd serve`, `gmd resume RUN` after the time is up continues it; before that, the run
   stays suspended.
-- Without a journal (`--no-journal`) a run cannot suspend, so `event.wait` and `time.sleep` fail the run, and
-  `human.ask` works only at a terminal.
+- With `--no-journal` the journal lasts only as long as the command, so a run cannot wait: `gmd run` reports a
+  run that reaches `event.wait` or `time.sleep` as failed (exit 2), and so too a `human.approve`, `human.review`
+  or `human.ask` that nobody answers at the terminal (`--yes` approves). `Project(journal=":memory:")` in
+  Python keeps its journal until the project is closed, so its runs can wait and be resumed until then.
 - <a id="approving-an-agents-tool-calls"></a>**Approving an agent's tool calls.** A tool marked `approval`
   runs, when an agent's model calls it, only once a person approves that call:
 
@@ -1099,7 +1102,8 @@ Authority only shrinks as it is handed down. The checker proves, before anything
 | Every sub-flow's `grants` are within the calling flow's `grants`. | E033 |
 | Every tool a flow calls directly needs only kinds its `grants` cover. | E034 |
 
-An agent that declares a capability none of its tools use gets a least-privilege warning (W001).
+An agent that declares a capability none of its tools use gets a least-privilege warning (W001). An agent with
+an `Image` or `Document` parameter uses `fs.read` itself, to read the files it is given.
 
 At run time, each tool runs in a separate worker process with a clean environment, limited to the
 capabilities its caller holds, with scopes checked against the actual `path` argument.
