@@ -31,8 +31,10 @@ def current_version() -> str:
 
 
 def date_changelog(root: Path, version: str) -> None:
+    """Date the coming release's section, with a line in it: right after a release that section is still empty."""
     p = root / "CHANGELOG.md"
-    p.write_text(p.read_text(encoding="utf-8").replace(f"## {version} - unreleased", f"## {version} - 2026-12-01"),
+    p.write_text(p.read_text(encoding="utf-8").replace(f"## {version} - unreleased",
+                                                       f"## {version} - 2026-12-01\n\n- A change."),
                  encoding="utf-8")
 
 

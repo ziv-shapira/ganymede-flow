@@ -675,9 +675,10 @@ class Journal:
                    (self._seal(dumps(output), _step_at(run_id, step, 0, "output")), rounds, tokens_in, tokens_out,
                     duration_ms, cost, time.time(), run_id, str(step)))
 
-    def mark_breach(self, run_id, step, record, rounds=0, tokens_in=0, tokens_out=0, duration_ms=0, cost=0) -> None:
+    def mark_breach(self, run_id, step, record, rounds, tokens_in, tokens_out, duration_ms, cost) -> None:
         """A budget stopped this step. Recorded as its outcome so replay raises the same breach, whatever
-        the timing was (this matters inside `par`), and with the spend it had already caused."""
+        the timing was (this matters inside `par`), and with the spend it had already caused: no defaults, so a
+        breach is never recorded as free by leaving the spend out."""
         self._exec("UPDATE journal SET status='breach', error=?, rounds=?, tokens_in=?, tokens_out=?, duration_ms=?,"
                    " cost=?, ts=? WHERE run_id=? AND step=? AND sub=0",
                    (self._seal(json.dumps(record), _step_at(run_id, step, 0, "error")), rounds, tokens_in,
