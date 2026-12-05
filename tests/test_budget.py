@@ -291,6 +291,22 @@ def test_a_steps_cost_is_recorded():
         assert j.get_step("run_x", "0")["cost"] == 42
 
 
+def test_a_breach_is_recorded_with_what_it_had_already_spent():
+    with Journal(":memory:") as j:
+        j.create_run("run_x", "f", {}, "src", None, [])
+        j.begin("run_x", "0", "agent", "a", "f", "h", {})
+        j.mark_breach("run_x", "0", {"kind": "tokens"}, 2, 300, 40, 1500, 9)
+        s = j.get_step("run_x", "0")
+        assert s["status"] == "breach"
+        assert (s["rounds"], s["tokens_in"], s["tokens_out"], s["duration_ms"], s["cost"]) == (2, 300, 40, 1500, 9)
+        try:                                                 # the spend cannot be left out
+            j.mark_breach("run_x", "0", {"kind": "tokens"})
+        except TypeError:
+            pass
+        else:
+            raise AssertionError("mark_breach recorded a breach without its spend")
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):
