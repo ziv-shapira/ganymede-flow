@@ -13,7 +13,27 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
-## unreleased
+## 1.0.0 - 2026-12-05
+
+ganymede-flow 1.0. From this release on, the public Python API only grows: names and their parameters are added
+to, never removed or changed incompatibly, until 2.0 ([python-api.md](docs/python-api.md#compatibility)). The
+language keeps the promise it already made: a program that checks clean under language version 1 keeps checking
+and keeps meaning the same thing ([language.md](docs/language.md#versioning)). Journals are upgraded on first
+open as before ([journal.md](docs/journal.md)).
+
+This release also brings a playground in the browser, four example projects, and `fail` messages built from
+values.
+
+### Before you upgrade
+
+Still language version 1 and journal format 4. The Python API and the HTTP API are unchanged. One behaviour
+changed:
+
+- **`gmd run --no-journal` and waiting**: a run that has to wait now ends with exit code 2 (failed) instead of
+  10 (suspended). A script that treated 10 as "waiting" after `--no-journal` should run without `--no-journal`,
+  since such a run could never be continued anyway.
+
+### What's new
 
 - The README now opens with the problems ganymede-flow solves and who it is for, and a new "Why a new
   language?" section compares it with plain Python, LangGraph, Temporal and BAML, including when each of those
