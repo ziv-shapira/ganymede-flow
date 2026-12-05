@@ -25,6 +25,11 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
   research brief from one trusted site, a refund desk where a person approves every refund, and invoice intake
   that waits a week for payment.
 - The README now opens with a short recording of `gmd check`, `estimate`, `run` and `resume`.
+- **`fail` takes any `Text`**, not only a text literal, so a failure can say what went wrong:
+  `fail "invoice " + inv.number + " was not paid within 7 days"`. A message that is not `Text` is E012.
+- `gmd run --no-journal` now reports a run that has to wait (for an approval nobody gives at the terminal, a
+  question, an event or a timer) as failed, with exit code 2 and a hint. Before, it said the run was suspended,
+  though with no journal it could never be continued.
 - Fixed: a `human.review` mock that answers with a changed copy of the value it was given
   (`mock human.review(v) = edited({ v with total: 7 })`) crashed the test with `KeyError: None`. It now works,
   and the edit is still checked against the reviewed value's type.
