@@ -1,4 +1,4 @@
-# Ganymede for VS Code
+# ganymede-flow for VS Code
 
 Syntax highlighting plus diagnostics, hover, go to definition, outline and completion from `gmd lsp`.
 

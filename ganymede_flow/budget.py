@@ -60,7 +60,7 @@ class Limits:
 @dataclass(frozen=True)
 class Price:
     """USD per million tokens. `cache_read` and `cache_write` price input read from or written to a provider's
-    prompt cache; Ganymede asks a provider to cache only for models that have both (or no price at all)."""
+    prompt cache; ganymede-flow asks a provider to cache only for models that have both (or no price at all)."""
     input: Decimal
     output: Decimal
     cache_read: Optional[Decimal] = None

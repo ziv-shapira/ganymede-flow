@@ -8,7 +8,7 @@ A minimal client for the Model Context Protocol (JSON-RPC 2.0), using only the s
                   answered with JSON or a short event stream; `Mcp-Session-Id` is kept and sent back
 
 McpHub starts a server at its first call in a run and stops every server when the run ends or suspends, so no
-state is shared between runs. Ganymede cannot sandbox a server: the checker proves a tool's `needs` against its
+state is shared between runs. ganymede-flow cannot sandbox a server: the checker proves a tool's `needs` against its
 callers before the run (and warns, W008), and the server is trusted with whatever access it has.
 
 Results: an `isError` result, or a JSON-RPC error, is a tool error (`try` catches it as `tool_error`). Otherwise,

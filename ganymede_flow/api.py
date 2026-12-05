@@ -1,4 +1,4 @@
-"""Use Ganymede from Python, without the command line.
+"""Use ganymede-flow from Python, without the command line.
 
     import ganymede_flow
 
@@ -114,7 +114,7 @@ class RunResult:
 
 
 class Project:
-    """A Ganymede project (a folder with .gmd files and usually a ganymede.toml) or a single .gmd file.
+    """A ganymede-flow project (a folder with .gmd files and usually a ganymede.toml) or a single .gmd file.
 
     Model access, in order: `provider` (any object with the provider interface), `mock` (a dict or the path of
     a JSON script, as for --mock), `api_key`, else the ANTHROPIC_API_KEY environment variable.

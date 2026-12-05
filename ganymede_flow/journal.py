@@ -354,7 +354,7 @@ class Journal:
     def refuse_unsealed(self, run_id: str) -> None:
         """With a key, a run is resumed only when everything in it is sealed and every replay hash is keyed.
 
-        A plain value cannot show whether it was written by Ganymede or put there later by someone who can write
+        A plain value cannot show whether it was written by ganymede-flow or put there later by someone who can write
         the file, and a resume would replay it as genuine. Runs from before the key was set are sealed with
         `gmd journal encrypt`, after which they resume again. Without a key there is nothing to check."""
         if self.sealer is None:

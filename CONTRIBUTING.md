@@ -1,4 +1,4 @@
-# Contributing to Ganymede
+# Contributing to ganymede-flow
 
 Thanks for helping. Bug reports, fixes, docs and new examples are all welcome.
 
@@ -73,7 +73,7 @@ own as a library.
 
 ## Making a change
 
-- **Keep the PRD true.** [prd/PRD.md](prd/PRD.md) is the source of truth for what Ganymede does and does not
+- **Keep the PRD true.** [prd/PRD.md](prd/PRD.md) is the source of truth for what ganymede-flow does and does not
   do. A change that adds, removes or changes a requirement updates it in the same pull request.
 - **Keep the docs and the code in step.** Several tests compare them: every diagnostic code and keyword must
   appear in [docs/language.md](docs/language.md), and the public Python and HTTP interfaces must match
@@ -85,7 +85,7 @@ own as a library.
   a new format number and a migration, with a test that upgrades a real old file.
 - **Add tests** for what you fix or add, next to the existing ones for that area.
 - **Add a line to [CHANGELOG.md](CHANGELOG.md)** under the `unreleased` section, written for people who use
-  Ganymede.
+  ganymede-flow.
 
 ## Pull requests
 

@@ -1,6 +1,6 @@
 """JournaledEffects: wraps LiveEffects so every effect is recorded, and replayed on resume.
 
-The only source of nondeterminism in a Ganymede program is an effect (agent call, tool call,
+The only source of nondeterminism in a ganymede-flow program is an effect (agent call, tool call,
 human decision). The interpreter is deterministic, so re-running a flow from the top and
 answering each effect from the journal reproduces the exact same state: that is how a run
 resumes after a crash, a restart, or days of waiting for a human.

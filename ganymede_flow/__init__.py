@@ -1,4 +1,4 @@
-"""Ganymede: typed agent workflows in a small language of their own, with declared capabilities, budgets, and runs that
+"""ganymede-flow: typed agent workflows in a small language of their own, with declared capabilities, budgets, and runs that
 pause and resume.
 
     import ganymede_flow

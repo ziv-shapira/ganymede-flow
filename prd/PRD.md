@@ -1,15 +1,15 @@
-# Ganymede — Product Requirements Document
+# ganymede-flow — Product Requirements Document
 
 | | |
 |---|---|
-| **Status** | Living document — source of truth for *what* Ganymede is and *why* |
+| **Status** | Living document — source of truth for *what* ganymede-flow is and *why* |
 | **Current release** | 1.0.0 (2026-12-05) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
 | **Last updated** | 2026-12-04 |
 
 ## How to use this document
 
-This PRD is the single source of truth for Ganymede's product scope: the problem, the users, the
+This PRD is the single source of truth for ganymede-flow's product scope: the problem, the users, the
 requirements, the guarantees and what is deliberately out of scope. Detailed *specifications* live in the
 reference docs and are authoritative for their own detail:
 
@@ -55,7 +55,7 @@ checked by any tool.
 
 **Typed agent workflows you can put into production.**
 
-Ganymede is a small, purpose-built language (`.gmd`) and runtime in which these properties are *checked by
+ganymede-flow is a small, purpose-built language (`.gmd`) and runtime in which these properties are *checked by
 the tool*, not left to discipline:
 
 - agents have typed signatures and their answers are validated,
@@ -179,9 +179,9 @@ the tool*, not left to discipline:
 | R-AGT-3 | Agents may call declared tools (`tools [...]`) within their `uses` authority. | Shipped 0.8.0 |
 | R-AGT-4 | Mock mode: replay a recorded model script (`--mock mock.json`) so flows run with no API key. | Shipped 0.8.0 |
 | R-AGT-5 | `memory N` on an agent: every call of it in a run continues one conversation that holds its last N questions and final answers. Resume rebuilds it from replayed steps, with no journal format change. `memory` is a keyword; N ≥ 1 (E085); a memory agent cannot be called inside `par` or `par for` (E084). | Shipped 0.11.0 |
-| R-AGT-6 | `with { max_tokens, rounds, retries, temperature, thinking, system }` on an agent sets how its model calls are made; a key left out takes the `[run]` value. Budgets' pre-call check and `gmd estimate` use the agent's own `max_tokens`, `rounds` and `retries`. `system` is sent before Ganymede's own instructions and cannot interpolate (E088). `thinking` needs `max_tokens` above it in the same `with` and excludes `temperature` (E087). A custom provider is passed `temperature`, `thinking` and `cache` only if its `complete()` accepts them; a setting it cannot take is a provider error. | Shipped 0.15.0 |
+| R-AGT-6 | `with { max_tokens, rounds, retries, temperature, thinking, system }` on an agent sets how its model calls are made; a key left out takes the `[run]` value. Budgets' pre-call check and `gmd estimate` use the agent's own `max_tokens`, `rounds` and `retries`. `system` is sent before ganymede-flow's own instructions and cannot interpolate (E088). `thinking` needs `max_tokens` above it in the same `with` and excludes `temperature` (E087). A custom provider is passed `temperature`, `thinking` and `cache` only if its `complete()` accepts them; a setting it cannot take is a provider error. | Shipped 0.15.0 |
 | R-AGT-7 | `[providers.NAME]` in `ganymede.toml` (`kind = "anthropic"` or `"openai"` for OpenAI-compatible chat completions, `key_env`, `base_url`) receives models written `NAME:model`; bare ids go to Anthropic. Keys come only from environment variables, read when a provider is first called; a missing one is a provider error, so the run stays resumable. `gmd doctor` reports each provider's key variable. | Shipped 0.15.0 |
-| R-AGT-8 | Prompt caching: Ganymede asks the provider to cache the tools, system prompt and conversation so far, for models priced with both `cache_read` and `cache_write` in `[prices]` or with no price; a model priced with only `input` and `output` is not cached. Cached input is priced with the cache prices, else as input (never lower). The pre-call budget check and `gmd estimate` price every input token at the dearer of `input` and `cache_write`. | Shipped 0.15.0 |
+| R-AGT-8 | Prompt caching: ganymede-flow asks the provider to cache the tools, system prompt and conversation so far, for models priced with both `cache_read` and `cache_write` in `[prices]` or with no price; a model priced with only `input` and `output` is not cached. Cached input is priced with the cache prices, else as input (never lower). The pre-call budget check and `gmd estimate` price every input token at the dearer of `input` and `cache_write`. | Shipped 0.15.0 |
 | R-AGT-9 | An agent's `tools [...]` may list agents and flows. The model sees each as a tool (input: its parameters); arguments are checked against them, limits included (a misfit goes back to the model as `invalid_arguments`); the result goes back as text or JSON. A callee's `uses` / `grants` must be within the agent's `uses`, scopes included (E031); reaching itself through `tools` is E066; a memory agent reachable from `par` this way is E084. What `try` would catch goes back to the model as a tool error; breaches, provider errors and capability violations stop the run. Callee spend counts toward the agent's and enclosing budgets, and `gmd estimate` adds `tools_per_round` calls of the dearest callee per model call. A callee flow may suspend for a person; the agent continues from its checkpoint. Callee steps are journaled under the tool call (`step.sub.n`) and replay by structure; a replayed agent step re-counts its callees' spend. No journal format change. | Shipped 0.15.0 |
 | R-AGT-10 | A text after a tool's, agent's or flow's return type, or after a parameter's type, describes it to a model that may call it (the tool's `description`, the parameter's JSON Schema `description`). | Shipped 0.15.0 |
 | R-AGT-11 | `memory N per thread` keeps an agent's last N questions and answers across every run started with the same thread id (printable text, 1 to 200 characters). A flow that may call such an agent, through flows and `tools` too, is refused without a thread before a run is created. A run sees the thread as it stood when it started, plus its own calls, so a resume sees the same; runs of one thread may overlap. Memory is per agent name. `per` and `thread` are keywords; E084 and E085 apply. | Shipped 0.15.0 |
@@ -397,7 +397,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 
 ### Proposal sketches
 
-P-6 to P-11 came from asking what Ganymede lacks for an expert to write agentic flows in it rather than in
+P-6 to P-11 came from asking what ganymede-flow lacks for an expert to write agentic flows in it rather than in
 Python or LangGraph, and covered the patterns that could not be written. All six are built: see their decisions
 below. P-12 followed P-8 and is built too, and so are the smaller gaps listed after them (namespaced imports,
 image and document inputs, streaming, OpenTelemetry, a PostgreSQL journal). A new sketch keeps the existing guarantees: the checker still
@@ -773,7 +773,7 @@ Taken while building:
   stays `max_tokens`. `thinking` must therefore come with a `max_tokens` above it in the same `with`, rather
   than raising the output allowance silently; and it excludes `temperature`, which thinking models refuse.
 - **`system` cannot interpolate** (E088), so it is the same on every call and can be cached. It goes before
-  Ganymede's own instructions.
+  ganymede-flow's own instructions.
 - **Caching only where its cost is known exactly.** A cache write costs more than plain input, so pricing it as
   input (the sketch's idea) would undercount, against R-BUD-4. Instead a model is cached only when it has both
   cache prices, or no price at all (cost then is not tracked); one priced with only `input` and `output` is not
@@ -800,7 +800,7 @@ Taken while building:
   value goes picks one; otherwise E074. Rejected: always writing the type (`Ticket { ... }`).
 - **A variant with a payload cannot share its name with a tool, agent or flow (E003)**, so `name(x)` is
   never ambiguous. This, and making `with` a keyword, could reject a program that checked clean before. As
-  in 0.9.0, the break is taken in language version 1 because Ganymede has no users yet, and is noted in the
+  in 0.9.0, the break is taken in language version 1 because ganymede-flow has no users yet, and is noted in the
   CHANGELOG.
 - **The copy form `{ r with field: value }` ships with literals**, rather than later.
 - **Records conform to the type they go into at run time.** Building literals showed that a record value
@@ -871,7 +871,7 @@ Taken while building:
 ### Decisions taken for P-1 and P-2 (retired; now R-LANG-10 to R-LANG-13, R-CHK-6, R-RUN-7, R-SRV-7, R-PY-5)
 
 - **Added to language version 1, not a new version.** `and`, `or`, `not` and `try` become keywords, which
-  could reject a program using them as names. That would normally need a new version (R-LANG-8), but Ganymede
+  could reject a program using them as names. That would normally need a new version (R-LANG-8), but ganymede-flow
   has no users yet, so the break is taken now and noted in the CHANGELOG instead.
 - **Word operators** (`and`, `or`, `not`), not `&&`, `||`, `!`, as first proposed; plus `( )` for grouping,
   which the operators need.

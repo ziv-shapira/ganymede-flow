@@ -933,7 +933,7 @@ def cmd_lsp(args) -> int:
 
 # ---------------------------------------------------------------- main
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="gmd", description="Ganymede: typed agent workflows that can pause and resume.")
+    ap = argparse.ArgumentParser(prog="gmd", description="ganymede-flow: typed agent workflows that can pause and resume.")
     ap.add_argument("--version", action="version", version=VERSION_LINE)
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="command")
 

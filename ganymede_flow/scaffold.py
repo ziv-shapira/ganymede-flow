@@ -12,7 +12,7 @@ class ScaffoldError(Exception):
 
 MANIFEST = '''[project]
 name = @NAME@
-language = "@LANGUAGE@"             # the Ganymede language version these .gmd files are written in
+language = "@LANGUAGE@"             # the ganymede-flow language version these .gmd files are written in
 
 [run]
 journal = ".ganymede/journal.db"
@@ -31,7 +31,7 @@ fast = "claude-haiku-5-5"
 large = "claude-opus-5-5"
 
 # Budgets that limit `cost` need a price per model: USD per million tokens, from your provider's pricing
-# page. Ganymede never guesses prices. (Budgets on calls, tokens and time need nothing here.)
+# page. ganymede-flow never guesses prices. (Budgets on calls, tokens and time need nothing here.)
 # [prices."claude-sonnet-5-5"]
 # input = 0.0
 # output = 0.0
@@ -85,7 +85,7 @@ MOCK = {
 
 README = '''# @NAME@
 
-A Ganymede project. Agents have typed signatures, control flow is ordinary code, and every run is journaled
+A ganymede-flow project. Agents have typed signatures, control flow is ordinary code, and every run is journaled
 so it can pause for a human and resume later.
 
 ## Try it

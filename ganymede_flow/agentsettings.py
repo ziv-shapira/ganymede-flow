@@ -27,7 +27,7 @@ class AgentSettings:
     retries: Optional[int] = None       # invalid answers retried before the call fails
     temperature: Optional[float] = None
     thinking: Optional[int] = None      # tokens of extended thinking per model call, within max_tokens
-    system: Optional[str] = None        # a fixed system prompt, before Ganymede's own instructions
+    system: Optional[str] = None        # a fixed system prompt, before ganymede-flow's own instructions
 
 
 def _tokens(text: str) -> int:

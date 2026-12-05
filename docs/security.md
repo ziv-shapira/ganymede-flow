@@ -1,6 +1,6 @@
 # Security model and review
 
-What Ganymede protects, what it does not, and what the last review found. Read this before running
+What ganymede-flow protects, what it does not, and what the last review found. Read this before running
 `gmd serve` anywhere other people can reach, or running tools you did not write.
 
 ## What is protected, and from what
@@ -86,7 +86,7 @@ what it says. But each is a place where a stronger guarantee could be wrongly as
 10. **Images and documents are read by the engine, not by a tool.** An agent given an `Image` or `Document`
     with a `path` reads that file itself, so the agent must hold `fs.read` for it (a scoped grant must cover the
     path, and a symbolic link that leads outside the scope is refused). The file's bytes then go to the model
-    provider, as a prompt's text does. A `url` is passed to the provider, which fetches it: Ganymede does not
+    provider, as a prompt's text does. A `url` is passed to the provider, which fetches it: ganymede-flow does not
     check the host, since no request is made from your machine.
 11. **The event stream shows what the model writes.** `GET /runs/{run_id}/stream` sends each agent's text as it
     is generated, before it is checked, so it needs the admin token; the approver token cannot open it.

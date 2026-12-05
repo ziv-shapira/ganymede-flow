@@ -1,4 +1,4 @@
-# The Ganymede language, version 1
+# The ganymede-flow language, version 1
 
 This is the reference for `.gmd` files: what you can write, what the checker enforces, what happens at run
 time, and every diagnostic code. The grammar itself is
@@ -243,7 +243,7 @@ tool http.get(url: Text) -> Text
 #### MCP tools
 
 A tool may run on a [Model Context Protocol](https://modelcontextprotocol.io) server. Declare the server in
-`ganymede.toml`, and each tool you use from it in a `.gmd` file, with Ganymede types:
+`ganymede.toml`, and each tool you use from it in a `.gmd` file, with ganymede-flow types:
 
 ```toml
 [mcp.github]                                # a local server, spoken to over stdio
@@ -272,7 +272,7 @@ tool search_issues(query: Text, repo: Text?) -> [Issue] "Searches GitHub issues.
   protocol error is a tool error: `try` catches it as `tool_error`.
 - Everything else works as for other tools: capability checks for callers, agents' `tools`, `idempotent`,
   `approval`, journaling and replay, `mock` and `real` in tests.
-- **A server runs outside the sandbox.** Ganymede cannot see inside another program, so a tool's `needs` are
+- **A server runs outside the sandbox.** ganymede-flow cannot see inside another program, so a tool's `needs` are
   checked before the run (callers must hold them) but not enforced while it runs; the checker says so once per
   server (W008). The server has whatever access its process, token or settings give it: keep those narrow. A
   local server starts with a clean environment (the variables in `env`, beside `PATH` and the like), in the
@@ -477,14 +477,14 @@ takes the value under `[run]` in `ganymede.toml`, or the built-in default.
 | `retries` | a whole number ≥ 0 | `[run] max_retries` (2) | Invalid answers retried before the call fails. |
 | `temperature` | `0.0` to `1.0` | the provider's | Sampling temperature. |
 | `thinking` | tokens, `8k` | off | Extended thinking per model call, on models that support it. Needs `max_tokens` in the same `with`, above it, and cannot be combined with `temperature`. |
-| `system` | text | none | A system prompt, sent before Ganymede's own instructions (the answer's JSON Schema). It cannot insert `{name}` (E088): it is the same on every call, which is what lets it be cached. |
+| `system` | text | none | A system prompt, sent before ganymede-flow's own instructions (the answer's JSON Schema). It cannot insert `{name}` (E088): it is the same on every call, which is what lets it be cached. |
 
 - An unknown key, or a key given twice, is E086. A value of the wrong kind, out of range, or in conflict with
   another (`thinking` without `max_tokens` above it, or with `temperature`) is E087.
 - `gmd estimate` and budget checks use the agent's own `max_tokens`, `rounds` and `retries`.
 - A provider that does not take a setting fails the call with a provider error, which `try` does not catch and
   which leaves the run resumable (the OpenAI-compatible provider does not take `thinking`).
-- **Prompt caching.** Ganymede asks the provider to cache the stable start of each request: the tools and
+- **Prompt caching.** ganymede-flow asks the provider to cache the stable start of each request: the tools and
   system prompt, and the conversation so far, which later rounds of a call and later calls of a `memory` agent
   reuse. It does so for a model priced with `cache_read` and `cache_write` in `[prices]`, or with no price at all.
   A model priced with only `input` and `output` is not cached, so a cache write, which costs more than plain
@@ -632,7 +632,7 @@ of the same level group left to right. So `not x < 3 and ok` means `(not (x < 3)
 
 ## Types
 
-Ganymede checks types as **sets of possible variants**. A value of type `routine | urgent` is one of those two;
+ganymede-flow checks types as **sets of possible variants**. A value of type `routine | urgent` is one of those two;
 `Text` is the set `{Text}`.
 
 - **Primitives**: `Text`, `Int`, `Float`, `Bool`, `Unit`. `Int` and `Float` are separate: write `2.0` where a
@@ -786,7 +786,7 @@ type Ticket = {
   `type Tag = Text max 20`, then `[Tag]` or `rejected(Tag)`. An alias with a limit of its own keeps both:
   with `type Tiny = Tag max 5`, both limits hold.
 - **Regexes** are a subset that JSON Schema and Python read the same way, because the model sees the pattern
-  and Ganymede checks answers with Python. Not allowed (E079): inline flags like `(?i)`, named groups,
+  and ganymede-flow checks answers with Python. Not allowed (E079): inline flags like `(?i)`, named groups,
   lookbehind, atomic groups and possessive quantifiers, `{,n}` (write `{0,n}`), `[]`, and escapes only one
   side knows, such as `\A`, `\Z` or `\p{L}`. As in JSON Schema, `\d` and `\w` are ASCII and `$` is the very end
   of the text.

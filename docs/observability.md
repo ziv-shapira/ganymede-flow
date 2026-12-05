@@ -1,6 +1,6 @@
 # Traces with OpenTelemetry
 
-Ganymede can send a trace of every run to an [OpenTelemetry](https://opentelemetry.io/) collector, so runs show
+ganymede-flow can send a trace of every run to an [OpenTelemetry](https://opentelemetry.io/) collector, so runs show
 up next to the rest of your system in Jaeger, Grafana Tempo, Honeycomb, Datadog or any other tool that accepts
 OTLP. Nothing needs installing: the traces are sent as OTLP over HTTP (JSON) with Python's standard library.
 

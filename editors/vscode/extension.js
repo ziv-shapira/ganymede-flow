@@ -8,7 +8,7 @@ function activate(context) {
   const [command, ...args] = vscode.workspace.getConfiguration('ganymede').get('server.command') || ['gmd', 'lsp'];
   client = new LanguageClient(
     'ganymede',
-    'Ganymede',
+    'ganymede-flow',
     { run: { command, args }, debug: { command, args } },
     { documentSelector: [{ scheme: 'file', language: 'ganymede' }] }
   );

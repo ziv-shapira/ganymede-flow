@@ -1,7 +1,7 @@
 # Changelog
 
 Every release of `ganymede-flow`, `ganymede-flow-cli` and the VS Code extension, which share one version number.
-The newest is first. A release's section becomes its GitHub release notes, so write for people who use Ganymede.
+The newest is first. A release's section becomes its GitHub release notes, so write for people who use ganymede-flow.
 
 Each section says when one of the stable interfaces changes:
 
@@ -35,6 +35,9 @@ changed:
 
 ### What's new
 
+- The product is now called ganymede-flow everywhere: in `gmd` messages and diagnostics, `gmd init` scaffolds,
+  the docs, the VS Code extension's name and the PyPI package descriptions. Package names, the `gmd` command,
+  `.gmd` files and the `X-Ganymede-*` HTTP headers are unchanged.
 - The README now opens with the problems ganymede-flow solves and who it is for, and a new "Why a new
   language?" section compares it with plain Python, LangGraph, Temporal and BAML, including when each of those
   is the better choice.

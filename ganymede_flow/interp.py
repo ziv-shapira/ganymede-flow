@@ -1,4 +1,4 @@
-"""Tree-walking interpreter for checked Ganymede programs.
+"""Tree-walking interpreter for checked ganymede-flow programs.
 
 It only does control flow and data. Anything with side effects or nondeterminism
 (agents, tools, human approval) is delegated to an `Effects` object.
@@ -572,7 +572,7 @@ class Interpreter:
 
     @staticmethod
     def text_of(v) -> str:
-        """`text.of`: `true`/`false` as Ganymede writes them, numbers as JSON does (`2`, `1.5`), a variant by name."""
+        """`text.of`: `true`/`false` as ganymede-flow writes them, numbers as JSON does (`2`, `1.5`), a variant by name."""
         if isinstance(v, bool):
             return "true" if v else "false"
         if isinstance(v, Variant):

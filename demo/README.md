@@ -1,6 +1,6 @@
 # demo
 
-A Ganymede project. Agents have typed signatures, control flow is ordinary code, and every run is journaled
+A ganymede-flow project. Agents have typed signatures, control flow is ordinary code, and every run is journaled
 so it can pause for a human and resume later.
 
 ## Try it

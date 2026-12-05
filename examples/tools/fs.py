@@ -1,4 +1,4 @@
-"""Host tools for the examples. Ganymede runs them in a sandboxed Python worker process, limited to what each
+"""Host tools for the examples. ganymede-flow runs them in a sandboxed Python worker process, limited to what each
 tool declares and the calling agent holds (set `mode = "inprocess"` under [host] only to debug a tool)."""
 from pathlib import Path
 

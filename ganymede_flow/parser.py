@@ -1,4 +1,4 @@
-"""Parse Ganymede source into AST nodes using Lark.
+"""Parse ganymede-flow source into AST nodes using Lark.
 
 Lark gives us a generic Tree; the functions below convert it into the dataclasses
 in nodes.py so the checker never depends on Lark.
@@ -401,7 +401,7 @@ _ARITH = {"add": "+", "sub": "-", "mul": "*", "div": "/", "mod": "%"}
 
 # ---------- entry point ----------
 def parse(source: str) -> N.Program:
-    """Parse Ganymede `source` into a Program."""
+    """Parse ganymede-flow `source` into a Program."""
     parser = _get_parser()
     try:
         tree = parser.parse(source)
