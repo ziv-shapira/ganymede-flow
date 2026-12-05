@@ -10,3 +10,4 @@ node_modules/
 /Claude outputs
 /playground/_site
 /qikly-suite-score
+.claude/
