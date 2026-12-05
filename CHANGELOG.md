@@ -13,6 +13,24 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## unreleased
+
+- The README now opens with the problems ganymede-flow solves and who it is for, and a new "Why a new
+  language?" section compares it with plain Python, LangGraph, Temporal and BAML, including when each of those
+  is the better choice.
+- **A playground in your browser**: check, test and run the example flows with nothing installed and no API
+  key, at <https://ziv-shapira.github.io/ganymede-flow/>. Runs use the example's mock answers, approvals are
+  approved for you, and a run waiting for an answer or an event can be continued from the page.
+- **Four example projects** in [examples/](examples/), each with a README and tests: a pull-request reviewer, a
+  research brief from one trusted site, a refund desk where a person approves every refund, and invoice intake
+  that waits a week for payment.
+- The README now opens with a short recording of `gmd check`, `estimate`, `run` and `resume`.
+- Fixed: a `human.review` mock that answers with a changed copy of the value it was given
+  (`mock human.review(v) = edited({ v with total: 7 })`) crashed the test with `KeyError: None`. It now works,
+  and the edit is still checked against the reviewed value's type.
+- Fixed: an agent with an `Image` or `Document` parameter got a least-privilege warning (W001) for the `fs.read`
+  it needs to read those files.
+
 ## 0.15.0 - 2026-12-04
 
 Ganymede's biggest release so far: memory and state that last across runs, flows that wait for answers, events
