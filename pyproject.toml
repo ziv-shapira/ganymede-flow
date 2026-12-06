@@ -39,7 +39,7 @@ encrypt = ["cryptography>=42"]        # journal encryption (GANYMEDE_JOURNAL_KEY
 postgres = ["psycopg[binary]>=3.1"]   # a journal in PostgreSQL (journal = "postgresql://..."); see docs/journal.md
 
 [tool.setuptools]
-packages = ["ganymede_flow", "ganymede_flow.host"]
+packages = ["ganymede_flow", "ganymede_flow.checker", "ganymede_flow.host"]
 
 [tool.setuptools.package-data]
 ganymede_flow = ["*.lark"]

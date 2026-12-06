@@ -42,4 +42,4 @@ test = ["pytest"]
 gmd = "ganymede_flow_cli.cli:main"
 
 [tool.setuptools]
-packages = ["ganymede_flow_cli"]
+packages = ["ganymede_flow_cli", "ganymede_flow_cli.commands"]
