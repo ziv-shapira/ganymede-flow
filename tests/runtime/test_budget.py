@@ -7,14 +7,15 @@ import os
 import sqlite3
 import sys
 import tempfile
+from dataclasses import FrozenInstanceError
 from decimal import Decimal
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 
 from ganymede_flow import nodes as N  # noqa: E402
-from ganymede_flow.budget import (BudgetMeter, Limits, Price, fmt_cost, fmt_time, parse_budget,  # noqa: E402
-                             strict_limits)
+from ganymede_flow.budget import (BudgetMeter, Limits, Price, cost_micro, estimate_input_tokens,  # noqa: E402
+                             fmt_cost, fmt_time, fmt_value, parse_budget, strict_limits, wait_seconds)
 from ganymede_flow.checker import Checker  # noqa: E402
 from ganymede_flow.errors import BudgetConfigError, BudgetExceeded  # noqa: E402
 from ganymede_flow.journal import Journal  # noqa: E402
@@ -86,6 +87,75 @@ def test_budget_values_parse_to_base_units():
 def test_formatting():
     assert fmt_cost(123456) == "$0.1235" and fmt_cost(None) == "n/a"
     assert [fmt_time(x) for x in (500, 1500, 90_000, 300_000, 3_900_000)] == ["500ms", "1.5s", "1m30s", "5m", "1h05m"]
+    # the boundary at 60s, and a whole number vs. a fraction both under and at 10s
+    assert [fmt_time(x) for x in (5000, 15700, 60_000)] == ["5s", "16s", "1m"]
+
+
+def test_fmt_value_dispatches_by_dimension():
+    assert fmt_value("cost", 1_000_000) == "$1.0000"
+    assert fmt_value("time", 90_000) == "1m30s"
+    assert fmt_value("calls", 5) == "5"
+    assert fmt_value("tokens", 1234) == "1,234"
+
+
+def test_wait_seconds_converts_each_unit_exactly_and_tolerates_surrounding_space():
+    assert wait_seconds(" 30s ") == 30
+    assert wait_seconds("2min") == 120
+    assert wait_seconds("1h") == 3600
+    assert wait_seconds("1d") == 86400
+    try:
+        wait_seconds("0s")
+    except ValueError as e:
+        assert "longer than zero" in str(e)
+    else:
+        raise AssertionError("expected ValueError for a zero-length wait")
+
+
+def test_time_and_tokens_budgets_reject_trailing_garbage_after_a_valid_prefix():
+    lim, errs = parse_budget({"time": "2h"})
+    assert errs == [] and lim.time_ms == 7_200_000
+    _, errs = parse_budget({"time": "5minX", "tokens": "60kX"})
+    assert [k for k, _ in errs] == ["time", "tokens"]
+
+
+def test_cost_budget_parses_whole_dollars_exactly():
+    lim, errs = parse_budget({"cost": "$1"})
+    assert errs == [] and lim.cost == 1_000_000
+
+
+def test_budget_rejects_a_negative_calls_count_and_an_unparseable_key():
+    _, errs = parse_budget({"calls": "-5"})
+    assert [k for k, _ in errs] == ["calls"] and "whole number" in errs[0][1]
+    _, errs = parse_budget({"speed": "fast"})
+    assert [k for k, _ in errs] == ["speed"] and "unknown budget key" in errs[0][1]
+
+
+def test_limits_is_frozen():
+    lim = Limits(calls=1)
+    try:
+        lim.calls = 2
+    except FrozenInstanceError:
+        pass
+    else:
+        raise AssertionError("Limits should be frozen: scopes share one across threads")
+
+
+def test_price_caches_needs_both_a_read_and_a_write_price():
+    assert not Price(Decimal(1), Decimal(1)).caches
+    assert not Price(Decimal(1), Decimal(1), cache_read=Decimal("0.1")).caches
+    assert not Price(Decimal(1), Decimal(1), cache_write=Decimal("2")).caches
+    assert Price(Decimal(1), Decimal(1), Decimal("0.1"), Decimal("2")).caches
+
+
+def test_cost_micro_defaults_to_no_cache_and_never_charges_for_more_cache_than_input():
+    p = Price(Decimal(1), Decimal(1), Decimal("0.1"), Decimal("2"))
+    assert cost_micro(p, 1000, 10) == cost_micro(p, 1000, 10, cache_read=0, cache_write=0)
+    # cache_read + cache_write (15) claims more than the 10 input tokens there are: the plain part floors at 0
+    assert cost_micro(p, 10, 0, cache_read=10, cache_write=5) == 11
+
+
+def test_estimate_input_tokens_is_the_system_and_json_length_over_three():
+    assert estimate_input_tokens("x" * 30, []) == 11          # ceil((30 + len("[]")) / 3)
 
 
 def test_checker_reports_bad_budget_values_and_recursive_flows():
@@ -112,6 +182,33 @@ def test_meter_checks_outermost_scope_first_and_shares_spend_across_scopes():
                 assert e.label == "outer" and e.depth == 0 and e.dimension == "calls"
             else:
                 raise AssertionError("expected the outer scope to trip")
+
+
+def test_record_defaults_to_zero_duration_and_add_time_only_adds_time():
+    m = BudgetMeter({"m": Price(Decimal(1), Decimal(1))})
+    with m.scope("s", Limits()) as sc:
+        m.record("m", 10, 10)                         # no ms given: time_ms must stay 0
+        assert sc.time_ms == 0
+        m.add_time(250)
+        assert (sc.calls, sc.tokens, sc.cost, sc.time_ms) == (1, 20, 20, 250)
+
+
+def test_preflight_allows_a_call_that_lands_exactly_on_the_cost_limit():
+    m = BudgetMeter({"m": Price(Decimal(1), Decimal(1))})
+    with m.scope("s", Limits(cost=10)):
+        m.preflight("m", 10, 0)            # worst case is exactly 10: at the limit, not over it
+
+
+def test_check_after_catches_a_breach_that_preflight_could_not_predict():
+    m = BudgetMeter()
+    with m.scope("s", Limits(time_ms=100)):
+        m.add_time(150)                     # a tool's wall-clock time: no preflight estimate exists for it
+        try:
+            m.check_after()
+        except BudgetExceeded as e:
+            assert e.dimension == "time"
+        else:
+            raise AssertionError("expected check_after to catch the time breach")
 
 
 def test_meter_cost_needs_a_price_and_tokens_count_the_worst_case_output():
