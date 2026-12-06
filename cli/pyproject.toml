@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ganymede-flow-cli"
-version = "1.0.1"
+version = "1.0.2"
 description = "The gmd command line, HTTP server and language server for ganymede-flow agent workflows."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]      # copies of the repo's: a package can only ship files inside it
 requires-python = ">=3.12"
 # Released together with the engine from the same repo; it uses engine internals, so pin the version.
-dependencies = ["ganymede-flow==1.0.1"]
+dependencies = ["ganymede-flow==1.0.2"]
 authors = [{ name = "The ganymede-flow contributors" }]
 keywords = ["agents", "llm", "workflow", "cli", "language-server", "human-in-the-loop"]
 classifiers = [

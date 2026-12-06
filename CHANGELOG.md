@@ -13,6 +13,18 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 1.0.2 - 2026-12-06
+
+A maintenance release: nothing changes in how ganymede-flow behaves, so there is no need to hurry to upgrade.
+Still language version 1 and journal format 4; the Python API and the HTTP API are unchanged.
+
+- New tests closing gaps a mutation-testing pass found: budget enforcement at the exact cost limit, a breach
+  caught after a tool call that no pre-call estimate could predict, `wait_seconds`'s unit conversion and its
+  zero-length guard, and the `gmd doctor` checks for Node.js and the Postgres journal's waiting-run count.
+- Internal reorganization only, with no change to any documented behavior: the engine's checker and the `gmd`
+  CLI were each split from one large file into a package of smaller modules, and the test suite into themed
+  folders.
+
 ## 1.0.1 - 2026-12-05
 
 A maintenance release: nothing changes in how ganymede-flow behaves, so there is no need to hurry to upgrade.

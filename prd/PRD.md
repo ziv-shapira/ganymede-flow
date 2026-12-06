@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | **Status** | Living document — source of truth for *what* ganymede-flow is and *why* |
-| **Current release** | 1.0.1 (2026-12-05) |
+| **Current release** | 1.0.2 (2026-12-06) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
-| **Last updated** | 2026-12-05 |
+| **Last updated** | 2026-12-06 |
 
 ## How to use this document
 
@@ -1008,3 +1008,4 @@ Taken while building:
 | 2026-12-05 | Added §5.11 Trying it out: the example gallery (R-TRY-1), the browser playground (R-TRY-2) and the README recording (R-TRY-3), Built, toward G6. |
 | 2026-12-05 | Released 1.0.0: R-LANG-37 and R-TRY-1 to R-TRY-3 marked Shipped 1.0.0; current release updated. From 1.0 the Python API only grows until 2.0 (NFR-3, python-api.md). |
 | 2026-12-05 | Released 1.0.1, a maintenance release with no requirement changes: current release updated. |
+| 2026-12-06 | Released 1.0.2, a maintenance release with no requirement changes: current release updated. |
