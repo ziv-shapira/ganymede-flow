@@ -142,7 +142,7 @@ jobs:
           python -m pip install -e ".[encrypt,postgres]" -e cli pytest
 
       - name: Run the PostgreSQL journal tests
-        run: python -m pytest -ra tests/test_journal_postgres.py
+        run: python -m pytest -ra tests/journal/test_journal_postgres.py
 
       - name: Run gmd end to end on a PostgreSQL journal
         env:

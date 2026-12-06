@@ -198,7 +198,7 @@ For whoever changes `ganymede_flow/journal.py`:
    differently), the migration marks unfinished runs as not resumable, with a message saying why, rather than
    letting them replay wrongly.
 3. **Test the upgrade from a real old file.** When you add format `n`, add a test to
-   `tests/test_journal_format.py` that builds a format `n-1` journal from that format's schema, with runs in it,
+   `tests/journal/test_journal_format.py` that builds a format `n-1` journal from that format's schema, with runs in it,
    and checks they survive the upgrade (format 1 to 2 is tested this way). The upgrade machinery itself is
    also tested with a stand-in for the format after the current one.
 4. **Mention format changes in the release notes**, since an upgraded file cannot be opened by an older `gmd`.

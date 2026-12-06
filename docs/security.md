@@ -105,7 +105,7 @@ Scope: what changed since the last review:
 
 It also took a second look at the Python worker's audit hook. Each finding was reproduced against the real code
 before being reported. Findings are numbered on from the last review. All were fixed in 0.14.0. Each fix has a
-regression test in `tests/test_security_review_2026_12_03.py`, and the Unix-only ones run in CI on Linux.
+regression test in `tests/security/test_security_review_2026_12_03.py`, and the Unix-only ones run in CI on Linux.
 
 | # | Finding | Severity | Status |
 |---|---|---|---|
@@ -118,12 +118,12 @@ regression test in `tests/test_security_review_2026_12_03.py`, and the Unix-only
 | 16 | Limit 6 lists what stays readable in an encrypted journal (run ids, flow names, statuses and times), but step names, tool and agent names, file paths, token counts and costs stay readable too. | Low | **Fixed in 0.14.0**: limit 6 lists everything that stays readable. |
 
 Also in 0.14.0, four limits narrowed:
-- **Limit 3.** `shell` can be scoped to named programs (`tests/test_shell_scope.py`).
+- **Limit 3.** `shell` can be scoped to named programs (`tests/security/test_shell_scope.py`).
 - **Limit 5.** Body-signed webhooks now run each body once, whatever delivery id comes with it
-  (`tests/test_serve.py`).
+  (`tests/cli/test_serve.py`).
 - **Limit 7.** The approver token now sees only what it needs to decide on a run waiting for it
-  (`tests/test_serve.py`).
-- **Limit 8.** A generated admin token goes to a file, not to stderr (`tests/test_security.py`).
+  (`tests/cli/test_serve.py`).
+- **Limit 8.** A generated admin token goes to a file, not to stderr (`tests/security/test_security.py`).
 
 Checked and found sound:
 - A made-up kind adds only its mapped grants, and a broader `fs` or `net` held by the caller never widens them.
@@ -143,7 +143,7 @@ Scope:
 - the tool sandbox: `sandbox.py`, the Python and Node workers, and how workers are started
 
 Each suspected hole was tried against the real code before being reported. Each fixed one has a regression
-test in `tests/test_security.py`.
+test in `tests/security/test_security.py`.
 
 | # | Finding | Severity | Status |
 |---|---|---|---|
@@ -154,11 +154,11 @@ test in `tests/test_security.py`.
 | 5 | With `--no-auth`, DNS rebinding let a web page read the API (runs, results), because the `Host` header was not checked. | High | **Fixed**: without tokens, the `Host` header must be loopback. |
 | 6 | The server set no socket timeout, so a client that connected and sent nothing held a thread forever. Enough of them would exhaust the server. | Medium | **Fixed**: 30-second timeout. Fixing it exposed a crash in logging a request that timed out before its first line, which is fixed too. |
 | 7 | Signed webhooks could be replayed: the signature covered the body only, and the redelivery headers that deduplicate runs are not signed. | Medium | **Fixed**: hooks now sign `"<timestamp>." + body` by default. Timestamps must be within 5 minutes, and the signature is the idempotency key. A GitHub-compatible `signature = "body"` mode remains (limit 5); since 0.14.0 it runs each body once. |
-| 8 | Capability kinds beyond `fs`, `net`, `shell` not enforced at run time (limit 4). | Medium | **Fixed in 0.12.0**: `[capabilities]` in `ganymede.toml` maps each kind to the `fs`, `net` and `shell` grants it gets, enforced by the workers; an unmapped kind is warning W006. Tests in `tests/test_capability_map.py`. |
-| 9 | Node cannot scope the network (limit 2). | Medium | **Fixed in 0.13.0**: the Node worker checks every connection and DNS lookup against the call's `net` grant, also on Node 22. The same release closes a gap in the Python worker, which let a scoped grant connect to any IP address typed in directly. Tests in `tests/test_net_scope.py`. |
+| 8 | Capability kinds beyond `fs`, `net`, `shell` not enforced at run time (limit 4). | Medium | **Fixed in 0.12.0**: `[capabilities]` in `ganymede.toml` maps each kind to the `fs`, `net` and `shell` grants it gets, enforced by the workers; an unmapped kind is warning W006. Tests in `tests/lang/test_capability_map.py`. |
+| 9 | Node cannot scope the network (limit 2). | Medium | **Fixed in 0.13.0**: the Node worker checks every connection and DNS lookup against the call's `net` grant, also on Node 22. The same release closes a gap in the Python worker, which let a scoped grant connect to any IP address typed in directly. Tests in `tests/security/test_net_scope.py`. |
 
 Added in 0.12.0, outside the review: journal encryption at rest (limit 6), tested in
-`tests/test_journal_encryption.py`.
+`tests/journal/test_journal_encryption.py`.
 
 Checked and found sound:
 - tokens compared with `hmac.compare_digest`

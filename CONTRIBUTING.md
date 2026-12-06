@@ -50,7 +50,7 @@ prd/                 the product requirements document (source of truth for scop
 docs/                language reference, journal format, Python API, HTTP API, security model
 docs/demo/           the README's terminal recording; `python docs/demo/record.py` makes it again
 tests/               every test, for both packages
-examples/*/          the example projects (tests/test_examples.py keeps them clean and passing)
+examples/*/          the example projects (tests/meta/test_examples.py keeps them clean and passing)
 examples/*.gmd       small .gmd programs used by the tests
 demo/                a ready-made project
 playground/          the browser playground; `python playground/build.py` builds it into playground/_site
@@ -68,7 +68,7 @@ python -m http.server -d playground/_site 8000
 When a change alters what `gmd check`, `estimate`, `run` or `resume` print for the demo project, run
 `python docs/demo/record.py` to record the README animation again.
 
-The engine never imports the CLI (`tests/test_layering.py` enforces it), so `ganymede-flow` stays usable on its
+The engine never imports the CLI (`tests/meta/test_layering.py` enforces it), so `ganymede-flow` stays usable on its
 own as a library.
 
 ## Making a change
