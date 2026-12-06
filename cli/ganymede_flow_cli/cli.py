@@ -233,6 +233,8 @@ def cmd_lsp(args) -> int:
 
 from .commands import (check, estimate_test_eval, journal_admin, new_doctor,  # noqa: E402
                        run_resume, runs_show_threads, serve_cmd, signal_cancel)
+# Kept here for anything that imported them from `cli` before the `commands` split.
+ADMIN_TOKEN_FILE, _write_admin_token = serve_cmd.ADMIN_TOKEN_FILE, serve_cmd._write_admin_token
 
 
 # ---------------------------------------------------------------- main
