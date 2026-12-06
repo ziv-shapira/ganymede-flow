@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -15,11 +16,12 @@ from pathlib import Path
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 
-from ganymede_flow import __version__, doctor, scaffold  # noqa: E402
+from ganymede_flow import __version__, doctor, journal_pg, scaffold  # noqa: E402
 from ganymede_flow_cli import cli  # noqa: E402
 from ganymede_flow import nodes as N  # noqa: E402
 from ganymede_flow.checker import Checker  # noqa: E402
 from ganymede_flow.effects import LiveEffects  # noqa: E402
+from ganymede_flow.host import HostSettings  # noqa: E402
 from ganymede_flow.journal import Journal  # noqa: E402
 from ganymede_flow.project import ManifestError, find_manifest, load_manifest  # noqa: E402
 from ganymede_flow.providers import MockProvider  # noqa: E402
@@ -275,6 +277,44 @@ def test_host_tool_check_finds_importable_and_broken_tools():
     assert bad_mod.status == "fail" and "[host] paths" in bad_mod.hint
     assert doctor.check_host_tools(mk("tests.fake_tools:nope"), [ROOT], "f.gmd")[0].status == "fail"
     assert doctor.check_host_tools(mk("m:f", lang="ts"), [ROOT], "f.gmd")[0].status == "fail"   # no such module (or no Node)
+
+
+def test_host_tool_check_needs_node_only_for_ts_and_js_tools():
+    # Force Node "missing" so the two code paths that can FAIL a tool (no Node vs. cannot import) are told apart,
+    # instead of depending on whether this machine happens to have Node installed.
+    mk = lambda target, lang="python": N.Program([N.ToolDecl("t", [P("path", "Text")], T("Text"), N.CapSpec([]),  # noqa: E731
+                                                              host_lang=lang, host_target=target)])
+    settings = HostSettings(mode="subprocess", node=None)
+    original_which = shutil.which
+    shutil.which = lambda name: None if name == "node" else original_which(name)
+    try:
+        py = doctor.check_host_tools(mk("tests.fake_tools:write"), [ROOT], "f.gmd", settings)[0]
+        assert py.status == "ok"                                  # a Python tool does not need Node
+        ts = doctor.check_host_tools(mk("m:f", lang="ts"), [ROOT], "f.gmd", settings)[0]
+        assert ts.status == "fail" and "Node.js was not found" in ts.text
+    finally:
+        shutil.which = original_which
+
+
+def test_host_mode_check_warns_only_when_inprocess():
+    warn = doctor.check_host_mode(HostSettings(mode="inprocess"))
+    assert warn.status == "warn" and "no isolation" in warn.text
+    ok = doctor.check_host_mode(HostSettings(mode="subprocess"))
+    assert ok.status == "ok" and "separate worker processes" in ok.text
+
+
+def test_postgres_journal_check_defaults_waiting_to_zero():
+    original = journal_pg.summary
+    try:
+        journal_pg.summary = lambda url: (4, [("done", 3), ("failed", 1)])
+        c = doctor.check_postgres_journal("postgresql://x/y")
+        assert c.status == "ok" and "4 run" in c.text and c.hint == ""      # no "suspended" row: nothing waits
+
+        journal_pg.summary = lambda url: (4, [("suspended", 2)])
+        c = doctor.check_postgres_journal("postgresql://x/y")
+        assert c.status == "warn" and "2 run(s) waiting for approval" in c.hint
+    finally:
+        journal_pg.summary = original
 
 
 def test_flow_file_check_summarises_a_program():
