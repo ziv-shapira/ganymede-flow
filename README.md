@@ -170,7 +170,8 @@ gmd run src/main.gmd triage "I was charged twice!"
 If the run stops at `human.approve`, answer at the console, or later with `gmd resume RUN_ID --approve`.
 
 The journal is a SQLite file by default; for several servers, put it in [PostgreSQL](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/journal.md#a-journal-in-postgresql)
-(`pip install "ganymede-flow[postgres]"`). To see runs in Jaeger, Tempo or another OpenTelemetry tool, set
+(`pip install "ganymede-flow[postgres]"`), or for a small one you can read as plain JSON, in [TinyDB](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/journal.md#where-the-journal-is-kept)
+(`pip install "ganymede-flow[tinydb]"`). To see runs in Jaeger, Tempo or another OpenTelemetry tool, set
 `OTEL_EXPORTER_OTLP_ENDPOINT` ([observability.md](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/observability.md)).
 
 ### Commands
@@ -257,7 +258,7 @@ Runs started from Python use the same checks, budgets, journal and sandbox as `g
 - [Security model](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/security.md): read it before
   exposing `gmd serve` or running tools you did not write
 - [Run journal](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/journal.md): its format, how it
-  stays compatible across upgrades, encryption, and keeping it in PostgreSQL
+  stays compatible across upgrades, encryption, and the SQLite, PostgreSQL, TinyDB and in-memory backends
 - [Streaming](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/streaming.md): a run's events and the model's text as they happen
 - [Traces](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/observability.md): sending runs to an OpenTelemetry collector
 - [Changelog](https://github.com/ziv-shapira/ganymede-flow/blob/main/CHANGELOG.md)
