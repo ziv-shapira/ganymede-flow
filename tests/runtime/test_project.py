@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 
-from ganymede_flow import __version__, doctor, journal_pg, scaffold  # noqa: E402
+from ganymede_flow import __version__, doctor, journal_tinydb, scaffold  # noqa: E402
 from ganymede_flow_cli import cli  # noqa: E402
 from ganymede_flow import nodes as N  # noqa: E402
 from ganymede_flow.checker import Checker  # noqa: E402
@@ -303,18 +303,21 @@ def test_host_mode_check_warns_only_when_inprocess():
     assert ok.status == "ok" and "separate worker processes" in ok.text
 
 
-def test_postgres_journal_check_defaults_waiting_to_zero():
-    original = journal_pg.summary
+def test_tinydb_journal_check_defaults_waiting_to_zero():
+    original = journal_tinydb.summary
     try:
-        journal_pg.summary = lambda url: (4, [("done", 3), ("failed", 1)])
-        c = doctor.check_postgres_journal("postgresql://x/y")
-        assert c.status == "ok" and "4 run" in c.text and c.hint == ""      # no "suspended" row: nothing waits
+        with tmp() as d:
+            f = Path(d) / "j.json"
+            f.write_text('{"_meta": {"1": {"key": "format", "value": 4}}}')
+            journal_tinydb.summary = lambda path: (4, [("done", 3), ("failed", 1)])
+            c = doctor.check_tinydb_journal(f"tinydb:{f}")
+            assert c.status == "ok" and "4 run" in c.text and c.hint == ""      # no "suspended" row: nothing waits
 
-        journal_pg.summary = lambda url: (4, [("suspended", 2)])
-        c = doctor.check_postgres_journal("postgresql://x/y")
-        assert c.status == "warn" and "2 run(s) waiting for approval" in c.hint
+            journal_tinydb.summary = lambda path: (4, [("suspended", 2)])
+            c = doctor.check_tinydb_journal(f"tinydb:{f}")
+            assert c.status == "warn" and "2 run(s) waiting for approval" in c.hint
     finally:
-        journal_pg.summary = original
+        journal_tinydb.summary = original
 
 
 def test_flow_file_check_summarises_a_program():
@@ -465,3 +468,14 @@ if __name__ == "__main__":
                 failed += 1
                 print("FAIL", name, "->", repr(ex))
     sys.exit(1 if failed else 0)
+
+
+def test_tool_folders_never_reach_above_the_project():
+    from ganymede_flow.project import tool_base_dirs
+    with tmp() as d:
+        root = Path(d).resolve() / "proj"
+        (root / "src").mkdir(parents=True)
+        top = tool_base_dirs(None, root / "main.gmd", root)             # a flow at the top: not the folder holding the project
+        assert root.parent not in top and top == [root, root]
+        nested = tool_base_dirs(None, root / "src" / "main.gmd", root)  # a src/ layout still finds tools in the root
+        assert nested == [root / "src", root, root]

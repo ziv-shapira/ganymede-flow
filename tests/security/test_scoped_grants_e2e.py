@@ -119,7 +119,11 @@ flow vcs(program: Text) -> Text grants [vcs.commit] {
 
 @pytest.fixture(scope="module")
 def root():
-    d = Path(tempfile.mkdtemp())
+    # The project sits in a folder of its own: the engine also scans the folder above a flow file for tool code,
+    # and that would be the whole system temp folder (slow: it took 10+ seconds per TypeScript run).
+    outer = Path(tempfile.mkdtemp())
+    d = outer / "project"
+    d.mkdir()
     (d / "ganymede.toml").write_text('[project]\nname = "e2e"\n[host]\npaths = ["."]\n'
                                      '[capabilities]\n"vcs.commit" = [\'shell("git")\']\n', encoding="utf-8")
     (d / "main.gmd").write_text(SOURCE, encoding="utf-8")
@@ -127,7 +131,7 @@ def root():
     (d / "jstools.mjs").write_text(JS_TOOLS, encoding="utf-8")
     (d / "out").mkdir()
     yield d
-    shutil.rmtree(d, ignore_errors=True)
+    shutil.rmtree(outer, ignore_errors=True)
 
 
 def run(root: Path, flow: str, *args):
