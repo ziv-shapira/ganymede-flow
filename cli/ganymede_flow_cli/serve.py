@@ -33,9 +33,10 @@ from ganymede_flow.doctor import flow_files
 from ganymede_flow.effects import NO_EDIT
 from ganymede_flow.errors import InvalidEdit
 from ganymede_flow.estimate import missing_prices
-from ganymede_flow.journal import Journal, ThreadError, check_thread_id, loads, new_run_id
+from ganymede_flow.journal import ThreadError, check_thread_id, loads, new_run_id
+from ganymede_flow.journal_store import JournalStore
 from ganymede_flow.modules import Unit, compile_file, compile_stored
-from ganymede_flow.project import Manifest, ServeConfig
+from ganymede_flow.project import Manifest, ServeConfig, tool_base_dirs
 from ganymede_flow.runner import (RunOptions, StateError, awaiting, cancel_run, check_answer, check_edit,
                                   check_state_value, deliver_event, execute_run, require_thread, resume_run)
 from ganymede_flow.trace import Tracer
@@ -94,7 +95,7 @@ def _iso(ts: Optional[float]) -> Optional[str]:
 
 
 class Service:
-    def __init__(self, root: Path, journal: Journal, manifest: Optional[Manifest], *,
+    def __init__(self, root: Path, journal: JournalStore, manifest: Optional[Manifest], *,
                  provider_factory: Callable, parse_fn: Optional[Callable] = None, host_settings=None,
                  config: Optional[ServeConfig] = None, clock: Callable = time.time, log: Optional[Callable] = None):
         self.root = Path(root).resolve()
@@ -262,7 +263,7 @@ class Service:
                         self.watch(existing, events)
                     return {**self.summary(existing), "duplicate": True}
             run_id = new_run_id()
-            base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
+            base = tool_base_dirs(m, entry.path, self.root)
             if thread is not None and m is not None and m.thread_ttl:    # forgotten before a new run sees it
                 self.journal.expire_threads(m.thread_ttl, thread=thread)
             self.journal.create_run(run_id, flow.name, values, entry.unit.stored, str(entry.path), base, trigger=trigger,
