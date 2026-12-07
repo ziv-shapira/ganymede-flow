@@ -1,14 +1,14 @@
 # The run journal: format and compatibility
 
-Every run is recorded in a SQLite file (by default `.ganymede/journal.db`), or in a [PostgreSQL database](#a-journal-in-postgresql): one row per run and one per step,
+Every run is recorded in a SQLite file (by default `.ganymede/journal.db`), or in [another backend](#where-the-journal-is): one row per run and one per step,
 including each model call, tool call and human decision. That record is what lets a run wait for approval,
 survive a crash and resume without redoing finished work. Because a run can sit suspended for days, the
 journal must keep working across upgrades. This page says what is promised.
 
 ## Format numbers
 
-- The journal's format is a whole number stored in the file itself (SQLite's `PRAGMA user_version`; in PostgreSQL, the table
-  `gmd_meta`). The current format is **4**. `gmd doctor` shows it, e.g.
+- The journal's format is a whole number stored in the file itself (SQLite's `PRAGMA user_version`; in a TinyDB file, its `_meta`
+  table; in PostgreSQL, the table `gmd_meta`). The current format is **4**. `gmd doctor` shows it, e.g.
   `journal .ganymede/journal.db (format 4): 3 run(s)`.
 
 | Format | First written by | What changed |
@@ -152,22 +152,50 @@ Encryption is not a format change: no table changed, and a journal without encry
 An encrypted value is text starting with `gmd-enc1:`. A `gmd` older than 0.12.0 can still open the file and
 read plain runs, but cannot read encrypted ones.
 
+## Where the journal is kept
+
+The journal is an interface (`JournalStore`, `ganymede_flow/journal_store.py`); what is behind it is chosen by its
+location:
+
+| Location | Backend | When |
+|---|---|---|
+| `.ganymede/journal.db` (a path), `":memory:"` | SQLite (stdlib, nothing to install) | The default, and what everything above describes. |
+| `postgresql://user@host/db` | PostgreSQL ([below](#a-journal-in-postgresql)): `pip install "ganymede-flow[postgres]"` | Several machines sharing one journal. |
+| `tinydb:.ganymede/journal.json` | A JSON file through [TinyDB](https://github.com/msiemens/tinydb) (MIT licence, no dependencies): `pip install "ganymede-flow[tinydb]"` | A small journal that you want to read or back up as plain JSON, for one process at a time. |
+| (no location: `MemoryJournal` in Python) | Plain Python objects | Tests of your own code that use a journal, with no file and no dependency. |
+
+The journal can be named in three places; the first one set wins:
+
+1. `--journal LOCATION` on any command, or `journal=` in the Python API;
+2. the `GANYMEDE_JOURNAL` environment variable;
+3. `[run] journal = "..."` in `ganymede.toml` (a path, or the file of `tinydb:FILE`, is relative to that file; a URL is used as it is).
+
+All backends hold the same tables and columns, behave the same (one set of checks runs on each), and support
+[encryption](#encryption) the same way. TinyDB differs in what it cannot do:
+
+- **One process at a time.** Its lock is inside the process, so `gmd serve` and a `gmd resume` on the same
+  `tinydb:` file can overwrite each other's changes. Use SQLite for that.
+- **Small journals.** Every change rewrites the whole file, so it slows as the history grows.
+- **Safe against a crash:** a change is written to a temporary file next to the journal and renamed over it, so
+  a crash leaves the last complete file, never a half-written one. A failed change leaves nothing behind.
+- **No upgrades yet.** A TinyDB journal starts at format 4 and has no older format to upgrade from. A newer format is
+  refused untouched, as for SQLite. No `.bak` copy is made (the file is plain JSON: copy it).
+- `gmd journal encrypt` and `rekey` rewrite the file whole, so no old plain text stays in it.
+- `gmd doctor` reads a `tinydb:` journal (format, runs) without needing TinyDB installed or changing the file.
+- Moving runs between backends is not supported: start the new journal empty, and keep the old one until its
+  suspended runs have finished.
+
 ## A journal in PostgreSQL
 
 SQLite suits one machine. To run `gmd serve` on several machines, or to keep runs in a database you already
-back up, put the journal in PostgreSQL (12 or newer):
+back up, put the journal in PostgreSQL (12 or newer). It is the same `Journal` class on the SQL backend: nothing
+is installed unless you use it.
 
 ```powershell
 pip install "ganymede-flow[postgres]"            # adds psycopg 3
 $env:GANYMEDE_JOURNAL = "postgresql://gmd@db.internal:5432/gmd"
 gmd doctor                                       # checks that it can be reached
 ```
-
-The journal can be named in three places; the first one set wins:
-
-1. `--journal URL` on any command, or `journal=` in the Python API;
-2. the `GANYMEDE_JOURNAL` environment variable (a path works here too);
-3. `[run] journal = "postgresql://..."` in `ganymede.toml`.
 
 - **Keep the password out of the URL.** psycopg reads `PGPASSWORD` and `~/.pgpass` (`%APPDATA%\postgresql\pgpass.conf`
   on Windows), so neither `ganymede.toml` nor your shell history needs it. If a URL holds a password anyway,
@@ -186,9 +214,10 @@ The journal can be named in three places; the first one set wins:
   `.bak` copy is made: take a `pg_dump` before upgrading `gmd`.
 - Moving runs between SQLite and PostgreSQL is not supported: start the new journal empty, and keep the old one
   until its suspended runs have finished.
+
 ## Rules for changing the format
 
-For whoever changes `ganymede_flow/journal.py`:
+For whoever changes `ganymede_flow/journal.py` (the SQL backend: SQLite and PostgreSQL). The other backends keep the same rows in `ganymede_flow/journal_docs.py`; change both, and `tests/journal/test_journal_contract.py` checks that they still agree:
 
 1. **Any change to the tables, or to how steps are identified or values encoded, gets a new format number.**
    Bump `JOURNAL_FORMAT` and add `MIGRATIONS[n]`, which takes a format `n-1` file to format `n`. The module

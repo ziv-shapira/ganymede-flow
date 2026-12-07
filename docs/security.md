@@ -95,6 +95,9 @@ what it says. But each is a place where a stronger guarantee could be wrongly as
 12. **A PostgreSQL journal is as sensitive as the file.** Anyone with the database user's rights can read and
     change what the journal holds, and the same encryption key protects it the same way. Give that user rights
     only on the journal's schema, and keep its password out of the URL (`PGPASSWORD`, `~/.pgpass`).
+13. **A TinyDB journal is as sensitive as the SQLite file, and easier to read.** It is plain JSON, so anyone who can
+    open the file can read and change what it holds, and the same encryption key protects it the same way.
+    Give the file the same permissions you would give the SQLite one.
 
 ## Review of 2026-12-03
 

@@ -64,7 +64,7 @@ stops for a person and `auto_approve` is false.
 | `api_key` | The Anthropic API key. Defaults to `ANTHROPIC_API_KEY`. Other providers in `ganymede.toml` `[providers]` read their own variables. |
 | `mock` | Scripted model answers instead of a model: a dict, or the path of a JSON file, as for `gmd run --mock`. |
 | `provider` | **Experimental.** An object that answers model calls in place of the built-in provider. Its interface is internal and may change in a minor release. |
-| `journal` | The journal file, `":memory:"`, or a `postgresql://` URL ([journal.md § A journal in PostgreSQL](journal.md#a-journal-in-postgresql)). Defaults to `GANYMEDE_JOURNAL` if it is set, else the project's (`[run] journal`, else `.ganymede/journal.db`). It is encrypted when `GANYMEDE_JOURNAL_KEY` (or the variable `[run] journal_key_env` names) is set; see [journal.md § Encryption](journal.md#encryption). |
+| `journal` | The SQLite journal file, `":memory:"`, `tinydb:FILE`, or a `postgresql://` URL ([journal.md § Where the journal is kept](journal.md#where-the-journal-is-kept)). Defaults to `GANYMEDE_JOURNAL` if it is set, else the project's (`[run] journal`, else `.ganymede/journal.db`). It is encrypted when `GANYMEDE_JOURNAL_KEY` (or the variable `[run] journal_key_env` names) is set; see [journal.md § Encryption](journal.md#encryption). |
 | `model` | A model alias or id that overrides every agent's, like `gmd run --model`. |
 | `trace` | `True` prints progress to stderr; a file-like object receives it instead. Off by default: nothing is printed and nothing prompts. |
 
