@@ -48,7 +48,7 @@ jobs:
       - name: Install both packages
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[encrypt]" -e cli pytest
+          python -m pip install -e ".[encrypt,tinydb]" -e cli pytest
 
       - name: Run the tests
         run: python -m pytest -ra
@@ -76,7 +76,7 @@ jobs:
       - name: Install both packages
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[encrypt]" -e cli pytest
+          python -m pip install -e ".[encrypt,tinydb]" -e cli pytest
 
       - name: Run the tests
         run: python -m pytest -ra
