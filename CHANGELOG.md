@@ -13,6 +13,18 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 1.1.0 - 2026-12-07
+
+Still language version 1 and journal format 4. The Python API and the HTTP API only grow; journals in SQLite and
+PostgreSQL are read and written as before.
+
+- **A journal in TinyDB:** `journal = "tinydb:.ganymede/journal.json"` (also `--journal`, `GANYMEDE_JOURNAL` and
+  `Project(journal=...)`), after `pip install "ganymede-flow[tinydb]"`. It is plain JSON you can read and back up,
+  written so a crash never leaves half a file, for one process at a time. See [the journal](docs/journal.md#where-the-journal-is-kept).
+- `MemoryJournal`, a journal in memory for tests of your own code, with no file and no dependency.
+- **Safer, faster tool sandbox:** a flow file at the top of a project no longer makes the folder that holds the project searched for tool code (and its JavaScript readable by TypeScript tools). Tools next to the project, or in its src/ layout, are found as before; tools one level above the project now need to be listed under `[host] paths`.
+- Internal: the journal is now an interface (`JournalStore`) with one shared set of tests that every backend passes.
+
 ## 1.0.2 - 2026-12-06
 
 A maintenance release: nothing changes in how ganymede-flow behaves, so there is no need to hurry to upgrade.

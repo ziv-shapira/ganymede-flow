@@ -64,9 +64,9 @@ def test_a_matching_tag_with_a_dated_changelog_passes(repo):
 def test_release_notes_link_to_the_files_at_the_tag():
     base = "https://github.com/o/r/blob/v1.2.3"
     notes = check_release.absolute_links(
-        "See [the journal](docs/journal.md#a-journal-in-postgresql), [site](https://x.example/a) and [below](#fixed).",
+        "See [the journal](docs/journal.md#where-the-journal-is-kept), [site](https://x.example/a) and [below](#fixed).",
         base)
-    assert notes == (f"See [the journal]({base}/docs/journal.md#a-journal-in-postgresql), "
+    assert notes == (f"See [the journal]({base}/docs/journal.md#where-the-journal-is-kept), "
                      "[site](https://x.example/a) and [below](#fixed).")
 
 

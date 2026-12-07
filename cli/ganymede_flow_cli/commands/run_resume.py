@@ -10,6 +10,7 @@ from ganymede_flow.errors import InvalidEdit
 from ganymede_flow.estimate import budget_diagnostics, missing_prices
 from ganymede_flow.journal import ThreadError
 from ganymede_flow.modules import compile_file, compile_stored
+from ganymede_flow.project import tool_base_dirs
 from ganymede_flow.runner import require_thread, resume_run, start_run
 from ganymede_flow.trace import Tracer
 from ganymede_flow.typeops import TypeEnv, ValidationError
@@ -83,8 +84,7 @@ def cmd_run(args) -> int:
 
     journal = cli._open_journal(args, manifest)
     tracer = _cli_tracer(args)
-    base_dirs = (manifest.host_dirs() if manifest else []) + [path.resolve().parent, path.resolve().parent.parent,
-                                                              Path.cwd()]
+    base_dirs = tool_base_dirs(manifest, path, manifest.root if manifest else Path.cwd())
     opts = cli._run_options(args, manifest, path.resolve().parent, thread=args.thread)
     outcome = start_run(journal, chk, flow, values, unit.stored, path, base_dirs, provider, tracer, opts)
     return cli._report(outcome, tracer, journaled=not args.no_journal, streamed=args.stream)

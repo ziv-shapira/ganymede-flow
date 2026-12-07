@@ -40,7 +40,8 @@ from .effects import NO_EDIT
 from .errors import GanymedeError, InvalidEdit
 from .estimate import EstimateConfig, Estimator, missing_prices
 from .host import settings_for
-from .journal import Journal, ThreadError, check_thread_id, loads
+from .journal import ThreadError, check_thread_id, loads
+from .journal_backends import open_journal
 from .journal_crypto import DEFAULT_KEY_ENV
 from .modules import Unit, compile_file, compile_stored
 from .parser import parse
@@ -49,7 +50,7 @@ from .parser import parse
 def _parse(source: str):
     # looked up on each call, so tests can substitute `api.parse`
     return parse(source)
-from .project import Manifest, discover, journal_location
+from .project import Manifest, discover, journal_location, tool_base_dirs
 from .providers import MockProvider, build_provider
 from .testing import FlowFailed, FlowTester, TestResult  # noqa: F401  (public: ganymede_flow.TestResult, ...)
 from .errors import MockError  # noqa: F401  (public: ganymede_flow.MockError)
@@ -119,7 +120,7 @@ class Project:
     Model access, in order: `provider` (any object with the provider interface), `mock` (a dict or the path of
     a JSON script, as for --mock), `api_key`, else the ANTHROPIC_API_KEY environment variable.
 
-    Journal: `journal` (a file, ":memory:", or a postgresql:// URL), else the GANYMEDE_JOURNAL environment variable,
+    Journal: `journal` (a SQLite file, ":memory:", or `tinydb:FILE`), else the GANYMEDE_JOURNAL environment variable,
     else `journal` in ganymede.toml, else .ganymede/journal.db.
     """
 
@@ -136,10 +137,10 @@ class Project:
         self._api_key, self._provider, self._model = api_key, provider, model
         self._mock = self._load_mock(mock)
         self._trace = trace
-        # journal=, else GANYMEDE_JOURNAL, else ganymede.toml, else the default; a postgresql:// URL stays a string
+        # journal=, else GANYMEDE_JOURNAL, else ganymede.toml, else the default; a tinydb: location stays a string
         jp = journal_location(journal, self.manifest, self.root / DEFAULT_JOURNAL)
         env = self.manifest.journal_key_env if self.manifest else DEFAULT_KEY_ENV
-        self.journal = Journal(jp, os.environ.get(env) or None, env)    # encrypted when that variable is set
+        self.journal = open_journal(jp, os.environ.get(env) or None, env)    # encrypted when that variable is set
         self._files: dict = {}
 
     # ---------------------------------------------------------------- lifecycle
@@ -330,7 +331,7 @@ class Project:
             require_thread(entry.chk, decl, thread)
         except ThreadError as e:
             raise GanymedeUsageError(str(e)) from None
-        base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
+        base = tool_base_dirs(m, entry.path, self.root)
         outcome = start_run(self.journal, entry.chk, decl, values, entry.stored, entry.path, base,
                             self._provider_now(), self._tracer(on_event),
                             self._opts(auto_yes=auto_approve, thread=thread))
@@ -473,7 +474,7 @@ class Project:
         check_budget(Estimator(entry.chk, cfg, prices=m.prices if m else None, models=m.models if m else None,
                                model_override=self._model), decl, scorers, len(rows),
                      None if budget is None else parse_usd(budget), repeat)
-        base = (m.host_dirs() if m else []) + [entry.path.parent, entry.path.parent.parent, self.root]
+        base = tool_base_dirs(m, entry.path, self.root)
         return run_eval(self.journal, entry.chk, decl, scorers, rows, source=entry.stored, file_path=entry.path,
                         base_dirs=base, provider=self._provider_now, opts=self._opts(), repeat=repeat,
                         baseline=None if baseline is None else load_baseline(baseline))
@@ -487,7 +488,7 @@ class Project:
     def _test_options(self, unit: Unit) -> dict:
         m = self.manifest
         return {"prices": m.prices if m else None, "host": settings_for(m, self.root),
-                "base_dirs": (m.host_dirs() if m else []) + [unit.path.parent, unit.path.parent.parent, self.root],
+                "base_dirs": tool_base_dirs(m, unit.path, self.root),
                 "capabilities": m.capabilities if m else None,
                 "max_parallel": (m.run_limits.get("max_parallel") if m else None)}
 

@@ -25,7 +25,8 @@ from ganymede_flow.journal import Journal, JournalFormatError
 from ganymede_flow.journal_crypto import DEFAULT_KEY_ENV, JournalKeyError
 from ganymede_flow.modules import compile_file
 from ganymede_flow.parser import MissingDependency, parse
-from ganymede_flow.journal_pg import JournalDatabaseError, is_database_url
+from ganymede_flow.journal_backends import journal_exists, open_journal
+from ganymede_flow.journal_store import JournalBackendError, is_backend_url
 from ganymede_flow.project import LANGUAGE_DEFAULT, ManifestError, discover, journal_location
 from ganymede_flow.providers import MockProvider, build_provider
 from ganymede_flow.runner import EXIT_FAIL, RunOptions
@@ -53,7 +54,7 @@ def _manifest(start: Path):
 
 
 def _journal_path(args, manifest):
-    """--journal, else GANYMEDE_JOURNAL, else ganymede.toml, else the default: a Path, or a postgresql:// URL."""
+    """--journal, else GANYMEDE_JOURNAL, else ganymede.toml, else the default: a Path, or a tinydb: / postgresql:// location."""
     return journal_location(getattr(args, "journal", None), manifest, Path(DEFAULT_JOURNAL))
 
 
@@ -73,10 +74,11 @@ def _open_journal(args, manifest, must_exist: bool = False) -> Journal:
             journal = Journal(":memory:", key, env)
         else:
             path = _journal_path(args, manifest)
-            if must_exist and not is_database_url(path) and not Path(path).exists():
+            if must_exist and not journal_exists(path):
                 raise SystemExit(f"no journal at {path} (use --journal PATH, or run from your project folder)")
-            journal = Journal(path, key, env)
-    except (JournalFormatError, JournalKeyError, JournalDatabaseError) as e:
+            # SQLite is opened through `Journal` (tests substitute it); another backend is chosen by its location
+            journal = open_journal(path, key, env) if is_backend_url(str(path)) else Journal(path, key, env)
+    except (JournalFormatError, JournalKeyError, JournalBackendError) as e:
         raise SystemExit(f"error: {e}") from None
     _OPEN_JOURNALS.append(journal)
     return journal
@@ -244,7 +246,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="command")
 
     def journal_opt(p):
-        p.add_argument("--journal", help=f"journal: a file, or a postgresql:// URL (default: GANYMEDE_JOURNAL, else ganymede.toml, else {DEFAULT_JOURNAL})")
+        p.add_argument("--journal", help=f"journal: a SQLite file, tinydb:FILE, or a postgresql:// URL (default: GANYMEDE_JOURNAL, else ganymede.toml, else {DEFAULT_JOURNAL})")
 
     n = sub.add_parser("new", help="create a project that runs with just an API key (or --mock)")
     n.add_argument("path")
