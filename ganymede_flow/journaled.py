@@ -32,7 +32,8 @@ from typing import Any, Optional
 from .effects import NO_EDIT, NO_EVENT, Effects, LiveEffects, NoOneThere, declined_message, review_verdict
 from .errors import (AmbiguousEffect, BudgetExceeded, Cancelled, FlowFail, RecordedFailure, ReplayMismatch,
                      RuntimeFlowError, StateMismatch, Suspended, failure_of)
-from .journal import Journal, digest, loads
+from .journal import digest, loads
+from .journal_store import JournalStore
 from .trace import Tracer
 from .typeops import ValidationError
 from .values import short, to_jsonable
@@ -44,7 +45,7 @@ def _now() -> float:
 
 
 class JournaledEffects(Effects):
-    def __init__(self, inner: LiveEffects, journal: Journal, run_id: str, tracer: Tracer, *,
+    def __init__(self, inner: LiveEffects, journal: JournalStore, run_id: str, tracer: Tracer, *,
                  rerun: bool = False, decision: Optional[bool] = None, decision_source: str = "resume flag",
                  reason: Optional[str] = None, edit: Any = NO_EDIT, edit_step: Optional[str] = None,
                  answer: Any = NO_EDIT, answer_step: Optional[str] = None):

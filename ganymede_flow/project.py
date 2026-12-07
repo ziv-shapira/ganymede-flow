@@ -5,7 +5,7 @@
     language = "1"                      # the language version (docs/language.md); absent means "1"
 
     [run]
-    journal = ".ganymede/journal.db"        # relative to the manifest's directory, or "postgresql://..." (docs/journal.md)
+    journal = ".ganymede/journal.db"        # relative to the manifest's directory, "tinydb:.ganymede/journal.json" or "postgresql://..." (docs/journal.md)
     journal_key_env = "GANYMEDE_JOURNAL_KEY"  # with this variable set, run contents are encrypted (docs/journal.md)
     max_tokens = 4096                   # output tokens allowed per model call
     max_rounds = 8                      # model calls one agent may make
@@ -96,9 +96,10 @@ from typing import Optional, Union
 from .budget import Price, _parse_one, wait_seconds
 from .errors import GanymedeError
 from .journal_pg import is_database_url
+from .journal_store import TINYDB_PREFIX, backend_path, is_backend_url
 
 MANIFEST_NAME = "ganymede.toml"
-JOURNAL_ENV = "GANYMEDE_JOURNAL"         # names the journal (a path or a postgresql:// URL), ahead of ganymede.toml
+JOURNAL_ENV = "GANYMEDE_JOURNAL"         # names the journal (a path, a tinydb: location or a postgresql:// URL), ahead of ganymede.toml
 LANGUAGE_VERSIONS = ("1",)               # language versions this engine can check and run (docs/language.md)
 LANGUAGE_DEFAULT = "1"                  # what a project without `language`, or a lone .gmd file, is written in
 RUN_LIMITS = ("max_tokens", "max_rounds", "max_retries", "max_parallel")
@@ -182,10 +183,14 @@ class Manifest:
         return self.path.parent
 
     def journal_path(self) -> Union[None, str, Path]:
-        """run.journal: a path relative to this file, or a postgresql:// URL as it is."""
+        """run.journal: a path relative to this file; for `tinydb:FILE`, the FILE is relative to it, as a string."""
         if not self.journal:
             return None
-        return self.journal if is_database_url(self.journal) else self.root / self.journal
+        if is_database_url(self.journal):
+            return self.journal
+        if is_backend_url(self.journal):
+            return TINYDB_PREFIX + str(self.root / backend_path(self.journal))
+        return self.root / self.journal
 
     def host_dirs(self) -> list:
         return [self.root / p for p in self.host_paths]
@@ -193,16 +198,29 @@ class Manifest:
 
 def journal_location(explicit=None, manifest: Optional["Manifest"] = None, default=None, env=None):
     """Where a command's journal is: `explicit` (--journal, journal=), else the GANYMEDE_JOURNAL variable, else
-    run.journal in ganymede.toml, else `default`. A postgresql:// URL is returned as the string it is; anything else
+    run.journal in ganymede.toml, else `default`. A `tinydb:` location is returned as the string it is; anything else
     is a Path (`explicit` and the variable are relative to the current folder, run.journal to the manifest)."""
     env = os.environ if env is None else env
     for given in (explicit, env.get(JOURNAL_ENV) or None):
         if given is not None:
             given = str(given)
-            return given if given == ":memory:" or is_database_url(given) else Path(given)
+            return given if given == ":memory:" or is_backend_url(given) or is_database_url(given) else Path(given)
     if manifest is not None and manifest.journal_path() is not None:
         return manifest.journal_path()
     return default
+
+def tool_base_dirs(manifest: Optional["Manifest"], flow_file, root) -> list:
+    """The folders a run looks in for tool code: the manifest's [host] paths, the flow file's folder, the folder
+    above it (a `src/` layout keeps tools in the project root) and `root` (the project folder, or the current one).
+    The folder above is used only when it is inside `root`: a flow file at the top of a project must not make the
+    folder that holds the project searched, and its JavaScript readable by the tool sandbox."""
+    flow_dir, root = Path(flow_file).resolve().parent, Path(root).resolve()
+    dirs = (manifest.host_dirs() if manifest else []) + [flow_dir]
+    above = flow_dir.parent
+    if above == root or root in above.parents:
+        dirs.append(above)
+    return dirs + [root]
+
 
 def find_manifest(start: Path) -> Optional[Path]:
     start = start.resolve()

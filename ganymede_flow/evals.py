@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .errors import GanymedeError
-from .journal import Journal
+from .journal_store import JournalStore
 from .runner import RunOptions, cancel_run, start_run
 from .trace import Tracer
 from .typeops import TypeEnv, ValidationError
@@ -251,7 +251,7 @@ def _bind(chk, decl, values: dict) -> dict:
     return out
 
 
-def run_eval(journal: Journal, chk, flow, scorers: list, cases: list, *, source: str, file_path, base_dirs,
+def run_eval(journal: JournalStore, chk, flow, scorers: list, cases: list, *, source: str, file_path, base_dirs,
              provider: Callable[[], Any], opts: RunOptions, baseline: Optional[dict] = None, repeat: int = 1,
              on_case: Optional[Callable] = None) -> EvalResult:
     """Run `flow` `repeat` times on every case and score each run with every scorer (all checked flows of

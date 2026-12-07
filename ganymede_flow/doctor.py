@@ -8,12 +8,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from . import journal_pg
+from . import journal_pg, journal_tinydb
 from . import nodes as N
 from .effects import MODEL_ALIASES
 from .estimate import missing_prices
 from .host import HostSettings, SubprocessBridge
 from .journal import JOURNAL_FORMAT, file_format
+from .journal_store import backend_path, is_backend_url
 from .project import Manifest, ManifestError, discover
 
 OK, WARN, FAIL = "ok", "warn", "fail"
@@ -111,9 +112,32 @@ def check_postgres_journal(url: str) -> Check:
                  + (f" ({detail})" if detail else ""), f"{waiting} run(s) waiting for approval: `gmd runs`" if waiting else "")
 
 
+def check_tinydb_journal(location: str) -> Check:
+    """A `tinydb:` journal: its format and its runs. Read only: nothing is created, and tinydb need not be installed."""
+    path = Path(backend_path(location))
+    if not path.exists():
+        return Check(OK, f"journal {path} (TinyDB): not created yet (it appears on your first run; needs "
+                         f'pip install "ganymede-flow[tinydb]")')
+    fmt = journal_tinydb.read_format(path)
+    if fmt is None:
+        return Check(FAIL, f"journal {path} is not a TinyDB journal, or is unreadable",
+                     "move it aside; a new one is created on the next run")
+    if fmt > JOURNAL_FORMAT:
+        return Check(FAIL, f"journal {path} uses format {fmt}, newer than this version reads ({JOURNAL_FORMAT})",
+                     "upgrade ganymede-flow and ganymede-flow-cli, or use another --journal")
+    rows = journal_tinydb.summary(path)[1]
+    total = sum(n for _, n in rows)
+    detail = ", ".join(f"{n} {s}" for s, n in rows)
+    waiting = dict(rows).get("suspended", 0)
+    return Check(WARN if waiting else OK, f"journal {path} (TinyDB, format {fmt}): {total} run(s)"
+                 + (f" ({detail})" if detail else ""), f"{waiting} run(s) waiting for approval: `gmd runs`" if waiting else "")
+
+
 def check_journal(path) -> Check:
     if journal_pg.is_database_url(path):
         return check_postgres_journal(path)
+    if is_backend_url(str(path)):
+        return check_tinydb_journal(str(path))
     path = Path(path)
     if not path.exists():
         return Check(OK, f"journal {path}: not created yet (it appears on your first run)")

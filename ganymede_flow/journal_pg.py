@@ -25,7 +25,7 @@ import re
 from typing import Any, Optional
 from urllib.parse import urlsplit, urlunsplit
 
-from .errors import GanymedeError
+from .journal_store import JournalBackendError
 
 SCHEMES = ("postgresql://", "postgres://")
 LOCK_KEY = 0x676D645F6A726E6C          # "gmd_jrnl": the advisory lock every journal transaction takes
@@ -33,7 +33,7 @@ TABLES = ("runs", "triggers", "journal", "thread_memory", "events", "thread_stat
 RETURNING = {"events": "id"}           # INSERTs whose new id is read back as cursor.lastrowid
 
 
-class JournalDatabaseError(GanymedeError):
+class JournalDatabaseError(JournalBackendError):
     """A PostgreSQL journal that cannot be used: psycopg is missing, or the server cannot be reached."""
 
 

@@ -28,6 +28,10 @@ the file. Each run also records the engine version and the language version it w
 PostgreSQL (journal_pg.py): given a `postgresql://` URL instead of a path, the same class keeps the same tables in
 that database, through an object with sqlite3's shape. The SQL below is the subset both understand (ON CONFLICT
 DO NOTHING, not INSERT OR IGNORE; a DELETE before an INSERT, not INSERT OR REPLACE); journal_pg translates the rest.
+
+Other backends (journal_store.py is the interface, journal_backends.py opens one by location): TinyDB
+(`tinydb:<path>`) and an in-memory mock for tests keep the same rows as documents (journal_docs.py). This class is
+the SQL one (SQLite, or PostgreSQL), and the default.
 """
 from __future__ import annotations
 
@@ -44,12 +48,11 @@ from typing import Any, Optional
 from . import journal_pg
 from .errors import GanymedeError
 from .journal_crypto import DEFAULT_KEY_ENV, HMAC_PREFIX, JournalKeyError, Sealer, is_sealed, no_key_error
+from .journal_seal import (RUN_CONTENT, STEP_CONTENT, THREAD_CONTENT, Sealing, _event_at, _run_at, _state_at,  # noqa: F401
+                           _step_at, _thread_at)
 from .values import decode, encode
 
 JOURNAL_FORMAT = 4                     # bump with a new entry in MIGRATIONS whenever SCHEMA or replay changes
-RUN_CONTENT = ("args", "source", "result", "error")                 # sealed when the journal has a key
-STEP_CONTENT = ("input", "output", "error", "convo", "result")
-THREAD_CONTENT = ("question", "answer")
 FINAL = ("done", "failed", "cancelled")                             # run statuses that never change again
 
 # Format 3 added `events` (sent to a run for `event.wait`, kept until it takes them) and the runs' `wake_at`
@@ -208,33 +211,12 @@ def path_key(step) -> tuple:
     return tuple(int(x) for x in str(step).split("."))
 
 
-def _run_at(run_id, column) -> str:
-    return f"run {run_id}|{column}"
+class Journal(Sealing):
+    """The journal in a SQLite file (or ":memory:"): the default backend. See journal_store.JournalStore."""
 
-
-def _step_at(run_id, step, sub, column) -> str:
-    return f"run {run_id}|{step}|{sub}|{column}"
-
-
-def _event_at(run_id, event_id, name) -> str:
-    return f"run {run_id}|event {event_id}|{name}|value"
-
-
-def _state_at(thread, name) -> str:
-    """Bound to the thread and the state's name: a value moved to another thread or state fails to open."""
-    return f"thread {thread}|state {name}|value"
-
-
-def _thread_at(thread, run_id, step, column) -> str:
-    """Bound to the thread too: an exchange moved to another thread fails to open."""
-    return f"run {run_id}|{step}|thread {thread}|{column}"
-
-
-class Journal:
     def __init__(self, path, key: Optional[str] = None, key_env: str = DEFAULT_KEY_ENV):
         """`key`: seal what is written from now on (see journal_crypto.py), and open what was sealed before."""
-        self.key_env = key_env
-        self.sealer = Sealer(key, key_env) if key else None     # refused before the file is touched
+        self._init_sealing(key, key_env)                # refused before the file is touched
         path = str(path)
         self.is_postgres = journal_pg.is_database_url(path)
         if path != ":memory:" and not self.is_postgres:
@@ -317,31 +299,7 @@ class Journal:
         # writing and the file on disk is complete. Uncommitted data would sit in a WAL file, which we never use.
         shutil.copyfile(self.path, target)
 
-    # ---------------- encryption ----------------
-    def _seal(self, text: Optional[str], where: str) -> Optional[str]:
-        return self.sealer.seal(text, where) if self.sealer else text
-
-    def _key_hash(self, h: Optional[str]) -> Optional[str]:
-        return self.sealer.keyed_hash(h) if self.sealer else h
-
-    def same_input(self, stored: Optional[str], h: str) -> bool:
-        """Does a journaled step's input hash match `h` (a plain `sha256:` digest)? Works for keyed hashes too."""
-        return self.sealer.same_hash(stored, h) if self.sealer else stored == h
-
-    def _open(self, row: dict) -> dict:
-        """Open the sealed values of a `runs` or `journal` row (a row of other columns passes through)."""
-        run_id = row.get("run_id")
-        if "step" in row and "sub" in row:
-            columns, where = STEP_CONTENT, lambda c: _step_at(run_id, row["step"], row["sub"], c)
-        else:
-            columns, where = RUN_CONTENT, lambda c: _run_at(run_id, c)
-        for c in columns:
-            if is_sealed(row.get(c)):
-                if self.sealer is None:
-                    raise no_key_error(run_id, self.key_env)
-                row[c] = self.sealer.open(row[c], where(c))
-        return row
-
+    # ---------------- encryption (sealing itself: journal_seal.Sealing) ----------------
     def _one(self, sql, params=()):
         with self._lock:
             row = self.db.execute(sql, params).fetchone()
@@ -417,29 +375,10 @@ class Journal:
         counts = [0, 0]
 
         def fresh(value, where):
-            if value is None:
-                return None, None
-            if not is_sealed(value):
-                counts[0] += 1
-                return value, self.sealer.seal(value, where)
-            if old is None:
-                return None, value                  # left as it is (encrypt: it is under this key already)
-            for s in (old, self.sealer):
-                try:
-                    text = s.open(value, where)
-                except JournalKeyError:
-                    continue
-                counts[1] += 1
-                return text, self.sealer.seal(text, where)
-            raise JournalKeyError(f"cannot decrypt {where.split('|')[0]} with the key in {old.env_name} or the "
-                                  f"one in {self.key_env}; nothing was changed")
+            return self._reseal(value, where, old, counts)
 
         def hashed(stored, recompute):
-            """A replay hash under this key. A plain `sha256:` one is keyed as it is; one keyed under the old
-            key cannot be unkeyed, so it is computed again from the opened value."""
-            if stored is None or old is None or not stored.startswith(HMAC_PREFIX):
-                return self._key_hash(stored)
-            return self._key_hash(recompute())
+            return self._rehash(stored, recompute, old)
 
         with self._lock, self.db:
             for r in self.db.execute("SELECT * FROM runs").fetchall():
@@ -473,10 +412,6 @@ class Journal:
         with self._lock:
             self.db.execute("VACUUM")
         return tuple(counts)
-
-    def _key_hash_source(self, h: Optional[str]) -> Optional[str]:
-        """`source_hash` is a bare hex digest; keyed, it takes the `hmac-sha256:` form."""
-        return self._key_hash(h if h is None or ":" in h else f"sha256:{h}") if self.sealer else h
 
     def _exec(self, sql, params=()):
         with self._lock, self.db:
@@ -755,20 +690,6 @@ class Journal:
                     self._seal(question, _thread_at(thread, run_id, step, "question")),
                     self._seal(answer, _thread_at(thread, run_id, step, "answer")), time.time(), thread))
 
-    def _open_exchange(self, r: dict) -> dict:
-        """With a key, a plain exchange is refused rather than shown to a model: nobody can vouch for it."""
-        for c in THREAD_CONTENT:
-            if is_sealed(r[c]):
-                if self.sealer is None:
-                    raise no_key_error(r["run_id"], self.key_env)
-                r[c] = self.sealer.open(r[c], _thread_at(r["thread"], r["run_id"], r["step"], c))
-            elif self.sealer is not None:
-                raise JournalKeyError(
-                    f"thread `{r['thread']}` holds memory that is not encrypted, so it is not given to a model: a "
-                    f"plain value cannot show whether the journal file was changed. If it was written before the "
-                    f"journal key was set, run `gmd journal encrypt`.")
-        return r
-
     def thread_history(self, thread, agent, upto: Optional[int], n: int) -> list:
         """The last `n` (question, answer) pairs of `agent` in `thread`, oldest first, among those written before
         `upto` (the run's starting point; None for all)."""
@@ -867,20 +788,6 @@ class Journal:
                             " VALUES (?,?,?,?,?,?,?)",
                             (thread, name, self._seal(text, _state_at(thread, name)), run_id,
                              None if step is None else str(step), source, time.time()))
-
-    def _open_state(self, r: dict) -> dict:
-        v = r["value"]
-        if is_sealed(v):
-            if self.sealer is None:
-                raise JournalKeyError(f"thread `{r['thread']}` holds encrypted state; set {self.key_env} to the key "
-                                      f"it was written with to read it")
-            v = self.sealer.open(v, _state_at(r["thread"], r["name"]))
-        elif self.sealer is not None:
-            raise JournalKeyError(
-                f"thread `{r['thread']}` holds state `{r['name']}` that is not encrypted, so it is not used: a plain "
-                f"value cannot show whether the journal file was changed. If it was written before the journal key "
-                f"was set, run `gmd journal encrypt`.")
-        return {**r, "value": json.loads(v)}
 
     def get_state(self, thread, name: str) -> tuple:
         """(True, value as plain JSON data) if the thread holds state `name`, else (False, None)."""

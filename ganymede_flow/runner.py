@@ -20,7 +20,8 @@ from .errors import (AmbiguousEffect, BudgetConfigError, BudgetExceeded, Cancell
                      InvalidEdit, ProviderError, ReplayMismatch, Suspended, ValidationFailure)
 from .typeops import EditType, ValidationError, variants_to_json
 from .interp import Interpreter
-from .journal import FINAL, Journal, ThreadError, check_thread_id, loads, new_run_id
+from .journal import FINAL, ThreadError, check_thread_id, loads, new_run_id
+from .journal_store import JournalStore
 from .project import LANGUAGE_DEFAULT, LANGUAGE_VERSIONS
 from .trace import Tracer
 from .values import to_jsonable
@@ -77,7 +78,7 @@ class Outcome:
     until: Optional[float] = None       # ... when its earliest timed wait ends (Unix time), if it has one
 
 
-def start_run(journal: Journal, chk, flow, args: dict, source: str, file_path, base_dirs,
+def start_run(journal: JournalStore, chk, flow, args: dict, source: str, file_path, base_dirs,
               provider, tracer: Tracer, opts: RunOptions) -> Outcome:
     require_thread(chk, flow, opts.thread)
     if opts.thread is not None and opts.thread_ttl:     # an idle thread is forgotten before a new run sees it
@@ -138,7 +139,7 @@ def check_state_value(checkers, name: str, value: Any) -> Any:
     return out
 
 
-def resume_run(journal: Journal, run_id: str, loader: Callable, provider, tracer: Tracer,
+def resume_run(journal: JournalStore, run_id: str, loader: Callable, provider, tracer: Tracer,
                opts: RunOptions) -> Outcome:
     """`loader(source) -> checker` re-parses and checks the pinned source."""
     run = journal.get_run(run_id)
@@ -179,7 +180,7 @@ def resume_run(journal: Journal, run_id: str, loader: Callable, provider, tracer
     return execute_run(journal, run_id, chk, flow, args, provider, tracer, json.loads(run["base_dirs"]), opts)
 
 
-def check_edit(journal: Journal, run_id: str, chk, edit: Any, as_text: bool = False) -> tuple:
+def check_edit(journal: JournalStore, run_id: str, chk, edit: Any, as_text: bool = False) -> tuple:
     """A reviewer's edit for the `human.review` a suspended run is waiting on, as JSON (or as typed, with
     `as_text`): (the edit as JSON, the review step) if it fits the reviewed value's type, limits included. Otherwise
     InvalidEdit, and nothing about the run changes."""
@@ -204,7 +205,7 @@ def check_edit(journal: Journal, run_id: str, chk, edit: Any, as_text: bool = Fa
     return raw, pending["step"]
 
 
-def check_answer(journal: Journal, run_id: str, chk, answer: Any, as_text: bool = False) -> tuple:
+def check_answer(journal: JournalStore, run_id: str, chk, answer: Any, as_text: bool = False) -> tuple:
     """An answer for the `human.ask` a suspended run waits at: (the answer as JSON, its step) if it fits the
     question's type, limits included. Otherwise InvalidEdit, and nothing about the run changes."""
     run = journal.get_run(run_id)
@@ -226,7 +227,7 @@ WAIT_KINDS = {"human.approve": "approval", "human.review": "review", "human.ask"
               "event.wait": "event", "time.sleep": "time"}
 
 
-def awaiting(journal: Journal, run_id: str) -> Optional[dict]:
+def awaiting(journal: JournalStore, run_id: str) -> Optional[dict]:
     """What a suspended run waits for, from its first waiting step: {"step", "kind", "asking"}, plus "until"
     (Unix time) for a timed wait and "type" (the answer's type, as JSON) for `human.ask`. None if nothing."""
     steps = journal.pending_steps(run_id)
@@ -245,7 +246,7 @@ def awaiting(journal: Journal, run_id: str) -> Optional[dict]:
     return out
 
 
-def waiting_for(journal: Journal, run_id: str, kind: str, name: Optional[str] = None) -> bool:
+def waiting_for(journal: JournalStore, run_id: str, kind: str, name: Optional[str] = None) -> bool:
     """Is the run suspended at a step of `kind` (an `event.wait` for event `name`, with kind "event")?"""
     for s in journal.pending_steps(run_id):
         if s["kind"] == kind and (name is None or (loads(s["input"]) or {}).get("event") == name):
@@ -253,7 +254,7 @@ def waiting_for(journal: Journal, run_id: str, kind: str, name: Optional[str] = 
     return False
 
 
-def deliver_event(journal: Journal, run_id: str, chk, name: str, value: Any) -> bool:
+def deliver_event(journal: JournalStore, run_id: str, chk, name: str, value: Any) -> bool:
     """Send event `name` to a run whose source is checked as `chk`. The value must fit the event's declared type
     (else InvalidEdit, nothing kept). Kept until an `event.wait` takes it; returns whether the run is waiting
     for it now, in which case the caller resumes it."""
@@ -274,7 +275,7 @@ def deliver_event(journal: Journal, run_id: str, chk, name: str, value: Any) -> 
     return run["status"] == "suspended" and waiting_for(journal, run_id, "event", name)
 
 
-def cancel_run(journal: Journal, run_id: str) -> bool:
+def cancel_run(journal: JournalStore, run_id: str) -> bool:
     """Cancel a run for good. One running in this process stops at its next step, and its tool workers are
     stopped now; one running in another process (`gmd serve`) stops at its next step. False if it had ended."""
     if not journal.cancel(run_id):
