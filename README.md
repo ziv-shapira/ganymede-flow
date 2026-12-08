@@ -233,6 +233,41 @@ many cases:
               {"category": "billing", "urgency": "routine", "summary": "Money"}]}
 ```
 
+### Generating a project from a spec (experimental)
+
+Describe what you want in a short TOML spec, and `gmd generate` writes the project. A model drafts the agents,
+flows, tests and mock script; the tools and the authority each flow holds come straight from your spec, so the
+model cannot widen them. You approve the plan first, and nothing is written unless the draft checks, its tests
+pass, every flow has a test and its worst case fits your budget.
+
+![gmd generate reads a spec, shows the plan, and writes a project; gmd check and gmd test then pass on it, and gmd run runs its flow until the approval step](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/generate.svg)
+
+```toml
+[project]
+name = "review-bot"
+purpose = "Review a GitHub pull request: rate its risk, and have a person approve the risky ones."
+
+[budget]
+calls = 12
+
+[[tool]]
+name = "gh.pr_diff"
+params = "repo: Text, pr: Int"
+returns = "Text"
+needs = ["net"]
+
+[[flow]]
+name = "review"
+params = "repo: Text, pr: Int"
+returns = "Text"
+steps = "Fetch the pull request's diff, review it with review_diff, and return the review."
+authority = ['net("api.github.com")']       # the only thing this flow may reach
+```
+
+The recording uses scripted model answers, as the first one does; with `ANTHROPIC_API_KEY` set, drop `--mock` and a
+real model writes the draft. It is experimental: read what it wrote before you rely on it. See
+[generate.md](docs/generate.md) and the [example specs](examples/specs).
+
 ## Using ganymede-flow from Python
 
 ```python
