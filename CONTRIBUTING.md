@@ -48,7 +48,7 @@ ganymede_flow/       the engine (PyPI: ganymede-flow): parser (ganymede.lark), c
 cli/                 the command line (PyPI: ganymede-flow-cli): gmd, serve (HTTP API), lsp
 prd/                 the product requirements document (source of truth for scope)
 docs/                language reference, journal format, Python API, HTTP API, security model
-docs/demo/           the README's terminal recording; `python docs/demo/record.py` makes it again
+docs/demo/           the README's terminal recordings; `python docs/demo/record.py` makes them again
 tests/               every test, for both packages
 examples/*/          the example projects (tests/meta/test_examples.py keeps them clean and passing)
 examples/*.gmd       small .gmd programs used by the tests
@@ -66,7 +66,8 @@ python -m http.server -d playground/_site 8000
 ```
 
 When a change alters what `gmd check`, `estimate`, `run` or `resume` print for the demo project, run
-`python docs/demo/record.py` to record the README animation again.
+`python docs/demo/record.py demo` to record the README animation again. When it alters what `gmd generate` prints,
+or the spec and script in `docs/demo/generate/`, run `python docs/demo/record.py generate`. Both need no API key.
 
 The engine never imports the CLI (`tests/meta/test_layering.py` enforces it), so `ganymede-flow` stays usable on its
 own as a library.
