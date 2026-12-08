@@ -108,6 +108,15 @@ def test_a_good_spec_loads(spec):
     assert spec.digest and "review(diff: Text) -> Text" in spec.brief()
 
 
+def test_the_example_specs_load_and_their_tools_check():
+    """examples/specs/*.toml are inputs to `gmd generate`; this keeps them from going stale."""
+    specs = sorted((Path(ROOT) / "examples" / "specs").glob("*.toml"))
+    assert specs
+    for path in specs:
+        spec = G.load_spec(path)
+        G.check_skeleton(spec, G.render_skeleton(spec))
+
+
 def test_every_problem_in_a_spec_is_listed_at_once():
     with pytest.raises(G.SpecError) as e:
         G.parse_spec({"project": {"name": "x/y"}, "budget": {"time": "soon", "cost": "5"},
