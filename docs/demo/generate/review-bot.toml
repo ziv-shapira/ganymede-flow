@@ -1,0 +1,28 @@
+[project]
+name = "review-bot"
+purpose = "Review a GitHub pull request: rate its risk, and have a person approve the risky ones."
+
+[budget]
+calls = 12
+time = "30min"
+
+[[tool]]
+name = "gh.pr_diff"
+params = "repo: Text, pr: Int"
+returns = "Text"
+needs = ["net"]
+idempotent = true
+description = "Fetches the diff of a pull request."
+
+[[flow]]
+name = "review_diff"
+params = "diff: Text"
+returns = "Text"
+steps = "Rate the diff's risk and write a short review. A high-risk change waits for a person to approve."
+
+[[flow]]
+name = "review"
+params = "repo: Text, pr: Int"
+returns = "Text"
+steps = "Fetch the pull request's diff, review it with review_diff, and return the review."
+authority = ['net("api.github.com")']

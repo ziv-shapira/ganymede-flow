@@ -1,0 +1,57 @@
+# A spec for `gmd generate`: a bot that reviews a GitHub pull request and posts its review.
+#
+#   gmd generate examples/specs/review-bot.toml review-bot
+#
+# See docs/generate.md. This file is an input to the generator, not a project: nothing here runs on its own.
+
+[project]
+name = "review-bot"
+purpose = """
+Review a GitHub pull request. Read its diff, rate how risky the change is, and write a short review. A
+high-risk change waits for a maintainer's approval before the review is posted to the pull request.
+"""
+
+[budget]
+calls = 12                     # model calls, per flow: the generated flows must stay inside this
+time = "30min"                 # includes time spent waiting for the maintainer
+
+# The two tools talk to the GitHub API, and nothing else. The tools only declare the KIND of authority they
+# use; the flow below holds the scope (which host), so the generated agents can never reach further.
+
+[[tool]]
+name = "gh.pr_diff"
+params = "repo: Text, pr: Int"
+returns = "Text"
+needs = ["net"]
+idempotent = true
+description = "Fetches the unified diff of a pull request, given its repository (owner/name) and number."
+
+[[tool]]
+name = "gh.post_comment"
+params = "repo: Text, pr: Int, body: Text"
+returns = "Text"
+needs = ["net"]
+idempotent = false             # posting twice would comment twice: a crashed run is not re-run unasked
+description = "Posts a comment on a pull request and returns the comment's URL."
+
+# `review_diff` is pure model work with no authority, so it can be tested and tried with no network at all.
+[[flow]]
+name = "review_diff"
+params = "diff: Text"
+returns = "Text"
+steps = """
+Rate the diff's risk as low, medium or high, with a one-line reason for the rating. Write a short review for the
+author: what the change does, what worries the reviewer, and what to check before merging. Return the review as
+text that starts with the risk rating. A high-risk change must wait for a person to approve before the review is
+returned.
+"""
+
+[[flow]]
+name = "review"
+params = "repo: Text, pr: Int"
+returns = "Text"
+steps = """
+Fetch the pull request's diff with gh.pr_diff, produce the review with review_diff, post it with gh.post_comment,
+and return the review text. If review_diff fails, post nothing.
+"""
+authority = ['net("api.github.com")']

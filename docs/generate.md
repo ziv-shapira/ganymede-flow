@@ -1,0 +1,97 @@
+# `gmd generate` (experimental)
+
+`gmd generate SPEC [PATH]` builds a ganymede-flow project from a spec: a short TOML file that says what the
+project is for, which flows it has, and which tools those flows may use. The project it writes already passes
+`gmd check` and `gmd test`, and its flows fit the budget the spec gives.
+
+**It is experimental.** The spec format, the plan and the prompts may change in any minor release, and the
+compatibility promises in [language.md](language.md#versioning) and [python-api.md](python-api.md) do not cover
+them. The projects it writes are ordinary ganymede-flow projects: once written, they are yours.
+
+```sh
+gmd generate review-bot.toml                 # writes ./review-bot, after you approve the plan
+gmd generate review-bot.toml out --yes       # approve without asking
+gmd generate review-bot.toml out --mock script.json --yes     # no API key: scripted model answers
+```
+
+## The spec
+
+```toml
+[project]
+name = "review-bot"
+purpose = "Review a pull request's diff, rate its risk, and ask a person to approve the risky ones."
+
+[budget]                       # optional: every flow must fit it, by `gmd estimate`
+calls = 10
+time = "5min"
+cost = "$0.50"                 # checked only when the project's models have prices
+
+[[tool]]
+name = "gh.comment"
+params = "pr: Int, body: Text"
+returns = "Unit"
+needs = ["net"]                # the kinds of authority the tool uses; required, kinds only
+idempotent = false
+description = "Posts a comment on a pull request."
+
+[[flow]]
+name = "review"
+params = "diff: Text"
+returns = "Text"
+steps = "Rate the diff's risk; a high risk waits for approval; return a short review."
+authority = ["fs.read", 'net("api.github.com")']     # what the flow may hand out, scopes included
+```
+
+- `[project]` needs `name` (letters, digits, spaces and `. _ -`) and `purpose`.
+- A `[[flow]]` needs `name` (one word), `returns` and `steps`; `params` is the parameter list as written in a
+  `.gmd` file. The generated flow has exactly this signature. `authority` lists the capabilities the flow holds.
+- A `[[tool]]` needs `name`, `returns` and `needs`. In this version a tool's types are limited to the built-in
+  ones (`Text`, `Int`, `Float`, `Bool`, `Unit`, lists, optionals and maps of them).
+- Every problem in a spec is reported at once, and unknown sections and keys are errors.
+
+## What is written, and by whom
+
+| Written by `gmd generate`, the same every time | Written by the model |
+|---|---|
+| `ganymede.toml` | the types, agents and flows in `src/main.gmd` |
+| `src/tools.gmd`: every `tool` and a `caps` set per flow with `authority` | the `test` declarations in `src/main.gmd` |
+| `tools/<tool>.py`: a stub that raises `NotImplementedError` | `mock.json`, the scripted answers for `gmd run --mock` |
+| `README.md`, `.gitignore`, `generate.lock.json` | |
+
+The model never writes authority. It cannot declare a `tool` or a `caps` set, so a flow can hold only what the
+spec gave it: a draft that declares its own is sent back. The tool bodies are yours to write; they are stubs.
+
+## How a draft is accepted
+
+1. The spec's tools and authority must check on their own, before any model is asked anything.
+2. The model proposes a plan (types, agents, flows, tests). It is shown to you, and nothing is written unless you
+   approve it (`--yes` approves without asking; with no terminal and no `--yes` the command stops).
+3. The model writes a draft. The draft is then verified:
+   - the project checks with no errors,
+   - every flow in the spec is declared with the spec's signature, and `grants` its authority set,
+   - there is at least one `test`, every test passes, and every flow is called by some test,
+   - `mock.json` is a JSON object that scripts exactly the agents the draft declares,
+   - the worst case from `gmd estimate` fits the spec's `[budget]`.
+4. A draft with problems goes back to the model with each problem as plain text, diagnostic codes included, up
+   to `--max-attempts` times (default 4). If it still has problems, the command prints them and writes nothing.
+5. Only a verified project is written, into a folder that does not exist or is empty. Existing files are never
+   overwritten.
+
+`generate.lock.json` records the `ganymede-flow` version, the language version, a hash of the spec and the
+approved plan.
+
+## The model
+
+The generator is itself a small ganymede-flow project (agents with typed answers and call and time budgets);
+`gmd generate` runs it with the same model access as `gmd run`: `ANTHROPIC_API_KEY`, or `--mock FILE`. A mock
+script for it gives answers for the agents `plan_project`, `write_draft` and `repair_draft`; one script serves
+the whole generation, so successive repairs take successive answers. It uses the default model of
+`ganymede.toml`'s template (`claude-sonnet-5-5`), not the one of the project it writes.
+
+## Limits
+
+- The same spec can give different projects. Keep the approved plan and `generate.lock.json` with the result.
+- Tools are stubs, and the model does not write host code.
+- There is no regeneration: it will not touch a folder that already has files in it.
+- `mock.json` is checked for shape, not run, so its answers may not fit what a flow needs; `gmd run --mock`
+  tells you.

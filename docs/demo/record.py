@@ -1,10 +1,12 @@
-"""Record the terminal animation at the top of the README (docs/demo/demo.svg) from real `gmd` output.
+"""Record the README's terminal animations from real `gmd` output.
 
-    python docs/demo/record.py
+    python docs/demo/record.py             # both
+    python docs/demo/record.py demo        # docs/demo/demo.svg: check, estimate, run, resume
+    python docs/demo/record.py generate    # docs/demo/generate.svg: `gmd generate` from a spec
 
-It copies the demo project to a temporary folder, runs each command there with the scripted answers in
-demo/mock.json (no API key needed), and writes an SVG that types each command and shows what it printed. The
-animation uses SMIL, which GitHub and browsers play in an <img>. Run it again when the output changes.
+Each recording copies its project to a temporary folder, runs each command there with scripted model answers
+(no API key needed), and writes an SVG that types each command and shows what it printed. The animation uses
+SMIL, which GitHub and browsers play in an <img>. Run it again when the output changes.
 """
 from __future__ import annotations
 
@@ -15,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -26,37 +29,84 @@ CHAR_W, LINE_H, FONT = 7.8, 18, 13
 PAD_X, PAD_TOP, PAD_BOTTOM = 18, 44, 18
 TYPE_S, AFTER_TYPE_S, LINE_S = 0.035, 0.45, 0.05
 
-# each scene: the command shown, the arguments it runs with, lines to keep, and how long to show the result
-SCENES = [
-    ("gmd check", ["check"], None, 2.6),
-    ("gmd estimate src/main.gmd", ["estimate", "src/main.gmd"], 10, 3.6),
-    ('gmd run src/main.gmd triage "I was charged twice!" --mock mock.json',
-     ["run", "src/main.gmd", "triage", "I was charged twice!", "--mock", "mock.json"], None, 4.0),
-    ("gmd resume {run} --approve --mock mock.json", ["resume", "{run}", "--approve", "--mock", "mock.json"], None, 5.0),
-]
+@dataclass
+class Recording:
+    out: str                  # the SVG, in docs/demo/
+    source: Path              # copied to a temporary folder; the first scene runs in it
+    title: str
+    label: str
+    # each scene: the command shown, the arguments it runs with, lines to keep, how long to show the result, and
+    # the folder (inside the copy) it runs in
+    scenes: list
 
 
-def record() -> list[tuple[str, list[str], float]]:
+RECORDINGS = {
+    "demo": Recording(
+        "demo.svg", ROOT / "demo",
+        "ganymede-flow: check a flow, see its worst case, run it until it waits for approval, and resume it",
+        "gmd check, estimate, run and resume in a terminal",
+        [("gmd check", ["check"], None, 2.6, "."),
+         ("gmd estimate src/main.gmd", ["estimate", "src/main.gmd"], 10, 3.6, "."),
+         ('gmd run src/main.gmd triage "I was charged twice!" --mock mock.json',
+          ["run", "src/main.gmd", "triage", "I was charged twice!", "--mock", "mock.json"], None, 4.0, "."),
+         ("gmd resume {run} --approve --mock mock.json",
+          ["resume", "{run}", "--approve", "--mock", "mock.json"], None, 5.0, ".")]),
+    "generate": Recording(
+        "generate.svg", HERE / "generate",
+        "ganymede-flow: generate a project from a spec, then check, test and run it",
+        "gmd generate writing a project from a spec, then gmd check, test and run on it",
+        [("gmd generate review-bot.toml --mock script.json --yes",
+          ["generate", "review-bot.toml", "--mock", "script.json", "--yes"], None, 5.0, "."),
+         ("gmd check", ["check"], None, 2.4, "review-bot"),
+         ("gmd test", ["test"], None, 3.2, "review-bot"),
+         ('gmd run src/main.gmd review_diff "auth.py: skip the password check" --mock mock.json --yes',
+          ["run", "src/main.gmd", "review_diff", "auth.py: skip the password check", "--mock", "mock.json", "--yes"],
+          None, 4.5, "review-bot")]),
+}
+
+
+def record(rec: Recording) -> list[tuple[str, list[str], float]]:
     shown = []
     with tempfile.TemporaryDirectory() as tmp:
-        project = Path(tmp) / "demo"
-        shutil.copytree(ROOT / "demo", project, ignore=shutil.ignore_patterns(".ganymede", "node_modules"))
+        project = Path(tmp) / "work"
+        shutil.copytree(rec.source, project, ignore=shutil.ignore_patterns(".ganymede", "node_modules"))
         env = {**os.environ, "NO_COLOR": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
         env.pop("ANTHROPIC_API_KEY", None)
         run_id = ""
-        for command, args, keep, hold in SCENES:
+        for command, args, keep, hold, where in rec.scenes:
             args = [a.replace("{run}", run_id) for a in args]
-            done = subprocess.run(GMD + args, cwd=project, env=env, stdout=subprocess.PIPE,
+            done = subprocess.run(GMD + args, cwd=project / where, env=env, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, text=True, encoding="utf-8", stdin=subprocess.DEVNULL)
             text = done.stdout
             found = re.search(r"\brun_[0-9a-f]+\b", text)
             run_id = run_id or (found.group(0) if found else "")
-            lines = [tidy(line) for line in text.replace(" ".join(GMD[1:]), "gmd").splitlines()]
-            lines = drop_prompt([line for line in lines if not line.startswith("  resume with:")])
+            for here in {str(project / where), str((project / where).resolve())}:       # paths as the project sees them
+                text = text.replace(here + os.sep, "")
+            text = text.replace("python " + " ".join(GMD[1:]), "gmd").replace(" ".join(GMD[1:]), "gmd")
+            lines = [tidy(line) for line in text.splitlines()]
+            lines = drop_next(drop_prompt([line for line in lines if not line.startswith("  resume with:")]))
             while lines and not lines[-1].strip():
                 lines.pop()
             shown.append((command.replace("{run}", run_id), lines[:keep] if keep else lines, hold))
     return shown
+
+
+def drop_next(lines: list[str]) -> list[str]:
+    """`gmd generate` ends with a `Next:` list of commands the recording runs itself; leave it out, and write the
+    folder it made with a `/`, whatever the platform."""
+    out, skip = [], False
+    for line in lines:
+        if line == "Next:":
+            skip = True
+            continue
+        if skip:
+            skip = line.startswith("  ")
+            if skip:
+                continue
+            if not line.strip():
+                continue
+        out.append(re.sub(r"^(generated \S+?)\\$", r"\1/", line))
+    return out
 
 
 def drop_prompt(lines: list[str]) -> list[str]:
@@ -78,6 +128,8 @@ def drop_prompt(lines: list[str]) -> list[str]:
 
 def tidy(line: str) -> str:
     line = line.replace(sys.executable + " -m ganymede_flow_cli", "gmd").replace("python -m ganymede_flow_cli", "gmd")
+    if line.startswith("── "):                  # a file heading: the same on every platform
+        line = line.replace("\\", "/")
     return line if len(line) <= COLS else line[: COLS - 1] + "…"
 
 
@@ -94,7 +146,7 @@ def colour(line: str) -> str:
     return ""
 
 
-def svg(scenes: list[tuple[str, list[str], float]]) -> str:
+def svg(scenes: list[tuple[str, list[str], float]], title: str, label: str) -> str:
     rows = max(len(lines) for _, lines, _ in scenes) + 2
     width = round(PAD_X * 2 + COLS * CHAR_W)
     height = PAD_TOP + rows * LINE_H + PAD_BOTTOM
@@ -124,8 +176,8 @@ def svg(scenes: list[tuple[str, list[str], float]]) -> str:
         parts.append("".join(g))
         t = end + 0.3
     total = t + 1.0
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-label="gmd check, estimate, run and resume in a terminal">
-<title>ganymede-flow: check a flow, see its worst case, run it until it waits for approval, and resume it</title>
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-label="{html.escape(label)}">
+<title>{html.escape(title)}</title>
 <style>
   text {{ font: {FONT}px ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; fill: #d8d8d2; white-space: pre; }}
   .prompt {{ fill: #69db7c; }} .cmd {{ fill: #ffffff; font-weight: 600; }}
@@ -145,6 +197,12 @@ def show(start: float, end: float) -> str:
 
 
 if __name__ == "__main__":
-    out = HERE / "demo.svg"
-    out.write_text(svg(record()), encoding="utf-8")
-    print(f"wrote {out}")
+    wanted = sys.argv[1:] or list(RECORDINGS)
+    unknown = [w for w in wanted if w not in RECORDINGS]
+    if unknown:
+        raise SystemExit(f"unknown recording {unknown[0]!r}; choose from: {', '.join(RECORDINGS)}")
+    for name in wanted:
+        rec = RECORDINGS[name]
+        out = HERE / rec.out
+        out.write_text(svg(record(rec), rec.title, rec.label), encoding="utf-8")
+        print(f"wrote {out}")
