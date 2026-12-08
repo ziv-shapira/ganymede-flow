@@ -5,7 +5,7 @@
 | **Status** | Living document — source of truth for *what* ganymede-flow is and *why* |
 | **Current release** | 1.0.2 (2026-12-06) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
-| **Last updated** | 2026-12-06 |
+| **Last updated** | 2026-12-08 |
 
 ## How to use this document
 
@@ -253,6 +253,7 @@ the tool*, not left to discipline:
 | R-CLI-9 | `gmd threads expire [--idle TIME] [--dry-run]` forgets every thread idle longer than `--idle`, else `[run] thread_ttl` (refused with neither), and lists them; `--dry-run` only lists. | Shipped 0.15.0 |
 | R-CLI-10 | `gmd eval` takes `--score` more than once, and every run is scored by each scorer (each refused before anything runs if it is not a flow returning `Float`, is given twice, or needs a key a case lacks); a run whose flow or one scorer does not finish scores 0.0 with all of them. `--repeat N` (1 to 100) runs each case N times. It reports per case the mean over runs and scorers, each scorer's mean and, with `--repeat`, the spread (standard deviation over the runs); overall the mean, each scorer's mean and its spread. `--budget` covers the flow and every scorer times cases times runs; `--baseline` also compares each scorer's mean, and still exits 1 only when the overall mean drops. Extends R-CLI-7. | Shipped 0.15.0 |
 | R-CLI-11 | `gmd threads` lists each thread's states, `gmd threads show ID` shows their values with the run or source that wrote them, and `gmd threads clear ID` forgets memory and state (`--state NAME` one state, `--agent NAME` one agent's memory). | Shipped 0.15.0 |
+| R-CLI-13 | `gmd generate SPEC [PATH]` (**experimental**; outside the stable interfaces of G5) builds a project from a TOML spec ([generate.md](../docs/generate.md)). Tools, the capability set each flow holds, `ganymede.toml` and tool stubs are rendered from the spec; a model, run by a generator project written in `.gmd`, drafts `src/main.gmd` and `mock.json` and cannot declare tools or capabilities. The plan is approved before anything is written (`--yes` skips the question; with no terminal and no `--yes` it stops). A draft is written only when it checks, every flow has the spec's signature and grants and a passing test, `mock.json` scripts exactly its agents, and `gmd estimate` fits the spec's budget; otherwise problems go back to the model at most `--max-attempts` times, then nothing is written. Writes only into an empty or new folder; `--mock` needs no API key. | Built |
 | R-CLI-12 | `gmd run` and `gmd resume` take `--stream`: every event (R-RUN-17) as a JSON line on stdout, the result being the `finished` event; exit codes are unchanged. `--journal` and `GANYMEDE_JOURNAL` take a `postgresql://` URL or a `tinydb:FILE` location (R-RUN-16), and `gmd doctor` checks either without creating or changing anything (reachable, format, runs). | Shipped 0.15.0; TinyDB in the next release |
 
 ### 5.8 HTTP server (`gmd serve`) — spec: [http-api.md](../docs/http-api.md)
@@ -1009,4 +1010,5 @@ Taken while building:
 | 2026-12-05 | Released 1.0.0: R-LANG-37 and R-TRY-1 to R-TRY-3 marked Shipped 1.0.0; current release updated. From 1.0 the Python API only grows until 2.0 (NFR-3, python-api.md). |
 | 2026-12-05 | Released 1.0.1, a maintenance release with no requirement changes: current release updated. |
 | 2026-12-06 | Released 1.0.2, a maintenance release with no requirement changes: current release updated. |
+| 2026-12-08 | Built `gmd generate` (experimental): R-CLI-13 added as Built, with the decisions taken (a TOML spec; authority and tools rendered, never generated; the generator is itself a `.gmd` project; the plan is approved first; a bounded repair loop on stable diagnostic codes; nothing written unless verified; empty folders only; no new diagnostic codes or keywords). Regenerating into an existing project, tool bodies and a saved plan to re-render without a model are not built. |
 | 2026-12-07 | The journal became an interface (`JournalStore`) with SQLite, PostgreSQL, TinyDB and in-memory backends (R-RUN-1, R-RUN-16, R-CLI-12, R-PY-13, NFR-2). Nothing was removed; the tool-code folder scan no longer reaches above the project (see CHANGELOG). |
