@@ -1,0 +1,46 @@
+{
+  "plan_project": [
+    {
+      "summary": "Rate a pull request's risk, ask a person about risky changes, and fetch the diff safely.",
+      "items": [
+        {
+          "kind": "type",
+          "name": "Review",
+          "summary": "A risk rating, the reason, and the review text."
+        },
+        {
+          "kind": "agent",
+          "name": "assess",
+          "summary": "Reads a diff and returns a typed Review."
+        },
+        {
+          "kind": "flow",
+          "name": "review_diff",
+          "summary": "Waits for approval when the risk is high."
+        },
+        {
+          "kind": "flow",
+          "name": "review",
+          "summary": "Fetches the diff with gh.pr_diff; holds only net(api.github.com)."
+        },
+        {
+          "kind": "test",
+          "name": "3 tests",
+          "summary": "Every agent, tool and approval mocked."
+        }
+      ]
+    }
+  ],
+  "write_draft": [
+    {
+      "source": "// Rate a diff, ask a person about the risky ones, and review a pull request end to end.\n\ntype Risk   = low | medium | high\ntype Review = { risk: Risk, reason: Text \"One line\", text: Text \"The review, for the author\" }\n\nagent assess(diff: Text) -> Review\n  { \"Rate the risk of this diff as low, medium or high, say why in one line, and write a short review.\\n\\n{diff}\" }\n\nflow review_diff(diff: Text) -> Text\n  within { calls: 4, time: 30min }\n{\n  let r = assess(diff)\n  if r.risk == high {\n    await human.approve(r)\n  }\n  return r.text\n}\n\nflow review(repo: Text, pr: Int) -> Text\n  grants review_authority\n  within { calls: 6, time: 30min }\n{\n  let diff = gh.pr_diff(repo, pr)\n  return review_diff(diff)\n}\n\ntest \"a high-risk change waits for approval\" {\n  mock assess(d) = { risk: high, reason: \"touches auth\", text: \"High risk: changes the login check.\" }\n  mock human.approve(v) = approved\n  expect review_diff(\"diff\") == \"High risk: changes the login check.\"\n  expect calls(human.approve) == 1\n}\n\ntest \"a low-risk change needs no approval\" {\n  mock assess(d) = { risk: low, reason: \"docs only\", text: \"Low risk: a typo fix.\" }\n  mock human.approve(v) = approved\n  expect review_diff(\"diff\") == \"Low risk: a typo fix.\"\n  expect calls(human.approve) == 0\n}\n\ntest \"review fetches the diff and reviews it\" {\n  mock gh.pr_diff(r, p) = \"diff\"\n  mock assess(d) = { risk: low, reason: \"docs only\", text: \"Low risk: a typo fix.\" }\n  mock human.approve(v) = approved\n  expect review(\"acme/app\", 7) == \"Low risk: a typo fix.\"\n  expect calls(gh.pr_diff) == 1\n}\n",
+      "mock_json": "{\"assess\": [{\"risk\": \"high\", \"reason\": \"touches auth\", \"text\": \"High risk: changes the login check.\"}]}"
+    }
+  ],
+  "repair_draft": [
+    {
+      "source": "// Rate a diff, ask a person about the risky ones, and review a pull request end to end.\n\ntype Risk   = low | medium | high\ntype Review = { risk: Risk, reason: Text \"One line\", text: Text \"The review, for the author\" }\n\nagent assess(diff: Text) -> Review\n  { \"Rate the risk of this diff as low, medium or high, say why in one line, and write a short review.\\n\\n{diff}\" }\n\nflow review_diff(diff: Text) -> Text\n  within { calls: 4, time: 30min }\n{\n  let r = assess(diff)\n  if r.risk == high {\n    await human.approve(r)\n  }\n  return r.text\n}\n\nflow review(repo: Text, pr: Int) -> Text\n  grants review_authority\n  within { calls: 6, time: 30min }\n{\n  let diff = gh.pr_diff(repo, pr)\n  return review_diff(diff)\n}\n\ntest \"a high-risk change waits for approval\" {\n  mock assess(d) = { risk: high, reason: \"touches auth\", text: \"High risk: changes the login check.\" }\n  mock human.approve(v) = approved\n  expect review_diff(\"diff\") == \"High risk: changes the login check.\"\n  expect calls(human.approve) == 1\n}\n\ntest \"a low-risk change needs no approval\" {\n  mock assess(d) = { risk: low, reason: \"docs only\", text: \"Low risk: a typo fix.\" }\n  mock human.approve(v) = approved\n  expect review_diff(\"diff\") == \"Low risk: a typo fix.\"\n  expect calls(human.approve) == 0\n}\n\ntest \"review fetches the diff and reviews it\" {\n  mock gh.pr_diff(r, p) = \"diff\"\n  mock assess(d) = { risk: low, reason: \"docs only\", text: \"Low risk: a typo fix.\" }\n  mock human.approve(v) = approved\n  expect review(\"acme/app\", 7) == \"Low risk: a typo fix.\"\n  expect calls(gh.pr_diff) == 1\n}\n",
+      "mock_json": "{\"assess\": [{\"risk\": \"high\", \"reason\": \"touches auth\", \"text\": \"High risk: changes the login check.\"}]}"
+    }
+  ]
+}
