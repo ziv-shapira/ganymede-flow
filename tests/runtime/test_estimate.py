@@ -4,6 +4,7 @@ manifest prices, and the budget-related CLI behaviour.
 Hand-built ASTs; no Lark, no network.
 Run:  python -m pytest tests/runtime/test_estimate.py     (or)    python tests/runtime/test_estimate.py
 """
+import dataclasses
 import json
 import os
 import sys
@@ -16,10 +17,10 @@ sys.path.insert(0, ROOT)
 from ganymede_flow import doctor  # noqa: E402
 from ganymede_flow_cli import cli  # noqa: E402
 from ganymede_flow import nodes as N  # noqa: E402
-from ganymede_flow.budget import Price  # noqa: E402
+from ganymede_flow.budget import Limits, Price  # noqa: E402
 from ganymede_flow.checker import Checker  # noqa: E402
-from ganymede_flow.estimate import (Est, EstimateConfig, Estimator, budget_diagnostics, format_estimate,  # noqa: E402
-                               missing_prices)
+from ganymede_flow.estimate import (ZERO, Est, EstimateConfig, Estimator, budget_diagnostics,  # noqa: E402
+                                    format_estimate, missing_prices)
 from ganymede_flow.project import ManifestError, load_manifest  # noqa: E402
 from tests.lang.test_checker import P, T, V, call, prelude, spec  # noqa: E402
 from tests.runtime.test_interp import FULL  # noqa: E402
@@ -177,6 +178,115 @@ def test_estimate_table_shows_totals_declared_budget_and_assumptions():
     assert "cost shows n/a" not in text                                  # prices were given
     unpriced = format_estimate(chk, est(chk), f)
     assert "cost shows n/a" in unpriced and "n/a" in unpriced
+
+
+# ---------- gaps a mutation-testing pass found (2026-12-08) ----------
+def shown(chk, f):
+    """(depth, label) of every statement `gmd estimate` lists for the flow, in order."""
+    lines: list = []
+    est(chk).flow(f, cap=False, lines=lines)
+    return [(dep, lab) for dep, lab, _ in (ln for ln in lines if ln is not None)]
+
+
+def test_an_estimate_is_immutable_so_the_shared_zero_cannot_be_changed():
+    for attempt in (lambda: setattr(ZERO, "calls", 1), lambda: setattr(Est(1, 2, 3, 4, 5), "ms", 0)):
+        try:
+            attempt()
+        except dataclasses.FrozenInstanceError:
+            continue
+        raise AssertionError("an Est can be changed after it is made")
+    assert hash(Est(1, 2, 3, 4, 5)) == hash(Est(1, 2, 3, 4, 5)) and ZERO == Est()
+
+
+def test_the_dearer_of_two_branches_has_an_unknown_cost_if_either_is_unknown():
+    assert Est(1, 1, 1, 5, 10).alt(Est(2, 1, 1, 7, 5)) == Est(2, 1, 1, 7, 10)
+    assert Est(1, 1, 1, None, 1).alt(Est(1, 1, 1, 7, 1)).cost is None
+    assert Est(1, 1, 1, 5, 1).alt(Est(1, 1, 1, None, 1)).cost is None
+    assert Est(1, 1, 1, None, 1).alt(Est(1, 1, 1, None, 1)).cost is None
+
+
+def test_parallel_branches_run_eight_at_a_time_by_default():
+    chk, _ = make(calls_of("texty") + [N.Return(N.Ident("task"))])
+    e, one = est(chk), Est(ms=1000)
+    assert EstimateConfig().max_parallel == 8
+    assert [e.waves(one, n).ms for n in (1, 8, 9, 16, 17)] == [1000, 1000, 2000, 2000, 3000]
+
+
+def test_a_token_cap_at_exactly_the_estimate_changes_nothing():
+    e = Est(calls=3, tin=24_288, tout=12_288, cost=None, ms=90_000)
+    assert e.capped(Limits(tokens=e.tokens)) == e                     # at the limit: not over it
+    assert e.capped(Limits(tokens=e.tokens - 1)).tokens == e.tokens - 1
+
+
+def test_an_agent_that_may_call_another_agent_adds_the_dearest_callee_per_tool_slot():
+    boss = N.AgentDecl("boss", [P("x", "Text")], T("Text"), tools=["texty"], prompt="{x}")
+    chk, _ = make(calls_of("texty") + [N.Return(N.Ident("task"))], extra=[boss])
+    # boss's own 8 rounds, plus `texty` up to tools_per_round (4) times in each of them
+    assert est(chk).agent(chk.callables["boss"]) == TOOLY + TEXT.times(8 * 4)
+    assert est(chk).agent(chk.callables["tooly"]) == TOOLY            # a plain tool adds no model calls
+
+
+def test_estimate_lines_are_indented_by_how_deeply_they_are_nested():
+    chk, f = make([N.Loop(3, calls_of("typed")), N.Return(N.Ident("task"))])
+    assert shown(chk, f) == [(0, "loop max 3   (lines below: one iteration)"), (1, "let v0 = typed(…)")]
+    judge = N.AgentDecl("judge", [P("x", "Text")], T("Verdict"), prompt="{x}")
+    arms = [N.Arm("approved", None, N.Return(N.Ident("task"))),
+            N.Arm("rejected", "why", N.Return(call("texty", "task")))]
+    chk, f = make([N.Match(call("judge", "task"), arms)], extra=[judge])
+    assert shown(chk, f) == [(0, "match …"), (1, "return texty(…)")]     # an arm sits one level in
+
+
+def test_the_table_is_as_wide_as_its_widest_indented_label():
+    name = "result_of_the_typed_agent_call_x"
+    chk, f = make([N.Loop(3, [N.Let(name, False, call("typed", "task"))]), N.Return(N.Ident("task"))])
+    rule = next(ln.strip() for ln in format_estimate(chk, est(chk), f).splitlines() if set(ln.strip()) == {"─"})
+    label = f"let {name} = typed(…)"
+    assert len(label) + 4 > 43                                        # wider than the loop line and the 34 floor
+    assert len(rule) == len(label) + 2 * 1 + 2 + 47                   # label, 2 per level of depth, 2 of padding
+
+
+def test_the_warning_lists_only_the_top_level_statements():
+    chk, f = make([N.Loop(3, calls_of("typed")), N.Return(N.Ident("task"))], budget={"calls": "5"})
+    notes = budget_diagnostics(chk, est(chk))[0].notes
+    assert any(n.startswith("loop max 3") for n in notes) and not any("let v0" in n for n in notes)
+
+
+def test_a_limit_is_exceeded_only_above_it_not_at_it():
+    four = calls_of("typed", "texty") + [N.Return(N.Ident("task"))]           # 4 calls
+    chk, _ = make(four, budget={"calls": "4"})
+    assert budget_diagnostics(chk, est(chk)) == []
+    chk, _ = make(four, budget={"calls": "3"})
+    assert "calls 4 > 3" in budget_diagnostics(chk, est(chk))[0].message
+    half_minute = calls_of("texty") + [N.Return(N.Ident("task"))]             # exactly 30 s
+    chk, _ = make(half_minute, budget={"time": "30s"})
+    assert budget_diagnostics(chk, est(chk)) == []
+    chk, _ = make(half_minute, budget={"time": "29s"})
+    assert "time 30s > 29s" in budget_diagnostics(chk, est(chk))[0].message
+    chk, _ = make([N.Loop(3, calls_of("typed")), N.Return(N.Ident("task"))], budget={"time": "1min"})
+    assert "time 4m30s > 1m" in budget_diagnostics(chk, est(chk))[0].message
+
+
+def test_a_malformed_budget_gets_no_estimate_warning_the_checker_reports_it():
+    f = N.FlowDecl("go", [P("task", "Text")], T("Text"), calls_of("typed", "texty") + [N.Return(N.Ident("task"))],
+                   grants=FULL, budget={"calls": "1", "bogus": "2"})
+    chk = Checker(N.Program(agents() + [f]))
+    assert any(d.is_error for d in chk.run())                         # E060: the budget has an unknown key
+    assert budget_diagnostics(chk, est(chk)) == []                    # one problem, reported once
+
+
+def test_a_cost_budget_anywhere_in_a_flow_needs_a_price():
+    inside = N.Within({"cost": "$0.10"}, calls_of("typed"))
+    for body in ([inside], [N.Loop(2, [inside])], [N.If(N.Eq(N.Ident("task"), N.Str("x")), [inside], [])],
+                 [N.Within({"calls": "9"}, [N.Block([inside])])]):
+        chk, _ = make(body + [N.Return(N.Ident("task"))])
+        assert missing_prices(chk, {}) == ["claude-sonnet-5-5"], body
+        assert missing_prices(chk, PRICES) == []
+
+
+def test_the_table_says_when_a_cost_limit_cannot_be_judged():
+    chk, f = make(calls_of("typed") + [N.Return(N.Ident("task"))], budget={"cost": "$0.10"})
+    assert "? cost: unknown (no price configured for the model)" in format_estimate(chk, est(chk), f)
+    assert "⚠ cost: worst case $0.2572 exceeds the limit $0.1000" in format_estimate(chk, est(chk, prices=PRICES), f)
 
 
 # ---------- manifest ----------
