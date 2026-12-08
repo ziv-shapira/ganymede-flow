@@ -308,6 +308,7 @@ the tool*, not left to discipline:
 | R-TRY-1 | An example gallery in `examples/*/`: complete projects, each with a README and `test` declarations, covering parallel work, scoped capabilities, approvals, reviews, thread memory and state, documents and event waits. The test suite fails if one does not check with no errors or warnings, or one of its tests fails. | Shipped 1.0.0 |
 | R-TRY-2 | A browser playground (`playground/`), published to GitHub Pages from `main`, runs the engine built from the same commit in Pyodide: check with clickable diagnostics, `test` declarations, and runs with a mock script, where approvals are approved and a run waiting for an answer, an event or time can be continued. Runs of unchanged files share an in-memory journal and one thread. Tools do not run in the browser. | Shipped 1.0.0 |
 | R-TRY-3 | The README opens with an animated recording of `gmd check`, `estimate`, `run` and `resume`, made from real output by `docs/demo/record.py`. | Shipped 1.0.0 |
+| R-TRY-4 | The README shows `gmd generate` (R-CLI-13) in a second animated recording, made from real output with scripted model answers by `python docs/demo/record.py generate` from the spec and script in `docs/demo/generate/`: the plan, the written files, then `check`, `test` and `run` on the result. | Built |
 
 ## 6. Non-functional requirements
 
@@ -1011,4 +1012,5 @@ Taken while building:
 | 2026-12-05 | Released 1.0.1, a maintenance release with no requirement changes: current release updated. |
 | 2026-12-06 | Released 1.0.2, a maintenance release with no requirement changes: current release updated. |
 | 2026-12-08 | Built `gmd generate` (experimental): R-CLI-13 added as Built, with the decisions taken (a TOML spec; authority and tools rendered, never generated; the generator is itself a `.gmd` project; the plan is approved first; a bounded repair loop on stable diagnostic codes; nothing written unless verified; empty folders only; no new diagnostic codes or keywords). Regenerating into an existing project, tool bodies and a saved plan to re-render without a model are not built. |
+| 2026-12-08 | Added R-TRY-4 as Built: the README's second recording, of `gmd generate`; `docs/demo/record.py` now makes either (`demo`, `generate`). |
 | 2026-12-07 | The journal became an interface (`JournalStore`) with SQLite, PostgreSQL, TinyDB and in-memory backends (R-RUN-1, R-RUN-16, R-CLI-12, R-PY-13, NFR-2). Nothing was removed; the tool-code folder scan no longer reaches above the project (see CHANGELOG). |
