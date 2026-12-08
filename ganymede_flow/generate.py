@@ -514,7 +514,7 @@ def _flow_problems(spec: Spec, src: str) -> list:
         if _norm(m["p"]) != _norm(f.params) or _norm(returns) != _norm(f.returns):
             problems.append(f"flow `{f.name}` must be declared `flow {f.name}({f.params}) -> {f.returns}` exactly as in the spec")
         if f.authority:
-            region = re.split(r"(?m)^[ \t]*(?:flow|agent|tool|type|caps|test|event|state)\b", code[m.end():], 1)[0]
+            region = re.split(r"(?m)^[ \t]*(?:flow|agent|tool|type|caps|test|event|state)\b", code[m.end():], maxsplit=1)[0]
             if not re.search(rf"\bgrants\s+{re.escape(f.caps_name)}\b", region):
                 problems.append(f"flow `{f.name}` must be declared `grants {f.caps_name}` (the authority the spec gives it)")
     return problems
