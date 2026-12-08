@@ -13,6 +13,17 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 1.2.0 - unreleased
+
+Still language version 1 and journal format 4. The Python API and the HTTP API are unchanged.
+
+- **`gmd generate` (experimental):** write a short TOML spec of what a project is for, its flows and its tools,
+  and `gmd generate spec.toml` builds the project. A model drafts the types, agents, flows, tests and mock
+  script; the tools and the authority each flow holds come straight from your spec, and the model cannot widen
+  them. A draft is written only when it checks, its tests pass, every flow has a test and its worst case fits
+  your budget; problems go back to the model a bounded number of times, and you approve the plan before any
+  file is written. Works with `--mock`, so it needs no API key to try. See [generate.md](docs/generate.md).
+
 ## 1.1.0 - 2026-12-07
 
 Still language version 1 and journal format 4. The Python API and the HTTP API only grow; journals in SQLite and
