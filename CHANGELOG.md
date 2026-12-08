@@ -22,7 +22,8 @@ Still language version 1 and journal format 4. The Python API and the HTTP API a
   script; the tools and the authority each flow holds come straight from your spec, and the model cannot widen
   them. A draft is written only when it checks, its tests pass, every flow has a test and its worst case fits
   your budget; problems go back to the model a bounded number of times, and you approve the plan before any
-  file is written. Works with `--mock`, so it needs no API key to try. See [generate.md](docs/generate.md).
+  file is written. Works with `--mock`, so it needs no API key to try. The README now shows it in a recording.
+  See [generate.md](docs/generate.md).
 - New tests for `gmd estimate` and the budget warnings (B001, B002), closing gaps a mutation-testing pass found:
   a limit is exceeded only above it and never at it (calls and time), a malformed budget gets no warning of its own,
   a cost budget nested anywhere in a flow still needs a price, and the estimate table's indentation and width.
