@@ -1,4 +1,4 @@
-"""The `gmd` command line: new, doctor, check, estimate, run, resume, runs, show, journal, serve, lsp.
+"""The `gmd` command line: new, generate, doctor, check, estimate, run, resume, runs, show, journal, serve, lsp.
 
 The subcommands themselves live in `commands/`, one module per group (`commands/run_resume.py`, `commands/
 serve_cmd.py`, ...). This module keeps the state and helpers several of them share, the handful of private
@@ -233,7 +233,7 @@ def cmd_lsp(args) -> int:
     return lsp_main()
 
 
-from .commands import (check, estimate_test_eval, journal_admin, new_doctor,  # noqa: E402
+from .commands import (check, estimate_test_eval, generate_cmd, journal_admin, new_doctor,  # noqa: E402
                        run_resume, runs_show_threads, serve_cmd, signal_cancel)
 # Kept here for anything that imported them from `cli` before the `commands` split.
 ADMIN_TOKEN_FILE, _write_admin_token = serve_cmd.ADMIN_TOKEN_FILE, serve_cmd._write_admin_token
@@ -252,6 +252,16 @@ def build_parser() -> argparse.ArgumentParser:
     n.add_argument("path")
     n.add_argument("--name", help="project name (default: the folder name)")
     n.set_defaults(fn=new_doctor.cmd_new)
+
+    gn = sub.add_parser("generate", help="(experimental) build a project from a spec: checked, tested, then written")
+    gn.add_argument("spec", help="the spec, a TOML file (see docs/generate.md)")
+    gn.add_argument("path", nargs="?", help="where to write the project (default: the spec's project name)")
+    gn.add_argument("--mock", metavar="FILE", help="scripted model answers instead of calling a model")
+    gn.add_argument("--yes", action="store_true", help="approve the plan without asking")
+    gn.add_argument("--max-attempts", type=int, default=4, metavar="N",
+                    help="how many times the model may repair a draft that does not check (default 4)")
+    gn.add_argument("--quiet", action="store_true", help="do not print progress")
+    gn.set_defaults(fn=generate_cmd.cmd_generate)
 
     d = sub.add_parser("doctor", help="check your setup and say how to fix what is missing")
     d.add_argument("path", nargs="?", default=".", help="project folder (default: current)")
