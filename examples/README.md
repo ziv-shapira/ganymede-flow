@@ -9,6 +9,7 @@ needed), then read its `src/*.gmd` file, which is commented as a walkthrough.
 | [research-brief](research-brief/) | Researches a topic on Wikipedia and writes a one-page brief | `net` scoped to one host, `try` for partial failure, a model per job, prompt templates |
 | [refund-desk](refund-desk/) | A support assistant that can refund orders, with a person approving each refund | tool `approval`, per-customer memory and `state`, capabilities you define, `human.ask` |
 | [invoice-intake](invoice-intake/) | Reads an invoice, checks its sums, waits a week for payment | `Document` input, `fs.read` scoped to a folder, `human.review` edits, `event.wait` |
+| [local-models](local-models/) | Sorts a support message into a typed ticket with a model on your own machine | a keyless OpenAI-compatible provider (Ollama, vLLM), a zero price, retries for small models |
 
 The [demo](../demo/) project is a smaller support-triage flow.
 

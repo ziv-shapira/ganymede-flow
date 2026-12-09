@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | **Status** | Living document — source of truth for *what* ganymede-flow is and *why* |
-| **Current release** | 1.2.0 (2026-12-08) |
+| **Current release** | 1.3.0 (2026-12-09) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
-| **Last updated** | 2026-12-08 |
+| **Last updated** | 2026-12-09 |
 
 ## How to use this document
 
@@ -190,6 +190,9 @@ the tool*, not left to discipline:
 | R-AGT-14 | In the JSON a model sees and gives (and tools, flow inputs and results, edits), a union member is: `null` for `none`; its name for a variant without a payload; the value itself for a `Text`, number, `Bool`, list or map; the object itself for a record when no other member is a record or a variant besides `none`; `{"variant", "value"}` otherwise. The tagged form is accepted for any member. A record field that may be `none` may be left out (it is `none`) and is not `required` in the schema. | Shipped 0.15.0 |
 | R-AGT-15 | Images and documents (R-LANG-36) go to Anthropic as image and document blocks (base64, URL or text source) and to OpenAI-compatible providers as content parts (a document by URL is a provider error there). Before a call, budgets count an image as 1,600 input tokens and a document by its size (10,000 by URL). | Shipped 0.15.0 |
 | R-AGT-16 | When someone listens to a run's events (R-RUN-17), agents' model calls stream: Anthropic and OpenAI-compatible providers are called with streaming and each piece of text becomes a `text` event as it arrives; the answer is checked as before once complete. Retries happen only before a stream starts. A mock script sends its answers in pieces too. A custom provider is passed `on_text` only if its `complete()` accepts it. | Shipped 0.15.0 |
+| R-AGT-17 | Local models work: a `[providers.NAME]` with `kind = "openai"` and a `base_url` may leave `key_env` out (Ollama, vLLM, llama.cpp, LM Studio need no key), and then no `Authorization` header is sent and `gmd doctor` reports "no key needed". Any other provider still needs `key_env`. Documented in language.md with a zero price for `cost` budgets, and shown by `examples/local-models`. | Shipped 1.3.0 |
+| R-CLI-14 | `gmd mcp [PATH]` serves a project's flows as tools of an MCP server over stdio ([docs/mcp.md](../docs/mcp.md)): one tool per flow in a file that checks cleanly, its input schema generated from the parameters' types (limits included), and a read-only `ganymede_run_status`. A call runs the flow with the checks, budgets, sandbox and journaling of `gmd run`. A run that waits for a person returns `suspended` with its run id and what it awaits; **the server exposes no tool to approve, reject, answer, signal or cancel**, so an agent cannot approve its own run. Errors in a call are tool errors, not protocol errors. Options: `--mock`, `--thread`, `--journal`. `Project.flow_schemas()` gives the Python API the same view (R-PY-14). | Shipped 1.3.0 |
+| R-PY-14 | `Project.flow_schemas()` returns each flow's name, file, description, budget, parameters (with JSON Schemas) and result schema. | Shipped 1.3.0 |
 
 ### 5.4 Tools and sandbox — spec: [security.md](../docs/security.md)
 
@@ -309,6 +312,7 @@ the tool*, not left to discipline:
 | R-TRY-2 | A browser playground (`playground/`), published to GitHub Pages from `main`, runs the engine built from the same commit in Pyodide: check with clickable diagnostics, `test` declarations, and runs with a mock script, where approvals are approved and a run waiting for an answer, an event or time can be continued. Runs of unchanged files share an in-memory journal and one thread. Tools do not run in the browser. | Shipped 1.0.0 |
 | R-TRY-3 | The README opens with an animated recording of `gmd check`, `estimate`, `run` and `resume`, made from real output by `docs/demo/record.py`. | Shipped 1.0.0 |
 | R-TRY-4 | The README shows `gmd generate` (R-CLI-13) in a second animated recording, made from real output with scripted model answers by `python docs/demo/record.py generate` from the spec and script in `docs/demo/generate/`: the plan, the written files, then `check`, `test` and `run` on the result. | Shipped 1.2.0 |
+| R-TRY-5 | Coding agents can write `.gmd`: an agent guide ([docs/writing-gmd.md](../docs/writing-gmd.md)) with a block to paste into `CLAUDE.md` or `AGENTS.md`, and `llms.txt` and `llms-full.txt` (the guide and the language reference) served with the playground. | Shipped 1.3.0 |
 
 ## 6. Non-functional requirements
 
@@ -1015,3 +1019,7 @@ Taken while building:
 | 2026-12-08 | Released 1.2.0: R-CLI-13 and R-TRY-4 marked Shipped 1.2.0; current release updated. 1.1.0 (2026-12-07), whose PRD update had been missed, is recorded now: the TinyDB journal and the journal interface in R-RUN-16 and R-CLI-12 are marked Shipped 1.1.0. |
 | 2026-12-08 | Added R-TRY-4 as Built: the README's second recording, of `gmd generate`; `docs/demo/record.py` now makes either (`demo`, `generate`). |
 | 2026-12-07 | The journal became an interface (`JournalStore`) with SQLite, PostgreSQL, TinyDB and in-memory backends (R-RUN-1, R-RUN-16, R-CLI-12, R-PY-13, NFR-2). Nothing was removed; the tool-code folder scan no longer reaches above the project (see CHANGELOG). |
+| 2026-12-09 | Added R-TRY-5 (an agent guide, `llms.txt` and `llms-full.txt`), Built. |
+| 2026-12-09 | Added R-AGT-17 (local models: `key_env` may be left out for an OpenAI-compatible provider with a `base_url`), Built. R-AGT-7 is unchanged for every other provider. |
+| 2026-12-09 | Added R-CLI-14 (`gmd mcp`) and R-PY-14 (`Project.flow_schemas()`), Built, with the decisions taken (a separate command rather than a `serve` flag; stdio only; no approval tools for the client; calls are synchronous and a run that waits comes back suspended). Serving over HTTP and streaming to the client are not built. |
+| 2026-12-09 | Released 1.3.0: R-TRY-5, R-AGT-17, R-CLI-14 and R-PY-14 marked Shipped 1.3.0; current release updated. |

@@ -504,6 +504,25 @@ takes the value under `[run]` in `ganymede.toml`, or the built-in default.
   base_url = "https://api.openai.com/v1"
   ```
 
+  **Local models.** A server of your own that speaks the same API (Ollama, vLLM, llama.cpp, LM Studio) needs no
+  key: for `kind = "openai"` with a `base_url`, leave `key_env` out and no `Authorization` header is sent. A
+  `cost` budget still needs a price for the model, so give it a zero price. Local models vary in how well they
+  follow a JSON Schema, so expect more invalid answers (`[run] max_retries`, or `retries` in an agent's `with`)
+  than from a hosted model, and `thinking` is not available.
+
+  ```toml
+  [models]
+  local = "ollama:llama3.1"
+
+  [providers.ollama]
+  kind = "openai"
+  base_url = "http://localhost:11434/v1"      # no key_env: nothing is sent
+
+  [prices."ollama:llama3.1"]
+  input = 0.0
+  output = 0.0
+  ```
+
 ### `flow`
 
 ```

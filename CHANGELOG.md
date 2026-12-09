@@ -13,6 +13,27 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 1.3.0 - 2026-12-09
+
+- **Help for coding agents:** [Writing `.gmd` with a coding agent](docs/writing-gmd.md) is a short guide, with a
+  block to paste into `CLAUDE.md` or `AGENTS.md`, that has Claude Code, Cursor, Copilot and the like write a
+  little, run `gmd check` and fix what it reports by code. The playground site also serves `/llms.txt` and
+  `/llms-full.txt` (the guide and the language reference in one file).
+- **`gmd mcp`: your flows as tools for Claude, Cursor and other MCP clients.** Each flow becomes a tool with a
+  typed input, run with its budget and tool sandbox as always. A flow that needs a person to approve comes back
+  `suspended` with its run id, and the client has no tool to approve it: a person does that with `gmd resume` or
+  `gmd serve`. Works over stdio, and with `--mock` needs no API key to try. See [docs/mcp.md](docs/mcp.md).
+  The Python API gains `Project.flow_schemas()`.
+- New essay, [Why a language, not a library](docs/why-a-language.md): what the checker can prove before a run,
+  what a new language costs, and when to use LangGraph, Temporal, BAML or plain Python instead.
+- New [comparison page](docs/comparison.md): ganymede-flow next to plain Python, LangGraph, Temporal and BAML,
+  with what each does well and where to choose it instead.
+- **Local models need no API key:** a provider with `kind = "openai"` and a `base_url` may leave `key_env` out, so
+  Ollama, vLLM, llama.cpp and LM Studio work as they are: ganymede-flow sends no `Authorization` header, and
+  `gmd doctor` says no key is needed. A provider that names a `key_env` still fails when that variable is unset.
+  See [the local-models example](examples/local-models/README.md) and
+  [language.md](docs/language.md#agent-settings).
+
 ## 1.2.0 - 2026-12-08
 
 Still language version 1 and journal format 4. The Python API and the HTTP API are unchanged.

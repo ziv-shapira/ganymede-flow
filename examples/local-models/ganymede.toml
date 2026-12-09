@@ -1,0 +1,21 @@
+[project]
+name = "local-models"
+language = "1"
+
+[run]
+journal = ".ganymede/journal.db"
+max_retries = 4              # small local models break the JSON Schema more often than hosted ones
+
+[models]
+default = "ollama:llama3.1"  # PROVIDER:model sends it to [providers.ollama]
+
+# Ollama, vLLM, llama.cpp and LM Studio all speak OpenAI's chat completions API. A server of your own needs no
+# key, so there is no key_env and no Authorization header is sent. For vLLM use "http://localhost:8000/v1".
+[providers.ollama]
+kind = "openai"
+base_url = "http://localhost:11434/v1"
+
+# A `cost` budget needs a price for every model, so a local model gets a zero one.
+[prices."ollama:llama3.1"]
+input = 0.0
+output = 0.0

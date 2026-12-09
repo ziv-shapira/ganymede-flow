@@ -21,7 +21,7 @@
     [providers.openai]                  # optional: models from other APIs
     kind = "openai"                     # "anthropic", or "openai" for any OpenAI-compatible chat completions API
     key_env = "OPENAI_API_KEY"          # the variable holding its key (the key never goes in this file)
-    base_url = "https://api.openai.com/v1"
+    base_url = "https://api.openai.com/v1"      # for a local server (Ollama, vLLM) give its URL and leave key_env out
 
     [host]
     paths = ["tools"]                   # directories searched for `= python "module:function"` tools
@@ -416,7 +416,7 @@ class ProviderConfig:
     """`[providers.NAME]`: where models named `NAME:model` are sent. The key itself lives in the environment."""
     name: str
     kind: str                               # anthropic | openai (the OpenAI-compatible chat completions API)
-    key_env: str
+    key_env: Optional[str]                  # None: no key, for a server of your own (kind "openai" with a base_url)
     base_url: Optional[str] = None          # None: the provider's own API
 
 
@@ -435,13 +435,15 @@ def _load_providers(table: dict, path) -> dict:
         if kind not in PROVIDER_KINDS:
             raise ManifestError(f'{path}: providers.{name}.kind must be "anthropic" or "openai" '
                                 f"(any API compatible with OpenAI's chat completions)")
-        key_env = entry.get("key_env", DEFAULT_KEY_ENV[kind] if name == kind else None)
-        if not isinstance(key_env, str) or not key_env:
-            raise ManifestError(f"{path}: providers.{name}.key_env must name the environment variable that holds "
-                                f"its API key (the key itself never goes in this file)")
         base_url = entry.get("base_url")
         if base_url is not None and not (isinstance(base_url, str) and re.match(r"^https?://", base_url)):
             raise ManifestError(f"{path}: providers.{name}.base_url must be an http:// or https:// URL")
+        key_env = entry.get("key_env", DEFAULT_KEY_ENV[kind] if name == kind else None)
+        keyless = key_env is None and kind == "openai" and base_url is not None   # Ollama, vLLM, llama.cpp: no key
+        if not keyless and (not isinstance(key_env, str) or not key_env):
+            raise ManifestError(f"{path}: providers.{name}.key_env must name the environment variable that holds "
+                                f"its API key (the key itself never goes in this file); only an OpenAI-compatible "
+                                f"provider with a base_url, such as a local server, may leave it out")
         out[name] = ProviderConfig(name, kind, key_env, base_url.rstrip("/") if base_url else None)
     return out
 

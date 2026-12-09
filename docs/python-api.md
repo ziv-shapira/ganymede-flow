@@ -71,7 +71,8 @@ stops for a person and `auto_approve` is false.
 Model access is chosen in this order: `provider`, then `mock`, then `api_key`, then `ANTHROPIC_API_KEY`.
 With `[providers]` in `ganymede.toml`, a model written `NAME:model` goes to that provider, and its key is read
 from its `key_env` variable when it is first called; a missing key fails that call with a provider error and
-leaves the run resumable.
+leaves the run resumable. An OpenAI-compatible provider with a `base_url` and no `key_env`, such as a local
+Ollama or vLLM server, is called without a key.
 
 A custom `provider` has a `complete(*, model, system, messages, tools=None, max_tokens=4096, label="")` method.
 It is passed `temperature`, `thinking` and `cache` only if it accepts them (by name or `**kwargs`), and
@@ -95,6 +96,7 @@ that sets `temperature` or `thinking` fails with a provider error on a provider 
 | `expire_threads(idle=None, *, dry_run=False)` | `list[str]` | Forget every thread idle for longer than `idle` (a time like `"30d"`, or seconds; default: `[run] thread_ttl`, else `GanymedeUsageError`) and return their ids; `dry_run=True` only returns them. Memory and state are both forgotten. A thread is idle when nothing was added to it, no run of it started or changed since, and none of its runs is still waiting. Its runs stay. |
 | `check()` | `dict[Path, list[Diagnostic]]` | Every file's diagnostics. Empty lists mean clean. |
 | `flows()` | `list[str]` | Names of the flows in files that check cleanly. |
+| `flow_schemas()` | `list[dict]` | What each of those flows takes and returns, for something that calls flows for others (`gmd mcp` uses it): `name`, `file`, `doc`, `budget`, `params` (each `{"name", "schema", "doc"}`, the schema being the JSON Schema an argument must fit, limits included) and `returns` (a JSON Schema). |
 | `estimate(flow, *, file=None)` | `dict` | The flow's static worst case: `calls`, `input_tokens`, `output_tokens`, `cost_usd` (`None` without prices) and `seconds`. |
 | `test(name=None, *, file=None)` | `list[TestResult]` | Run the project's [`test` declarations](language.md#tests): only those whose name contains `name` (any case), and only `file`'s, if given. Tests use only their own mocks, so they need no model access and journal nothing. A file that declares tests but does not check raises `GanymedeCheckError`. |
 | `tester(mocks=None)` | `FlowTester` | Test flows from Python: run them with mocks written in Python (a dict of name to answer), as a `test` declaration does with its `mock`s. See [`FlowTester`](#flowtester). |

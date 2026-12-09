@@ -71,7 +71,9 @@ def check_providers(manifest: Optional[Manifest], env) -> list:
     out = []
     for name, p in sorted((manifest.providers if manifest else {}).items()):
         where = f" at {p.base_url}" if p.base_url else ""
-        if (env.get(p.key_env) or "").strip():
+        if p.key_env is None:
+            out.append(Check(OK, f"provider {name} ({p.kind}{where}): no key needed"))
+        elif (env.get(p.key_env) or "").strip():
             out.append(Check(OK, f"provider {name} ({p.kind}{where}): {p.key_env} is set"))
         else:
             out.append(Check(WARN, f"provider {name} ({p.kind}{where}): {p.key_env} is not set, so its models "

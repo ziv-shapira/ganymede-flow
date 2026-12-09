@@ -67,7 +67,8 @@ flow triage(message: Text) -> Text
   with their authority checked to be narrower, their spend inside the caller's budget, and their steps journaled.
 - **Tuned per agent, any provider.** `with { max_tokens: 800, temperature: 0.0, system: "..." }` sets how each
   agent calls its model. Models can come from Anthropic or any OpenAI-compatible API, and prompts are cached
-  where the cost is known.
+  where the cost is known. That includes models on your own machine: Ollama, vLLM, llama.cpp and LM Studio need
+  no API key (see [local-models](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples/local-models)).
 - **Prompts you can maintain.** Write a long prompt as a `"""` block or keep it in its own file
   (`{ file "prompts/classify.md" }`), and shape it with `{for t in tickets}...{end}` and `{if strict}...{end}`.
   Templates are checked against the agent's parameters, and a run keeps the prompt it started with.
@@ -191,6 +192,7 @@ The journal is a SQLite file by default; for several servers, put it in [Postgre
 | `gmd threads` | List threads; show what one remembers (`show ID`); forget it (`clear ID`). |
 | `gmd journal keygen` / `encrypt` / `rekey` | Make a key for encrypting the journal (`GANYMEDE_JOURNAL_KEY`); encrypt runs written before it was set; change the key. |
 | `gmd serve` | Serve a project over HTTP, with [server-sent events](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/http-api.md#get-runsrun_idstream) for following a run. |
+| `gmd mcp` | Serve a project's flows as tools to Claude, Cursor or any [MCP](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/mcp.md) client. A flow that needs approval comes back suspended; only a person can approve it. |
 | `gmd lsp` | Run the language server (used by editors). |
 
 ### Testing and evals
@@ -287,10 +289,21 @@ Runs started from Python use the same checks, budgets, journal and sandbox as `g
 - [Playground](https://ziv-shapira.github.io/ganymede-flow/): check, test and run the examples in your browser
 - [Examples](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples): complete projects with tests (a PR
   reviewer, a research brief, a refund desk with approvals, invoice intake that waits for payment)
+- [Why a language, not a library](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/why-a-language.md):
+  what a checker can prove that a framework cannot, what a new language costs, and when to use something else
+- [Comparison](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/comparison.md): ganymede-flow next to
+  plain Python, LangGraph, Temporal and BAML
 - [Language reference](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/language.md): syntax, types,
   capabilities, budgets, imports, and every diagnostic code
+- [Writing `.gmd` with a coding agent](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/writing-gmd.md):
+  a block to paste into `CLAUDE.md` or `AGENTS.md`, and the mistakes agents make most. Agents should run
+  `gmd check` after every edit and fix what it reports by code, the way they loop on a compiler. The docs site also
+  serves [`llms.txt`](https://ziv-shapira.github.io/ganymede-flow/llms.txt) and
+  [`llms-full.txt`](https://ziv-shapira.github.io/ganymede-flow/llms-full.txt)
 - [Python API](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/python-api.md)
 - [HTTP API](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/http-api.md) for `gmd serve`
+- [MCP](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/mcp.md): `gmd mcp` offers your flows as tools to
+  MCP clients, with budgets and human approval kept
 - [Security model](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/security.md): read it before
   exposing `gmd serve` or running tools you did not write
 - [Run journal](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/journal.md): its format, how it
