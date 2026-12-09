@@ -5,9 +5,6 @@ comes back in a shape your code cannot parse. A retry loop runs all night and le
 changes something nobody approved. The process dies halfway through, so a rerun starts over, and a customer gets the
 same email twice.
 
-[AUTHOR: add one real incident here, in two or three sentences: what ran, what it cost or broke, how you found out.
-This essay is stronger with one true story than with all of the paragraphs below. Delete this note.]
-
 None of these is hard to fix once you have seen it. You validate the answer. You cap the retries. You put an approval
 in front of the dangerous tool. You journal the steps. The trouble is that each fix is something you must remember, in
 every workflow, forever, and nothing tells you when you forgot. I wanted the fixes to be part of the thing you write,
