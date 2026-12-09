@@ -291,6 +291,8 @@ Runs started from Python use the same checks, budgets, journal and sandbox as `g
   reviewer, a research brief, a refund desk with approvals, invoice intake that waits for payment)
 - [Why a language, not a library](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/why-a-language.md):
   what a checker can prove that a framework cannot, what a new language costs, and when to use something else
+- [Comparison](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/comparison.md): ganymede-flow next to
+  plain Python, LangGraph, Temporal and BAML
 - [Language reference](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/language.md): syntax, types,
   capabilities, budgets, imports, and every diagnostic code
 - [Writing `.gmd` with a coding agent](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/writing-gmd.md):
