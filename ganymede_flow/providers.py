@@ -289,7 +289,7 @@ class OpenAIProvider:
     """Any API compatible with OpenAI's chat completions (`POST {base_url}/chat/completions`). Such APIs cache
     on their own; cached input they report is priced with `cache_read`, or as plain input without it."""
 
-    def __init__(self, api_key: str, base_url: str = "https://api.openai.com/v1", timeout: float = 120.0,
+    def __init__(self, api_key: str | None, base_url: str = "https://api.openai.com/v1", timeout: float = 120.0,
                  retries: int = 3):
         self.api_key, self.url, self.timeout, self.retries = api_key, base_url.rstrip("/") + "/chat/completions", \
             timeout, retries
@@ -305,7 +305,7 @@ class OpenAIProvider:
                                                                "parameters": t["input_schema"]}} for t in tools]
         if temperature is not None:
             body["temperature"] = temperature
-        headers = {"authorization": f"Bearer {self.api_key}"}
+        headers = {"authorization": f"Bearer {self.api_key}"} if self.api_key else {}   # a local server needs none
         if on_text is not None:
             body["stream"], body["stream_options"] = True, {"include_usage": True}
             events = _stream(self.url, body, headers, self.timeout, self.retries, "OpenAI-compatible API")
@@ -416,8 +416,8 @@ class RoutingProvider:
                 kind = cfg.kind if cfg else "anthropic"
                 key_env = cfg.key_env if cfg else "ANTHROPIC_API_KEY"
                 key = (self.anthropic_key if name == "anthropic" and self.anthropic_key else None) \
-                    or self.env.get(key_env)
-                if not key:
+                    or (self.env.get(key_env) if key_env else None)
+                if not key and key_env:
                     raise ProviderError(f"{key_env} is not set, so models of provider `{name}` cannot be called")
                 if kind == "openai":
                     self._made[name] = OpenAIProvider(key, cfg.base_url or "https://api.openai.com/v1")

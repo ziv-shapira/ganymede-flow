@@ -186,6 +186,25 @@ class Project:
                 out += [d.name for d in f.program.decls if isinstance(d, N.FlowDecl) and f.owns(d)]
         return out
 
+    def flow_schemas(self) -> list:
+        """What each flow takes, for something that calls flows on behalf of others (an MCP server, say): one dict
+        per flow in a file that checks cleanly, each flow once: `name`, `file` (relative to the project), `doc`
+        (its description, or None), `budget` (its `within`, or None), `params` (a list of `{"name", "schema",
+        "doc"}`, where `schema` is the JSON Schema an argument must fit, limits included) and `returns` (the JSON
+        Schema of its result)."""
+        out = []
+        for p in self._paths():
+            f = self._file(p)
+            if not f.ok:
+                continue
+            tenv = TypeEnv(f.chk.types)
+            for d in f.program.decls:
+                if isinstance(d, N.FlowDecl) and f.owns(d):
+                    out.append({"name": d.name, "file": self._shown(p), "doc": d.doc, "budget": to_jsonable(d.budget) if d.budget else None,
+                                "params": [{"name": q.name, "schema": tenv.schema(q.type), "doc": q.doc} for q in d.params],
+                                "returns": tenv.schema(d.ret)})
+        return out
+
     def _find(self, name: str, file):
         paths = self._paths()
         if file is not None:
