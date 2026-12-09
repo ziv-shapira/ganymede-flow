@@ -16,6 +16,7 @@ If you are writing or editing `.gmd` files: read the agent guide first, write a 
 
 - [Python API](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/python-api.md): run flows from Python, and `FlowTester` for pytest
 - [HTTP API](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/http-api.md): `gmd serve`, to start, approve, answer, signal and cancel runs
+- [MCP](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/mcp.md): `gmd mcp`, a project's flows as tools for MCP clients
 - [Security model](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/security.md): what the sandbox enforces and what it does not
 - [Run journal](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/journal.md): the journal's format, backends, encryption and compatibility
 - [Streaming](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/streaming.md): a run's events and the model's text as they happen
