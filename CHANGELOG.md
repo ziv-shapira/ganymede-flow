@@ -26,6 +26,8 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
   The Python API gains `Project.flow_schemas()`.
 - New essay, [Why a language, not a library](docs/why-a-language.md): what the checker can prove before a run,
   what a new language costs, and when to use LangGraph, Temporal, BAML or plain Python instead.
+- New [comparison page](docs/comparison.md): ganymede-flow next to plain Python, LangGraph, Temporal and BAML,
+  with what each does well and where to choose it instead.
 - **Local models need no API key:** a provider with `kind = "openai"` and a `base_url` may leave `key_env` out, so
   Ollama, vLLM, llama.cpp and LM Studio work as they are: ganymede-flow sends no `Authorization` header, and
   `gmd doctor` says no key is needed. A provider that names a `key_env` still fails when that variable is unset.
