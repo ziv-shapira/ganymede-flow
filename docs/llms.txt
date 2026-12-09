@@ -25,6 +25,8 @@ If you are writing or editing `.gmd` files: read the agent guide first, write a 
 
 ## Optional
 
+- [Comparison](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/comparison.md): ganymede-flow next to plain Python, LangGraph, Temporal and BAML
+
 - [llms-full.txt](https://ziv-shapira.github.io/ganymede-flow/llms-full.txt): the agent guide and the whole language reference in one file
 - [Product requirements](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/prd/PRD.md): scope, requirements and non-goals
 - [Source](https://github.com/ziv-shapira/ganymede-flow)
