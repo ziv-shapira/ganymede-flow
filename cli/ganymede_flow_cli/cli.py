@@ -1,4 +1,4 @@
-"""The `gmd` command line: new, generate, doctor, check, estimate, run, resume, runs, show, journal, serve, lsp.
+"""The `gmd` command line: new, generate, doctor, check, estimate, run, resume, runs, show, journal, serve, mcp, lsp.
 
 The subcommands themselves live in `commands/`, one module per group (`commands/run_resume.py`, `commands/
 serve_cmd.py`, ...). This module keeps the state and helpers several of them share, the handful of private
@@ -233,7 +233,7 @@ def cmd_lsp(args) -> int:
     return lsp_main()
 
 
-from .commands import (check, estimate_test_eval, generate_cmd, journal_admin, new_doctor,  # noqa: E402
+from .commands import (check, estimate_test_eval, generate_cmd, journal_admin, mcp_cmd, new_doctor,  # noqa: E402
                        run_resume, runs_show_threads, serve_cmd, signal_cancel)
 # Kept here for anything that imported them from `cli` before the `commands` split.
 ADMIN_TOKEN_FILE, _write_admin_token = serve_cmd.ADMIN_TOKEN_FILE, serve_cmd._write_admin_token
@@ -307,6 +307,13 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--no-auth", action="store_true", help="no bearer token (loopback only; for local experiments)")
     journal_opt(sv)
     sv.set_defaults(fn=serve_cmd.cmd_serve)
+
+    mc = sub.add_parser("mcp", help="serve this project's flows as MCP tools on stdin/stdout (for Claude, Cursor, ...)")
+    mc.add_argument("path", nargs="?", default=".", help="project folder or .gmd file (default: current)")
+    mc.add_argument("--mock", metavar="FILE", help="scripted agent responses instead of calling a model")
+    mc.add_argument("--thread", metavar="ID", help="run every flow in this thread (for flows that need one)")
+    journal_opt(mc)
+    mc.set_defaults(fn=mcp_cmd.cmd_mcp)
 
     e = sub.add_parser("estimate", help="worst-case calls, tokens, cost and time of a flow (static, no API calls)")
     e.add_argument("file")
