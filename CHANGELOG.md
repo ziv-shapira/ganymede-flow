@@ -19,6 +19,18 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
   block to paste into `CLAUDE.md` or `AGENTS.md`, that has Claude Code, Cursor, Copilot and the like write a
   little, run `gmd check` and fix what it reports by code. The playground site also serves `/llms.txt` and
   `/llms-full.txt` (the guide and the language reference in one file).
+- **`gmd mcp`: your flows as tools for Claude, Cursor and other MCP clients.** Each flow becomes a tool with a
+  typed input, run with its budget and tool sandbox as always. A flow that needs a person to approve comes back
+  `suspended` with its run id, and the client has no tool to approve it: a person does that with `gmd resume` or
+  `gmd serve`. Works over stdio, and with `--mock` needs no API key to try. See [docs/mcp.md](docs/mcp.md).
+  The Python API gains `Project.flow_schemas()`.
+- New essay, [Why a language, not a library](docs/why-a-language.md): what the checker can prove before a run,
+  what a new language costs, and when to use LangGraph, Temporal, BAML or plain Python instead.
+- **Local models need no API key:** a provider with `kind = "openai"` and a `base_url` may leave `key_env` out, so
+  Ollama, vLLM, llama.cpp and LM Studio work as they are: ganymede-flow sends no `Authorization` header, and
+  `gmd doctor` says no key is needed. A provider that names a `key_env` still fails when that variable is unset.
+  See [the local-models example](examples/local-models/README.md) and
+  [language.md](docs/language.md#agent-settings).
 
 ## 1.2.0 - 2026-12-08
 
