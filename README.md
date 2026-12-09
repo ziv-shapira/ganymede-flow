@@ -289,6 +289,11 @@ Runs started from Python use the same checks, budgets, journal and sandbox as `g
   reviewer, a research brief, a refund desk with approvals, invoice intake that waits for payment)
 - [Language reference](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/language.md): syntax, types,
   capabilities, budgets, imports, and every diagnostic code
+- [Writing `.gmd` with a coding agent](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/writing-gmd.md):
+  a block to paste into `CLAUDE.md` or `AGENTS.md`, and the mistakes agents make most. Agents should run
+  `gmd check` after every edit and fix what it reports by code, the way they loop on a compiler. The docs site also
+  serves [`llms.txt`](https://ziv-shapira.github.io/ganymede-flow/llms.txt) and
+  [`llms-full.txt`](https://ziv-shapira.github.io/ganymede-flow/llms-full.txt)
 - [Python API](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/python-api.md)
 - [HTTP API](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/http-api.md) for `gmd serve`
 - [Security model](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/security.md): read it before

@@ -10,6 +10,9 @@ on:
       - "ganymede_flow/**"
       - "examples/**"
       - "demo/**"
+      - "docs/language.md"          # llms-full.txt is built from these
+      - "docs/writing-gmd.md"
+      - "docs/llms.txt"
       - "pyproject.toml"
       - ".github/workflows/pages.yml"
   workflow_dispatch:

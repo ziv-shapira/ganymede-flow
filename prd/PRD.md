@@ -309,6 +309,7 @@ the tool*, not left to discipline:
 | R-TRY-2 | A browser playground (`playground/`), published to GitHub Pages from `main`, runs the engine built from the same commit in Pyodide: check with clickable diagnostics, `test` declarations, and runs with a mock script, where approvals are approved and a run waiting for an answer, an event or time can be continued. Runs of unchanged files share an in-memory journal and one thread. Tools do not run in the browser. | Shipped 1.0.0 |
 | R-TRY-3 | The README opens with an animated recording of `gmd check`, `estimate`, `run` and `resume`, made from real output by `docs/demo/record.py`. | Shipped 1.0.0 |
 | R-TRY-4 | The README shows `gmd generate` (R-CLI-13) in a second animated recording, made from real output with scripted model answers by `python docs/demo/record.py generate` from the spec and script in `docs/demo/generate/`: the plan, the written files, then `check`, `test` and `run` on the result. | Shipped 1.2.0 |
+| R-TRY-5 | Coding agents can write `.gmd`: an agent guide ([docs/writing-gmd.md](../docs/writing-gmd.md)) with a block to paste into `CLAUDE.md` or `AGENTS.md`, and `llms.txt` and `llms-full.txt` (the guide and the language reference) served with the playground. | Built |
 
 ## 6. Non-functional requirements
 
@@ -1015,3 +1016,4 @@ Taken while building:
 | 2026-12-08 | Released 1.2.0: R-CLI-13 and R-TRY-4 marked Shipped 1.2.0; current release updated. 1.1.0 (2026-12-07), whose PRD update had been missed, is recorded now: the TinyDB journal and the journal interface in R-RUN-16 and R-CLI-12 are marked Shipped 1.1.0. |
 | 2026-12-08 | Added R-TRY-4 as Built: the README's second recording, of `gmd generate`; `docs/demo/record.py` now makes either (`demo`, `generate`). |
 | 2026-12-07 | The journal became an interface (`JournalStore`) with SQLite, PostgreSQL, TinyDB and in-memory backends (R-RUN-1, R-RUN-16, R-CLI-12, R-PY-13, NFR-2). Nothing was removed; the tool-code folder scan no longer reaches above the project (see CHANGELOG). |
+| 2026-12-09 | Added R-TRY-5 (an agent guide, `llms.txt` and `llms-full.txt`), Built. |

@@ -1,0 +1,29 @@
+# ganymede-flow
+
+> ganymede-flow is a small typed language (`.gmd` files) and a runtime for LLM agent workflows. Agents declare their output types, flows carry hard budgets (cost, time, calls, tokens), tools run with least authority in sandboxed worker processes, runs can pause for human approval for days, and every step is journaled so a run survives a crash. `gmd check` type- and capability-checks a program like a compiler, with stable error codes; `gmd estimate` shows a flow's worst-case cost before it runs. Install with `pip install ganymede-flow-cli` (Python 3.12+). The language is not Python, TypeScript or YAML: do not write it from habit.
+
+If you are writing or editing `.gmd` files: read the agent guide first, write a little, run `gmd check` after every change and fix each reported error by its code (E012, E013, ...), then run `gmd test` (no API key needed). Run `gmd estimate` before anything that calls a real model. Do not widen a capability or a budget to silence a diagnostic without asking.
+
+## Start here
+
+- [Writing .gmd with a coding agent](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/writing-gmd.md): the check-and-fix loop, a complete example, common mistakes by diagnostic code, and a block to paste into CLAUDE.md or AGENTS.md
+- [Language reference](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/language.md): syntax, types, capabilities, budgets, imports, tests, and every diagnostic code
+- [README](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/README.md): what it is, installation, the commands, and how it compares with LangGraph, Temporal, BAML and plain Python
+- [Examples](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples): complete projects with tests (PR reviewer, research brief, refund desk with approvals, invoice intake that waits for payment)
+- [Playground](https://ziv-shapira.github.io/ganymede-flow/): check, test and run examples in the browser, with no install and no API key
+
+## Reference
+
+- [Python API](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/python-api.md): run flows from Python, and `FlowTester` for pytest
+- [HTTP API](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/http-api.md): `gmd serve`, to start, approve, answer, signal and cancel runs
+- [Security model](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/security.md): what the sandbox enforces and what it does not
+- [Run journal](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/journal.md): the journal's format, backends, encryption and compatibility
+- [Streaming](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/streaming.md): a run's events and the model's text as they happen
+- [Traces](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/observability.md): sending runs to an OpenTelemetry collector
+- [Changelog](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/CHANGELOG.md)
+
+## Optional
+
+- [llms-full.txt](https://ziv-shapira.github.io/ganymede-flow/llms-full.txt): the agent guide and the whole language reference in one file
+- [Product requirements](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/prd/PRD.md): scope, requirements and non-goals
+- [Source](https://github.com/ziv-shapira/ganymede-flow)

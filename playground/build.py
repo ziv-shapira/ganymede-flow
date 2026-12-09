@@ -57,7 +57,17 @@ def build(out: Path) -> None:
     manifest = {"wheel": f"wheels/{wheels[0]}", "examples": examples}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     shutil.copy(HERE / "index.html", out / "index.html")
-    print(f"built {out} ({wheels[0]}, {len(examples)} examples)")
+    write_llms(out)
+    print(f"built {out} ({wheels[0]}, {len(examples)} examples, llms.txt)")
+
+
+def write_llms(out: Path) -> None:
+    """`llms.txt`, the index for language models, and `llms-full.txt`: the agent guide and the language reference
+    in one file, so a coding agent can read all of what it needs from one URL."""
+    docs = ROOT / "docs"
+    shutil.copy(docs / "llms.txt", out / "llms.txt")
+    parts = [(docs / name).read_text(encoding="utf-8").strip() for name in ("writing-gmd.md", "language.md")]
+    (out / "llms-full.txt").write_text("\n\n---\n\n".join(parts) + "\n", encoding="utf-8")
 
 
 def _strip_journal(toml: str) -> str:
