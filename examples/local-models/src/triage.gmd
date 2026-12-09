@@ -1,0 +1,21 @@
+type Ticket = {
+  category: billing | bug | feature | other,
+  urgency: routine | urgent,
+  summary: Text max 120 "One sentence, no customer names."
+}
+
+agent classify(message: Text) -> Ticket
+  with { temperature: 0.0, retries: 4 }          // a local model gets more chances to produce a valid answer
+  { "Read this customer message, pick its category, say whether it is urgent, and summarize it.\n\n{message}" }
+
+flow triage(message: Text) -> Ticket
+  within { calls: 6, time: 3min, cost: $0.01 }   // the limits that matter locally are calls and time
+{
+  return classify(message)
+}
+
+test "a message becomes a typed ticket" {
+  mock classify(m) = { category: billing, urgency: urgent, summary: "Charged twice this month" }
+  expect triage("I was charged twice!").category == billing
+  expect calls(classify) == 1
+}
