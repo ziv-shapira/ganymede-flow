@@ -13,7 +13,7 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
-## unreleased
+## 1.3.0 - 2026-12-09
 
 - **Help for coding agents:** [Writing `.gmd` with a coding agent](docs/writing-gmd.md) is a short guide, with a
   block to paste into `CLAUDE.md` or `AGENTS.md`, that has Claude Code, Cursor, Copilot and the like write a
