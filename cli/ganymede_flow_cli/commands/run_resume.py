@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .. import cli
 from ganymede_flow import nodes as N
-from ganymede_flow.errors import InvalidEdit
+from ganymede_flow.errors import InvalidEdit, RunBusy
 from ganymede_flow.estimate import budget_diagnostics, missing_prices
 from ganymede_flow.journal import ThreadError
 from ganymede_flow.modules import compile_file, compile_stored
@@ -134,4 +134,6 @@ def cmd_resume(args) -> int:
     except InvalidEdit as e:
         what = "answer" if args.answer is not None else "edit"
         raise SystemExit(f"{what} refused, the run is still waiting: {e}")
+    except RunBusy as e:
+        raise SystemExit(f"not resumed: {e}")
     return cli._report(outcome, tracer, journaled=True, streamed=args.stream)

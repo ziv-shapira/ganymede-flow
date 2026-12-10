@@ -48,7 +48,9 @@ What the image does:
 - has a health check on [`GET /health`](http-api.md#get-health), so `docker ps` shows `healthy`.
 
 To use PostgreSQL instead of a file, add `pip install "ganymede-flow[postgres]"` to the Dockerfile and set
-`GANYMEDE_JOURNAL` to a `postgresql://` URL in your environment.
+`GANYMEDE_JOURNAL` to a `postgresql://` URL in your environment. Several containers can then serve the same
+project from one database: each run is worked on by one of them at a time, and the runs of a container that
+dies are picked up by another about 30 seconds later ([who is working on a run](journal.md#who-is-working-on-a-run)).
 
 Tools written in Python run inside the image as they do anywhere else, as long as their libraries are installed
 in it. Tools written for Node need Node in the image, which this one does not include; start from an image that

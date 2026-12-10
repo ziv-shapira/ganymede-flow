@@ -37,7 +37,7 @@ from .checker import Checker
 from .diagnostics import Diagnostic, render
 from .doctor import flow_files
 from .effects import NO_EDIT
-from .errors import GanymedeError, InvalidEdit
+from .errors import GanymedeError, InvalidEdit, RunBusy
 from .estimate import EstimateConfig, Estimator, missing_prices
 from .host import settings_for
 from .journal import ThreadError, check_thread_id, loads
@@ -379,7 +379,7 @@ class Project:
                                  self._opts(decision=approve, decision_source=f"api:{by}", rerun=rerun, reason=reason,
                                             edit=to_jsonable(edit) if edit is not NO_EDIT else NO_EDIT,
                                             answer=to_jsonable(answer) if answer is not NO_EDIT else NO_EDIT))
-        except InvalidEdit as e:
+        except (InvalidEdit, RunBusy) as e:     # RunBusy: another process is working on the run
             raise GanymedeUsageError(str(e)) from None
         return self._result(outcome)
 
@@ -413,7 +413,14 @@ class Project:
             waiting = deliver_event(self.journal, run_id, self._stored(run), event, to_jsonable(value))
         except InvalidEdit as e:
             raise GanymedeUsageError(str(e)) from None
-        return self.resume(run_id) if waiting else self.get(run_id)
+        if not waiting:
+            return self.get(run_id)
+        try:
+            return self.resume(run_id)
+        except GanymedeUsageError:
+            if self.journal.run_owner(run_id)[0] in ("queued", "running"):
+                return self.get(run_id)     # another process works on it, and takes the event when it waits
+            raise
 
     def cancel(self, run_id: str) -> RunResult:
         """Cancel a run for good: it stops at its next step (tool workers it runs in this process are stopped at

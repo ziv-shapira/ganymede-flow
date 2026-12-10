@@ -9,18 +9,19 @@ import dataclasses
 import difflib
 import json
 import threading
+import time
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from . import telemetry
+from . import leases, telemetry
 from .budget import BudgetMeter
 from .effects import NO_EDIT, LiveEffects
 from .host import HostSettings, make_bridge
 from .errors import (AmbiguousEffect, BudgetConfigError, BudgetExceeded, Cancelled, GanymedeError, FlowFail,
-                     InvalidEdit, ProviderError, ReplayMismatch, Suspended, ValidationFailure)
+                     InvalidEdit, LeaseLost, ProviderError, ReplayMismatch, RunBusy, Suspended, ValidationFailure)
 from .typeops import EditType, ValidationError, variants_to_json
 from .interp import Interpreter
-from .journal import FINAL, ThreadError, check_thread_id, loads, new_run_id
+from .journal import FINAL, LIVE, ThreadError, check_thread_id, loads, new_run_id
 from .journal_store import JournalStore
 from .project import LANGUAGE_DEFAULT, LANGUAGE_VERSIONS
 from .trace import Tracer
@@ -169,6 +170,7 @@ def resume_run(journal: JournalStore, run_id: str, loader: Callable, provider, t
     if opts.answer is not NO_EDIT:
         answer, step = check_answer(journal, run_id, chk, opts.answer, opts.answer_is_text)
         opts = dataclasses.replace(opts, answer=answer, answer_is_text=False, answer_step=step)
+    claim_for_resume(journal, run_id)       # last: a run refused above keeps waiting, untouched
     tracer.header(f"▷ {run_id} (resuming)")
     flow = chk.callables[run["flow"]]
     args = loads(run["args"])
@@ -178,6 +180,25 @@ def resume_run(journal: JournalStore, run_id: str, loader: Callable, provider, t
                 provider.skip(row["name"], row["rounds"] or 0,
                               *([loads(row["input"])] if row.get("input") else []))
     return execute_run(journal, run_id, chk, flow, args, provider, tracer, json.loads(run["base_dirs"]), opts)
+
+
+RESUMABLE = ("suspended", "error", "interrupted", "queued", "running")
+
+
+def claim_for_resume(journal: JournalStore, run_id: str) -> None:
+    """Make the run this process's to work on, in one step no other process can interleave with, or raise
+    RunBusy. A queued or running run can be taken only when no one alive owns it (no owner, or a lease that ran
+    out), or when it is a run `gmd serve` in this process queued. So two processes resuming the same run (two
+    approvals reaching two servers, two timers waking it) cannot both continue it."""
+    if journal.claim_run(run_id, RESUMABLE, "running"):
+        return
+    status, owner, lease_until = journal.run_owner(run_id)
+    if status in LIVE:
+        left = max(0, int((lease_until or 0) - time.time()) + 1)
+        who = "this process" if owner == journal.owner else (owner or "another process")
+        raise RunBusy(f"run `{run_id}` is `{status}` and being worked on by {who}; if that process has stopped, "
+                      f"it can be resumed once its lease runs out (in about {left}s)")
+    raise RunBusy(f"run `{run_id}` is `{status}` and cannot be resumed")
 
 
 def check_edit(journal: JournalStore, run_id: str, chk, edit: Any, as_text: bool = False) -> tuple:
@@ -307,14 +328,15 @@ def execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, o
     run = journal.get_run(run_id) or {}
     fx.thread = run.get("thread")
     resumed = bool(journal.steps(run_id))
-    journal.set_status(run_id, "running")
+    journal.set_status(run_id, "running")       # the run is ours: created or claimed by this journal object
     spans = telemetry.attach(tracer)            # OpenTelemetry spans from the run's events, when configured
     tracer.run_started(run_id, flow.name, resumed)
     with _RUNNING_LOCK:
         _RUNNING[run_id] = inner
     try:
         try:
-            outcome = _execute(journal, run_id, interp, inner, fx, run, flow, args)
+            with leases.kept(journal):          # other processes see the run as taken while it runs here
+                outcome = _execute(journal, run_id, interp, inner, fx, run, flow, args)
         finally:
             with _RUNNING_LOCK:
                 _RUNNING.pop(run_id, None)
@@ -343,6 +365,8 @@ def _execute(journal, run_id, interp, inner, fx, run, flow, args) -> Outcome:
         until = journal.next_wake(run_id)
         journal.set_status(run_id, "suspended", error=str(s), wake_at=until)
         return out("suspended", EXIT_SUSPENDED, message=str(s), step=s.step, value=s.value, kind=s.kind, until=until)
+    except LeaseLost as e:              # another process has the run now: write nothing, just stop
+        return out("interrupted", EXIT_RUNTIME, message=str(e))
     except Cancelled:
         return out("cancelled", EXIT_CANCELLED, message="run was cancelled")
     except FlowFail as e:

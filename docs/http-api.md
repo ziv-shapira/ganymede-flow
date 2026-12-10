@@ -440,7 +440,7 @@ Every error is JSON with a stable `code`:
 | 404 | `unknown_state` | No served file declares a `state` with that name. |
 | 405 | `method_not_allowed` | The path exists, but not with this method. |
 | 409 | `ambiguous_flow` | Several files define that flow; pass `file`. |
-| 409 | `run_busy` | The run is being worked on right now; retry shortly. |
+| 409 | `run_busy` | The run is being worked on right now, by this server or [another one sharing the journal](journal.md#who-is-working-on-a-run) (two approvals of one run reaching two servers: one wins, the other gets this); retry shortly. |
 | 409 | `not_awaiting_approval` | `approve` on a run that is not waiting for one. |
 | 409 | `not_awaiting_answer` | `answer` on a run that is not waiting at a `human.ask`. |
 | 409 | `run_ended` | An event sent to, or `cancel` of, a run that is `done`, `failed` or `cancelled`. |

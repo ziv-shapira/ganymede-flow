@@ -17,8 +17,8 @@ import time
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator, Optional, Protocol
 
-from .journal import (FINAL, JOURNAL_FORMAT, JournalFormatError, ThreadError, _not_a_journal, _too_new,  # noqa: F401
-                      check_thread_id, digest, dumps, loads, path_key)
+from .journal import (FINAL, JOURNAL_FORMAT, LEASE_SECONDS, LIVE, ORPHANED, JournalFormatError, ThreadError,  # noqa: F401
+                      _not_a_journal, _too_new, check_thread_id, digest, dumps, loads, new_owner, path_key)
 from .journal_crypto import DEFAULT_KEY_ENV, HMAC_PREFIX, JournalKeyError, Sealer, is_sealed, no_key_error
 from .journal_seal import (RUN_CONTENT, STEP_CONTENT, THREAD_CONTENT, Sealing, _event_at, _run_at, _state_at,
                            _step_at, _thread_at)
@@ -26,7 +26,8 @@ from .journal_seal import (RUN_CONTENT, STEP_CONTENT, THREAD_CONTENT, Sealing, _
 TABLES = ("runs", "triggers", "journal", "thread_memory", "events", "thread_state")
 COLUMNS = {
     "runs": ("run_id", "flow", "args", "source", "source_hash", "file_path", "base_dirs", "status", "result", "error",
-             "created", "updated", "trigger", "engine_version", "language", "thread", "thread_upto", "wake_at"),
+             "created", "updated", "trigger", "engine_version", "language", "thread", "thread_upto", "wake_at",
+             "owner", "lease_until"),
     "triggers": ("key", "run_id", "created"),
     "journal": ("run_id", "step", "sub", "kind", "name", "flow", "input_hash", "input", "output", "status", "rounds",
                 "tokens_in", "tokens_out", "duration_ms", "error", "ts", "convo", "call_id", "result", "cost"),
@@ -117,6 +118,8 @@ class DocJournal(Sealing):
         self.store, self.path = store, path
         self.closed = False
         self._lock = threading.RLock()
+        self.owner = new_owner()                       # see Journal: who this object is, for the runs it works on
+        self.lease_seconds = LEASE_SECONDS
         try:
             self._upgrade()
         except BaseException:
@@ -141,7 +144,8 @@ class DocJournal(Sealing):
         return self.store.format
 
     def _upgrade(self) -> None:
-        """A new journal starts at JOURNAL_FORMAT; a newer one is refused. There is no older document format."""
+        """A new journal starts at JOURNAL_FORMAT; a newer one is refused. The only older document format is 4,
+        whose runs gain `owner` and `lease_until` (none: as in Journal's format 5 migration)."""
         with self._lock, self.store.transaction():
             found = self.store.format
             if found > JOURNAL_FORMAT:
@@ -149,6 +153,9 @@ class DocJournal(Sealing):
             if found == 0:
                 if any(self.store.select(t) for t in TABLES):
                     raise _not_a_journal(self.path)
+                self.store.format = JOURNAL_FORMAT
+            elif found == 4:
+                self.store.update("runs", lambda r: True, {"owner": None, "lease_until": None})
                 self.store.format = JOURNAL_FORMAT
             elif found < JOURNAL_FORMAT:
                 raise _not_a_journal(self.path)
@@ -284,20 +291,48 @@ class DocJournal(Sealing):
                 source_hash=self._key_hash_source(hashlib.sha256(source.encode("utf-8")).hexdigest()),
                 file_path=file_path, base_dirs=json.dumps([str(d) for d in base_dirs]), status="running",
                 created=now, updated=now, trigger=trigger, engine_version=__version__, language=language,
-                thread=thread, thread_upto=upto))
+                thread=thread, thread_upto=upto, owner=self.owner, lease_until=now + self.lease_seconds))
 
     def get_run(self, run_id) -> Optional[dict]:
         return self._one("runs", lambda r: r["run_id"] == run_id)
 
     def set_status(self, run_id, status, result=None, error=None, wake_at: Optional[float] = None) -> None:
-        self._set_run(lambda r: r["run_id"] == run_id and r["status"] != "cancelled", {
-            "status": status, "result": self._seal(None if result is None else dumps(result), _run_at(run_id, "result")),
-            "error": self._seal(error, _run_at(run_id, "error")), "updated": time.time(), "wake_at": wake_at})
+        """See Journal.set_status: a run another object owns is left alone."""
+        changes = {"status": status, "result": self._seal(None if result is None else dumps(result),
+                                                          _run_at(run_id, "result")),
+                   "error": self._seal(error, _run_at(run_id, "error")), "updated": time.time(), "wake_at": wake_at}
+        if status not in LIVE:
+            changes.update(owner=None, lease_until=None)
+        self._set_run(lambda r: r["run_id"] == run_id and r["status"] != "cancelled"
+                      and r.get("owner") in (None, self.owner), changes)
+
+    def _claimable(self, r: dict, now: float) -> bool:
+        if r["status"] not in LIVE or r.get("owner") is None or r.get("lease_until") is None:
+            return True
+        return r["lease_until"] < now or (r["status"] == "queued" and r["owner"] == self.owner)
+
+    def claim_run(self, run_id, from_statuses, to_status: str = "running", now: Optional[float] = None) -> bool:
+        """See Journal.claim_run."""
+        assert to_status in LIVE
+        now = time.time() if now is None else now
+        froms = tuple(from_statuses)
+        return self._set_run(lambda r: r["run_id"] == run_id and r["status"] in froms and self._claimable(r, now), {
+            "status": to_status, "owner": self.owner, "lease_until": now + self.lease_seconds, "updated": now}) > 0
+
+    def renew_leases(self, now: Optional[float] = None) -> int:
+        now = time.time() if now is None else now
+        return self._set_run(lambda r: r.get("owner") == self.owner and r["status"] in LIVE,
+                             {"lease_until": now + self.lease_seconds})
+
+    def run_owner(self, run_id) -> tuple:
+        with self._lock:
+            rows = self.store.select("runs", lambda r: r["run_id"] == run_id)
+        return (rows[0]["status"], rows[0].get("owner"), rows[0].get("lease_until")) if rows else (None, None, None)
 
     def cancel(self, run_id) -> bool:
         return self._set_run(lambda r: r["run_id"] == run_id and r["status"] not in FINAL, {
             "status": "cancelled", "error": self._seal("cancelled", _run_at(run_id, "error")), "wake_at": None,
-            "updated": time.time()}) > 0
+            "updated": time.time(), "owner": None, "lease_until": None}) > 0
 
     def is_cancelled(self, run_id) -> bool:
         with self._lock:
@@ -319,17 +354,24 @@ class DocJournal(Sealing):
             rows = rows[:int(limit)]
         return [self._open({c: r[c] for c in RUN_LIST}) for r in rows]
 
-    def mark_orphans(self) -> list:
-        """Runs still marked queued/running belong to a process that no longer exists: mark them interrupted."""
+    def mark_orphans(self, own: bool = True, now: Optional[float] = None) -> list:
+        """See Journal.mark_orphans: queued or running runs whose owner is gone (or, with `own`, is this object)."""
+        now = time.time() if now is None else now
+
+        def orphan(r):
+            if r["status"] not in LIVE:
+                return False
+            if r.get("owner") is None or r.get("lease_until") is None or r["lease_until"] < now:
+                return True
+            return own and r["owner"] == self.owner
+
         with self._lock, self.store.transaction():
-            live = lambda r: r["status"] in ("queued", "running")           # noqa: E731
-            ids = [r["run_id"] for r in self.store.select("runs", live)]
-            now = time.time()
-            for r in self.store.select("runs", live):
+            rows = self.store.select("runs", orphan)
+            for r in rows:
                 self.store.update("runs", lambda x, i=r["run_id"]: x["run_id"] == i, {
-                    "status": "interrupted", "updated": now, "error": r["error"] if r["error"] is not None
-                    else "the process stopped while this run was in progress"})
-        return ids
+                    "status": "interrupted", "updated": now, "owner": None, "lease_until": None,
+                    "error": r["error"] if r["error"] is not None else self._seal(ORPHANED, _run_at(r["run_id"], "error"))})
+        return [r["run_id"] for r in rows]
 
     def pending_step(self, run_id) -> Optional[dict]:
         rows = self.pending_steps(run_id)

@@ -5,6 +5,7 @@ is a real file backend (`tinydb:FILE`); their file-specific tests are at the end
 import json
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -447,3 +448,81 @@ def test_without_tinydb_the_error_says_what_to_install(monkeypatch, tmp_path):
     with pytest.raises(JournalBackendError, match=r"ganymede-flow\[tinydb\]"):
         open_journal(f"tinydb:{tmp_path / 'j.json'}")
     assert not (tmp_path / "j.json").exists()
+
+
+# ---------------------------------------------------------------- owning runs (format 5)
+def two(kind, tmp_path):
+    """Two journal objects on the same journal, as two processes (or two servers) would have. Not TinyDB: it is for
+    one process at a time (each object keeps the file's contents in memory), as docs/journal.md says."""
+    if kind == "tinydb":
+        pytest.skip("a TinyDB journal is for one process at a time")
+    return make(kind, tmp_path), make(kind, tmp_path)
+
+
+def test_a_run_belongs_to_the_object_that_created_it(j):
+    j.create_run("run_1", "f", {}, "src", None, [])
+    status, owner, lease_until = j.run_owner("run_1")
+    assert status == "running" and owner == j.owner and lease_until > time.time()
+    j.set_status("run_1", "suspended")                       # waiting: no one works on it
+    assert j.run_owner("run_1") == ("suspended", None, None)
+    assert j.run_owner("run_none") == (None, None, None)
+
+
+def test_only_one_object_can_claim_a_run(kind, tmp_path):
+    a, b = two(kind, tmp_path)
+    with a, b:
+        assert a.owner != b.owner
+        a.create_run("run_1", "f", {}, "src", None, [])
+        a.set_status("run_1", "suspended")
+        assert a.claim_run("run_1", ("suspended",), "queued")
+        assert not b.claim_run("run_1", ("suspended",), "queued")       # an approval reaching a second server
+        assert not b.claim_run("run_1", ("queued", "running"), "running")    # a's lease is still running
+        assert a.claim_run("run_1", ("queued",), "running")                 # a's own queue hands it on
+        assert not a.claim_run("run_1", ("running",), "running")            # but it is not taken twice
+        assert b.claim_run("run_1", ("running",), "running", now=time.time() + 3600)   # a's lease ran out
+        assert b.run_owner("run_1")[1] == b.owner
+
+
+def test_a_status_from_an_object_that_lost_the_run_changes_nothing(kind, tmp_path):
+    a, b = two(kind, tmp_path)
+    with a, b:
+        a.create_run("run_1", "f", {}, "src", None, [])
+        assert b.claim_run("run_1", ("running",), "running", now=time.time() + 3600)
+        a.set_status("run_1", "done", result="stale")                      # a, paused past its lease, wakes up
+        assert b.run_owner("run_1")[:2] == ("running", b.owner) and b.get_run("run_1")["result"] is None
+        b.set_status("run_1", "done", result="fresh")
+        assert b.run_owner("run_1") == ("done", None, None)
+
+
+def test_orphans_are_runs_whose_owner_is_gone(kind, tmp_path):
+    a, b = two(kind, tmp_path)
+    with a, b:
+        a.create_run("run_live", "f", {}, "src", None, [])
+        a.create_run("run_dead", "f", {}, "src", None, [])
+        b.create_run("run_mine", "f", {}, "src", None, [])
+        a.set_status("run_dead", "suspended")
+        a.set_status("run_dead", "running")                  # running, with no owner: left by an older gmd
+        assert b.mark_orphans(own=False) == ["run_dead"]     # a is alive, and b's own run is being worked on
+        assert b.run_owner("run_live")[:2] == ("running", a.owner)
+        assert b.mark_orphans(own=True) == ["run_mine"]      # b shutting down
+        assert b.mark_orphans(own=False, now=time.time() + 3600) == ["run_live"]      # a's lease ran out
+        assert b.get_run("run_live")["error"] == "the process stopped while this run was in progress"
+
+
+def test_renewing_moves_only_this_objects_leases(kind, tmp_path):
+    a, b = two(kind, tmp_path)
+    with a, b:
+        a.create_run("run_a", "f", {}, "src", None, [])
+        b.create_run("run_b", "f", {}, "src", None, [])
+        later = time.time() + 1000
+        assert a.renew_leases(now=later) == 1
+        assert a.run_owner("run_a")[2] == later + a.lease_seconds
+        assert a.run_owner("run_b")[2] < later
+
+
+def test_an_orphan_in_an_encrypted_journal_can_still_be_resumed(kind, tmp_path):
+    with make(kind, tmp_path, KEY) as jk:
+        jk.create_run("run_1", "f", {}, "src", None, [])
+        assert jk.mark_orphans() == ["run_1"]
+        jk.refuse_unsealed("run_1")                          # its message is sealed like every other value
+        assert jk.get_run("run_1")["error"] == "the process stopped while this run was in progress"

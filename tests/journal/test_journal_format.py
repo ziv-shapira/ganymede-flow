@@ -176,7 +176,7 @@ def test_a_format_2_journal_is_upgraded_to_the_current_format_with_its_threads()
         write_db(p, FORMAT_2, user_version=2)
         before = sha(p)
         with Journal(p) as j:
-            assert j.format == 4 == JOURNAL_FORMAT
+            assert j.format == JOURNAL_FORMAT
             assert j.get_run("run_00000001")["thread"] == "conv-1"
             assert j.thread_history("conv-1", "classify", None, 3) == [("Q", "A")]
             assert j.pending_step("run_00000001")["name"] == "human.approve"
@@ -192,6 +192,33 @@ def test_a_format_2_journal_is_upgraded_to_the_current_format_with_its_threads()
         assert "value" in columns(p, "thread_state")
         backup = os.path.join(d, "j.db.format2.bak")
         assert sha(backup) == before and file_format(backup) == 2
+
+
+# Format 4 as 0.15.0 to 1.4.0 wrote it: today's tables without the runs' `owner` and `lease_until`.
+FORMAT_4 = journal.SCHEMA.replace(",\n    owner TEXT, lease_until REAL\n", "\n")
+assert FORMAT_4 != journal.SCHEMA
+FORMAT_4_RUNS = """
+INSERT INTO runs (run_id, flow, args, source, source_hash, file_path, base_dirs, status, created, updated, language)
+    VALUES ('run_left', 'triage', '{}', 'flow triage() -> Text {}', 'abc', NULL, '[]', 'running', 1.0, 2.0, '1');
+INSERT INTO runs (run_id, flow, args, source, source_hash, file_path, base_dirs, status, created, updated, language)
+    VALUES ('run_wait', 'triage', '{}', 'flow triage() -> Text {}', 'abc', NULL, '[]', 'suspended', 1.0, 2.0, '1');
+"""
+
+
+def test_a_format_4_journal_is_upgraded_and_its_runs_have_no_owner():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "j.db")
+        write_db(p, FORMAT_4 + ";" + FORMAT_4_RUNS, user_version=4)
+        before = sha(p)
+        with Journal(p) as j:
+            assert j.format == JOURNAL_FORMAT == 5
+            assert j.run_owner("run_left") == ("running", None, None)
+            assert j.mark_orphans(own=False) == ["run_left"]        # left running by an older gmd: an orphan
+            assert j.claim_run("run_wait", ("suspended",), "queued")
+            assert j.run_owner("run_wait")[1] == j.owner
+        assert {"owner", "lease_until"} <= columns(p, "runs")
+        backup = os.path.join(d, "j.db.format4.bak")
+        assert sha(backup) == before and file_format(backup) == 4
 
 
 def test_a_newer_journal_is_refused_and_left_untouched():

@@ -13,6 +13,30 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 1.5.0 - unreleased
+
+Still language version 1. **Journal format 5**: a journal is upgraded when this version first opens it (SQLite keeps
+a `.bak` copy as before; take a `pg_dump` of a PostgreSQL journal first), after which older versions cannot open it.
+Stop every `gmd` using the journal before upgrading any of them. The Python API and the HTTP API are unchanged,
+except that each can now refuse a run another process is working on, as below.
+
+- **Several servers on one journal no longer run the same run twice.** Before this release, `gmd serve` on
+  several machines sharing a PostgreSQL journal (or `gmd serve` and `gmd resume` on one SQLite file) could step
+  on each other. A server that started or stopped marked *every* run in progress as interrupted, including runs
+  another server was in the middle of, and with `resume_interrupted = true` it then ran them again. Two approvals
+  of the same run reaching two servers, or two servers noticing the same timer, could both continue it. Now each
+  queued or running run has an owner and a lease that the owner keeps renewing, and resuming a run claims it in
+  one step. The losing server answers `409 run_busy`, `gmd resume` says which process has the run, and the
+  Python API raises `GanymedeUsageError`. A server marks only runs whose owner has stopped (the lease ran out,
+  about 30 seconds) or its own. A process that lost a run stops at its next step without writing more. See
+  [who is working on a run](docs/journal.md#who-is-working-on-a-run).
+- **Runs left behind by a crash are picked up later.** Because of the lease, `gmd serve` now picks such runs up
+  up to about 30 seconds after the process that had them stopped, and it keeps checking every 30 seconds while
+  it runs, not only when it starts. A run that an older version left queued or running has no owner and is
+  picked up at once, as before.
+- **Fixed:** in an encrypted journal, a run left behind by a crash could not be resumed, because the message
+  saying so was written in plain text and the run was then refused as tampered with.
+
 ## 1.4.0 - 2026-12-10
 
 Still language version 1 and journal format 4. The Python API is unchanged. The HTTP API only grows: one new

@@ -8,8 +8,8 @@ journal must keep working across upgrades. This page says what is promised.
 ## Format numbers
 
 - The journal's format is a whole number stored in the file itself (SQLite's `PRAGMA user_version`; in a TinyDB file, its `_meta`
-  table; in PostgreSQL, the table `gmd_meta`). The current format is **4**. `gmd doctor` shows it, e.g.
-  `journal .ganymede/journal.db (format 4): 3 run(s)`.
+  table; in PostgreSQL, the table `gmd_meta`). The current format is **5**. `gmd doctor` shows it, e.g.
+  `journal .ganymede/journal.db (format 5): 3 run(s)`.
 
 | Format | First written by | What changed |
 |---|---|---|
@@ -17,6 +17,7 @@ journal must keep working across upgrades. This page says what is promised.
 | 2 | 0.15.0 | Thread memory (`memory N per thread`): a `thread_memory` table, and each run's `thread` and `thread_upto`. A format 1 file is upgraded on first open; its runs have no thread and resume as before. |
 | 3 | 0.15.0 | Waiting for events and time: an `events` table, and each run's `wake_at`. An older file is upgraded on first open; nothing in its runs changes. |
 | 4 | 0.15.0 | Thread state (`state NAME: T per thread`): a `thread_state` table. An older file is upgraded on first open; nothing in its runs changes. |
+| 5 | 1.5.0 | [Who is working on a run](#who-is-working-on-a-run): each run's `owner` and `lease_until`. An older file (TinyDB too) is upgraded on first open; a run an older `gmd` left queued or running has no owner, so it is treated as left behind by a crash, as before. |
 - An SQLite file with no format number (format 0) is not a ganymede-flow journal and is never opened as one.
 
 ## What happens when a journal is opened
@@ -178,8 +179,9 @@ All backends hold the same tables and columns, behave the same (one set of check
 - **Small journals.** Every change rewrites the whole file, so it slows as the history grows.
 - **Safe against a crash:** a change is written to a temporary file next to the journal and renamed over it, so
   a crash leaves the last complete file, never a half-written one. A failed change leaves nothing behind.
-- **No upgrades yet.** A TinyDB journal starts at format 4 and has no older format to upgrade from. A newer format is
-  refused untouched, as for SQLite. No `.bak` copy is made (the file is plain JSON: copy it).
+- **Upgrades in place.** A TinyDB journal started at format 4; a format 4 file is upgraded to 5 when it is first
+  opened (its runs get no owner). A newer format is refused untouched, as for SQLite. No `.bak` copy is made (the
+  file is plain JSON: copy it first).
 - `gmd journal encrypt` and `rekey` rewrite the file whole, so no old plain text stays in it.
 - `gmd doctor` reads a `tinydb:` journal (format, runs) without needing TinyDB installed or changing the file.
 - Moving runs between backends is not supported: start the new journal empty, and keep the old one until its
@@ -205,7 +207,8 @@ gmd doctor                                       # checks that it can be reached
   holds the format number. To keep them in a schema of their own, add `?options=-csearch_path%3Dgmd` to the URL.
   The database user needs to create tables there the first time, and to read and write them after.
 - **Many processes can share it.** Every write takes the same transaction-level advisory lock, so writes from
-  all of them happen one at a time, as on one SQLite file. Reads take no lock.
+  all of them happen one at a time, as on one SQLite file. Reads take no lock. Each run is worked on by one
+  process at a time: see [who is working on a run](#who-is-working-on-a-run).
 - **Everything else is the same:** runs suspend and resume, threads remember, and [encryption](#encryption)
   works as it does in a file. `gmd journal encrypt` and `rekey` do not rebuild the tables (there is no
   `VACUUM`): PostgreSQL reuses the space of deleted rows over time, so old plain text can stay in its free space
@@ -214,6 +217,33 @@ gmd doctor                                       # checks that it can be reached
   `.bak` copy is made: take a `pg_dump` before upgrading `gmd`.
 - Moving runs between SQLite and PostgreSQL is not supported: start the new journal empty, and keep the old one
   until its suspended runs have finished.
+
+## Who is working on a run
+
+Several processes can use one journal at once: `gmd serve` on several machines sharing PostgreSQL, or `gmd serve`
+and a `gmd resume` on one SQLite file. A run that is queued or running belongs to the process working on it:
+
+- **Each run has an owner and a lease.** The process that starts or resumes a run records itself as the run's
+  `owner` (host name, process id and a random part) with a `lease_until` 30 seconds ahead, and moves that time
+  forward every 10 seconds for as long as it works on the run, including while a run is queued on a busy server
+  or waits at the console for an answer. A suspended, finished, failed or cancelled run has no owner.
+- **A run is taken in one step.** Resuming a run (an approval, an answer, an event, a timer, `gmd resume`, the
+  Python API) first claims it: it moves to queued or running only if no live process owns it, in one statement
+  that no other process can interleave with. So an approval that reaches two servers at once, or a timed wait
+  that two servers notice, continues the run once. The other gets `409 run_busy` from the HTTP API,
+  `GanymedeUsageError` from the Python API, or a message from `gmd resume` saying who has the run and when its
+  lease ends.
+- **A run whose owner stopped is found when its lease runs out.** `gmd serve` looks for such runs when it starts
+  and every 30 seconds after: each is marked `interrupted` and, with `[serve] resume_interrupted = true`,
+  resumed by whichever server claims it first. Runs another process is still working on are left alone, and a
+  server shutting down marks only its own runs. So after a crash, a run is picked up up to about 30 seconds
+  later, not at once.
+- **A process that lost its run stops.** Before every step, a run checks that it is still its own. If a process
+  could not renew its leases for 30 seconds (it was paused, or lost the database) and another took the run
+  over, it stops at its next step and records nothing more about the run; its own status update is refused.
+  The step it was in the middle of may still be written, which the new owner then replays (or, for a tool call
+  that was cut off, refuses unless the tool is `idempotent`).
+- **TinyDB** is for one process at a time, so none of this applies across processes there.
 
 ## Rules for changing the format
 
