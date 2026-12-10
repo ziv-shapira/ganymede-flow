@@ -1,17 +1,51 @@
 # Contributing to ganymede-flow
 
-Thanks for helping. Bug reports, fixes, docs and new examples are all welcome.
+Thanks for helping. ganymede-flow is a community project: bug reports, fixes, docs, new examples and proposals are
+all welcome. Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
+## Asking a question
+
+Ask in [GitHub Discussions](https://github.com/ziv-shapira/ganymede-flow/discussions): how to do something, whether
+an idea makes sense, or to show what you built. Issues are for bugs and proposals.
 
 ## Reporting a problem
 
-Open an issue at <https://github.com/ziv-shapira/ganymede-flow/issues> with:
+Open a bug report at <https://github.com/ziv-shapira/ganymede-flow/issues/new/choose> with:
 
 - what you ran (the command, or the Python call) and the `.gmd` file, cut down as far as it still fails,
 - what happened, including the full output,
 - `gmd --version` and `gmd doctor`.
 
-Never paste an API key or a webhook secret. For a security problem, read [docs/security.md](docs/security.md)
-first and report it privately (GitHub → Security → Report a vulnerability) rather than in a public issue.
+Never paste an API key or a webhook secret. For a security problem, follow [SECURITY.md](SECURITY.md): report it
+privately (GitHub → Security → Report a vulnerability), never in a public issue.
+
+## What to expect
+
+- **A first reply within a week** to every issue, pull request and discussion. ganymede-flow has one maintainer
+  for now, so a fix or a review may take longer than that; the first reply says what happens next.
+- Issues labelled [good first issue](https://github.com/ziv-shapira/ganymede-flow/labels/good%20first%20issue)
+  are small, well-described pieces of work that are a good way in. Say on the issue that you are taking one.
+- A pull request that matches an open issue or an accepted proposal is much more likely to be merged quickly
+  than one that arrives out of the blue. For anything beyond a small fix, ask first.
+
+## Proposing a change
+
+Bug fixes, docs and examples need no proposal: open a pull request. A change to what ganymede-flow does (the
+language, the checker, the runtime, or a stable interface: the CLI, the Python API, the HTTP API or the journal
+format) starts as a proposal, so it is agreed before anyone writes it:
+
+1. **Open a proposal** with the Proposal issue template: the problem, what you propose, what it would cost, and
+   the alternatives. Rough ideas can start in Discussions first.
+2. **Discuss it on the issue.** The maintainer answers within a week, with questions, a "yes", or a "no" and the
+   reason.
+3. **An accepted proposal goes into the [PRD](prd/PRD.md)**: a `P-n` entry in §9 with a sketch of the design, then,
+   once the open questions are settled, the decisions taken and new requirement IDs in §5. The PRD is the record
+   of what ganymede-flow does and why, so anyone can see what was decided and on what grounds.
+4. **Then build it**, in a pull request that links the proposal and updates the PRD row it implements.
+
+Things that make a proposal likely to be accepted: a real workflow that needs it, nothing that breaks a valid
+language 1 program or an existing journal, no new dependency for the engine, and a design small enough for one
+maintainer to support.
 
 ## Development setup
 

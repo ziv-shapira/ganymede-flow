@@ -43,6 +43,10 @@ except that each can now refuse a run another process is working on, as below.
   engines aimed at agents (DBOS, Restate and Inngest), checked against their own documentation. It says where they
   do better than ganymede-flow: Pydantic AI has a dollar limit priced from a list it maintains, and the engines are
   mature and run at scale in several languages.
+- **Easier to take part.** ganymede-flow is a community project: questions now go to
+  [GitHub Discussions](https://github.com/ziv-shapira/ganymede-flow/discussions), there is a
+  [code of conduct](CODE_OF_CONDUCT.md), a [security policy](SECURITY.md), issue templates for bugs and proposals,
+  and [CONTRIBUTING.md](CONTRIBUTING.md) says how a change is proposed and decided and when to expect a reply.
 - **Marked Beta on PyPI.** The packages were labelled "Production/Stable". ganymede-flow is young and has few users
   so far, so they now say Beta. Nothing about the stability promises in the CHANGELOG and the docs changes. The README
   also says more plainly what the tool sandbox is: a guard against bugs and a model steering a tool, not a boundary

@@ -346,10 +346,13 @@ directly.
 
 ## Contributing
 
-Contributions are welcome: bug reports, fixes, documentation and examples. See
-[CONTRIBUTING.md](https://github.com/ziv-shapira/ganymede-flow/blob/main/CONTRIBUTING.md) for how to set up a
-development environment, run the tests and open a pull request. Report bugs and ask questions in
-[GitHub Issues](https://github.com/ziv-shapira/ganymede-flow/issues).
+ganymede-flow is a community project, and contributions are welcome: bug reports, fixes, documentation, examples
+and proposals. See [CONTRIBUTING.md](https://github.com/ziv-shapira/ganymede-flow/blob/main/CONTRIBUTING.md) for how
+to set up a development environment, run the tests, propose a change and open a pull request. Ask questions in
+[GitHub Discussions](https://github.com/ziv-shapira/ganymede-flow/discussions), report bugs in
+[GitHub Issues](https://github.com/ziv-shapira/ganymede-flow/issues), and report security problems privately as
+[SECURITY.md](https://github.com/ziv-shapira/ganymede-flow/blob/main/SECURITY.md) explains. Everyone taking part
+follows the [code of conduct](https://github.com/ziv-shapira/ganymede-flow/blob/main/CODE_OF_CONDUCT.md).
 
 ## License
 
