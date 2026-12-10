@@ -30,9 +30,9 @@ from contextlib import ExitStack, contextmanager
 from typing import Any, Optional
 
 from .effects import NO_EDIT, NO_EVENT, Effects, LiveEffects, NoOneThere, declined_message, review_verdict
-from .errors import (AmbiguousEffect, BudgetExceeded, Cancelled, FlowFail, RecordedFailure, ReplayMismatch,
-                     RuntimeFlowError, StateMismatch, Suspended, failure_of)
-from .journal import digest, loads
+from .errors import (AmbiguousEffect, BudgetExceeded, Cancelled, FlowFail, LeaseLost, RecordedFailure,
+                     ReplayMismatch, RuntimeFlowError, StateMismatch, Suspended, failure_of)
+from .journal import LIVE, digest, loads
 from .journal_store import JournalStore
 from .trace import Tracer
 from .typeops import ValidationError
@@ -117,9 +117,14 @@ class JournaledEffects(Effects):
         return stack[-1].name if stack else ""
 
     def check_cancelled(self) -> None:
-        """Stop at the next step once the run is cancelled, from this process or another (`gmd cancel`)."""
-        if self.j.is_cancelled(self.run_id):
+        """Stop at the next step once the run is cancelled, from this process or another (`gmd cancel`), or once it
+        is no longer this process's to work on (its lease ran out and another process took it over)."""
+        status, owner, _ = self.j.run_owner(self.run_id)
+        if status == "cancelled":
             raise Cancelled(f"run `{self.run_id}` was cancelled")
+        if status not in LIVE or owner != self.j.owner:
+            raise LeaseLost(f"run `{self.run_id}` is no longer this process's to work on: its lease ran out and "
+                            f"it is now `{status}`" + (f", owned by {owner}" if owner else ""))
 
     def _prepare(self, kind: str, name: str, input_value: Any) -> dict:
         self.check_cancelled()

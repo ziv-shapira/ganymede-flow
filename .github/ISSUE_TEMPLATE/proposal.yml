@@ -1,0 +1,35 @@
+name: Proposal
+description: A change to the language, the runtime or an interface (CLI, Python API, HTTP API, journal).
+labels: ["proposal"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Proposals are how changes to what ganymede-flow does get decided; see "Proposing a change" in
+        CONTRIBUTING.md. Not sure yet? Start in Discussions instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and why today's ganymede-flow makes it hard. A real workflow helps most.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you propose
+      description: How it would look to someone writing a flow or calling the API. A `.gmd` sketch is welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: cost
+    attributes:
+      label: What it costs
+      description: >
+        Anything it would break or complicate: a new language version, a journal format change, new
+        dependencies, a stable interface that changes, more for one maintainer to support.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other ways to get the same result, including doing it in a tool or outside ganymede-flow.

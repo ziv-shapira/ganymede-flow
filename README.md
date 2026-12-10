@@ -18,8 +18,9 @@ are checked by the tool:
 - **Typed answers.** Every agent declares its output type; an answer that doesn't fit is rejected and retried.
 - **Hard budgets.** `within { cost: $0.50 }` is a limit the run cannot pass, and `gmd estimate` shows the worst
   case before you spend anything.
-- **Least authority.** Tools declare the files, hosts and programs they may touch, the checker proves a flow
-  never hands out more than it was granted, and each tool runs in its own worker process held to that authority.
+- **Least authority.** Tools declare the files, hosts and programs they may touch, and the checker proves a flow
+  never hands out more than it was granted. While it runs, each tool's worker process refuses anything outside
+  that authority: a guard against bugs and a model steering a tool, not a sandbox for code you don't trust.
 - **People in the loop.** `await human.approve(ticket)` pauses a run for minutes or days until someone signs off.
 - **Durable runs.** Every step is journaled, so a run survives a crash and resumes without redoing finished work.
 
@@ -78,10 +79,13 @@ flow triage(message: Text) -> Text
   joining, `for`, `break`, `match` and imports, so flows rarely need a tool just to shuffle data.
 - **Checked before it runs.** Unknown names, type mismatches, unhandled `match` arms, unbounded loops, missing
   `return`s and capability violations are reported with stable error codes, like a compiler.
-- **Capabilities, enforced.** Tools are ordinary Python or TypeScript functions. Each runs in its own worker
-  process with a clean environment, limited to the authority its caller was granted: the files it may touch
+- **Capabilities, checked and guarded.** Tools are ordinary Python or TypeScript functions. Each runs in its own
+  worker process with a clean environment, limited to the authority its caller was granted: the files it may touch
   (`fs.write("src/**")`), the hosts it may reach (`net("api.example.com")`) and the programs it may start
   (`shell("git")`). Kinds you make up, like `db.write`, are enforced as whatever `ganymede.toml` maps them to.
+  The worker's checks stop honest code from overreaching, not code written to escape them, and MCP servers run
+  outside them: run tools you don't trust in a container
+  ([security model](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/security.md)).
 - **Budgets.** `within { cost: $0.50, time: 5min, calls: 20, tokens: 60k }` on a flow, an agent or a block, with
   an optional `on_exceed` fallback. `gmd estimate` shows the worst case before you spend anything.
 - **Failures and feedback as values.** `try` turns a failed agent, tool or sub-flow into
@@ -117,6 +121,10 @@ ganymede-flow compares with what you might use instead, and when the alternative
   a Temporal service to run. It is not built around models: typed answers, prompts, and token and cost budgets
   are yours to add. Choose it when the workflow is mostly business process with a few model calls, or you
   already run Temporal.
+- **Pydantic AI, with DBOS, Restate, Inngest or Temporal for durability.** Typed answers, usage and dollar limits
+  that stop a run while it goes, tool approvals, and runs that survive a crash, in plain Python. Nothing checks
+  before a run what a tool may touch, and there is no worst-case estimate. Choose it when you want no new language
+  and are happy to keep permissions in your own code; for most teams today it is the strongest alternative.
 - **BAML.** A language for typed LLM functions (prompts with schemas) that you call from your own code. The
   workflow around those calls, meaning control flow, approvals, budgets and durability, stays in your
   application. ganymede-flow's agents cover similar ground, and the flow around them is written and checked in
@@ -292,7 +300,7 @@ Runs started from Python use the same checks, budgets, journal and sandbox as `g
 - [Why a language, not a library](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/why-a-language.md):
   what a checker can prove that a framework cannot, what a new language costs, and when to use something else
 - [Comparison](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/comparison.md): ganymede-flow next to
-  plain Python, LangGraph, Temporal and BAML
+  plain Python, Pydantic AI, LangGraph, Temporal, DBOS, Restate, Inngest and BAML
 - [Language reference](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/language.md): syntax, types,
   capabilities, budgets, imports, and every diagnostic code
 - [Writing `.gmd` with a coding agent](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/writing-gmd.md):
@@ -319,7 +327,9 @@ Runs started from Python use the same checks, budgets, journal and sandbox as `g
   of truth for scope, requirements and non-goals
 
 The stable interfaces are the language (versioned in `ganymede.toml`), the Python API, the HTTP API and the
-journal format; everything else is internal.
+journal format; everything else is internal. ganymede-flow is young (its first release was on 1 December 2026) and
+maintained by one person, so expect the stable interfaces to keep growing, and the rough edges that come with
+few users so far; [issues](https://github.com/ziv-shapira/ganymede-flow/issues) are very welcome.
 
 ## Editor support
 
@@ -336,10 +346,13 @@ directly.
 
 ## Contributing
 
-Contributions are welcome: bug reports, fixes, documentation and examples. See
-[CONTRIBUTING.md](https://github.com/ziv-shapira/ganymede-flow/blob/main/CONTRIBUTING.md) for how to set up a
-development environment, run the tests and open a pull request. Report bugs and ask questions in
-[GitHub Issues](https://github.com/ziv-shapira/ganymede-flow/issues).
+ganymede-flow is a community project, and contributions are welcome: bug reports, fixes, documentation, examples
+and proposals. See [CONTRIBUTING.md](https://github.com/ziv-shapira/ganymede-flow/blob/main/CONTRIBUTING.md) for how
+to set up a development environment, run the tests, propose a change and open a pull request. Ask questions in
+[GitHub Discussions](https://github.com/ziv-shapira/ganymede-flow/discussions), report bugs in
+[GitHub Issues](https://github.com/ziv-shapira/ganymede-flow/issues), and report security problems privately as
+[SECURITY.md](https://github.com/ziv-shapira/ganymede-flow/blob/main/SECURITY.md) explains. Everyone taking part
+follows the [code of conduct](https://github.com/ziv-shapira/ganymede-flow/blob/main/CODE_OF_CONDUCT.md).
 
 ## License
 

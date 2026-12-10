@@ -13,6 +13,45 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 1.5.0 - 2026-12-10
+
+Still language version 1. **Journal format 5**: a journal is upgraded when this version first opens it (SQLite keeps
+a `.bak` copy as before; take a `pg_dump` of a PostgreSQL journal first), after which older versions cannot open it.
+Stop every `gmd` using the journal before upgrading any of them. The Python API and the HTTP API are unchanged,
+except that each can now refuse a run another process is working on, as below.
+
+- **Several servers on one journal no longer run the same run twice.** Before this release, `gmd serve` on
+  several machines sharing a PostgreSQL journal (or `gmd serve` and `gmd resume` on one SQLite file) could step
+  on each other. A server that started or stopped marked *every* run in progress as interrupted, including runs
+  another server was in the middle of, and with `resume_interrupted = true` it then ran them again. Two approvals
+  of the same run reaching two servers, or two servers noticing the same timer, could both continue it. Now each
+  queued or running run has an owner and a lease that the owner keeps renewing, and resuming a run claims it in
+  one step. The losing server answers `409 run_busy`, `gmd resume` says which process has the run, and the
+  Python API raises `GanymedeUsageError`. A server marks only runs whose owner has stopped (the lease ran out,
+  about 30 seconds) or its own. A process that lost a run stops at its next step without writing more. See
+  [who is working on a run](docs/journal.md#who-is-working-on-a-run).
+- **Runs left behind by a crash are picked up later.** Because of the lease, `gmd serve` now picks such runs up
+  up to about 30 seconds after the process that had them stopped, and it keeps checking every 30 seconds while
+  it runs, not only when it starts. A run that an older version left queued or running has no owner and is
+  picked up at once, as before.
+- **Fixed:** in an encrypted journal, a run left behind by a crash could not be resumed, because the message
+  saying so was written in plain text and the run was then refused as tampered with.
+- **Fixed:** `gmd serve` printed a full traceback to its output whenever a client dropped a kept-alive connection
+  (`ConnectionResetError`), which browsers and proxies do all the time. A client hanging up is now ordinary and
+  prints nothing; other errors are reported as before.
+- **A fuller comparison.** [docs/comparison.md](docs/comparison.md) now covers Pydantic AI and the durable-execution
+  engines aimed at agents (DBOS, Restate and Inngest), checked against their own documentation. It says where they
+  do better than ganymede-flow: Pydantic AI has a dollar limit priced from a list it maintains, and the engines are
+  mature and run at scale in several languages.
+- **Easier to take part.** ganymede-flow is a community project: questions now go to
+  [GitHub Discussions](https://github.com/ziv-shapira/ganymede-flow/discussions), there is a
+  [code of conduct](CODE_OF_CONDUCT.md), a [security policy](SECURITY.md), issue templates for bugs and proposals,
+  and [CONTRIBUTING.md](CONTRIBUTING.md) says how a change is proposed and decided and when to expect a reply.
+- **Marked Beta on PyPI.** The packages were labelled "Production/Stable". ganymede-flow is young and has few users
+  so far, so they now say Beta. Nothing about the stability promises in the CHANGELOG and the docs changes. The README
+  also says more plainly what the tool sandbox is: a guard against bugs and a model steering a tool, not a boundary
+  for code you don't trust ([security model](docs/security.md)).
+
 ## 1.4.0 - 2026-12-10
 
 Still language version 1 and journal format 4. The Python API is unchanged. The HTTP API only grows: one new

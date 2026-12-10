@@ -50,6 +50,16 @@ class Cancelled(GanymedeError):
     catches it."""
 
 
+class LeaseLost(Cancelled):
+    """Another process took the run over (this one's lease ran out: it was paused, or could not reach the journal).
+    Like a cancel, it stops the run at its next step, but this process writes nothing more: the run is not its
+    own any more."""
+
+
+class RunBusy(GanymedeError):
+    """A run cannot be resumed now: another process is working on it (or this one already is)."""
+
+
 class ExpectFailed(GanymedeError):
     """An `expect` in a test was false. `try` never catches it."""
 

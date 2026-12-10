@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from .. import cli
-from ganymede_flow.errors import InvalidEdit
+from ganymede_flow.errors import InvalidEdit, RunBusy
 from ganymede_flow.runner import cancel_run, deliver_event, resume_run
 from ganymede_flow.trace import Tracer
 from ganymede_flow.typeops import EditType, ValidationError, variants_to_json
@@ -46,7 +46,11 @@ def cmd_signal(args) -> int:
         return 0
     opts = cli._run_options(args, manifest, Path.cwd(), decision_source="cli:signal")
     tracer = Tracer(enabled=not args.quiet, prompts=args.prompts)
-    outcome = resume_run(journal, args.run_id, cli._stored_loader(run), cli._provider(args, manifest), tracer, opts)
+    try:
+        outcome = resume_run(journal, args.run_id, cli._stored_loader(run), cli._provider(args, manifest), tracer, opts)
+    except RunBusy as e:                            # the event is kept: whoever works on the run takes it
+        print(f"event `{args.event}` kept for run {args.run_id}; {e}", file=sys.stderr)
+        return 0
     return cli._report(outcome, tracer, journaled=True)
 
 

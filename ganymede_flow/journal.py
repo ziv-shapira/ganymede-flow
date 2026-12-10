@@ -15,13 +15,19 @@ Tables:
            completed model turn, so an interrupted agent continues instead of starting over.
 
 Run statuses:  queued | running | suspended | done | failed (a `fail` statement) | error (resumable) | interrupted
+
+Ownership (format 5): a queued or running run has an `owner` (the journal object, one per process, working on it)
+and a `lease_until`, which that process keeps moving forward while it works (leases.py). Another process takes the
+run over only once the lease has run out: `claim_run` is a compare-and-set, `mark_orphans` passes over runs whose
+owner is still alive, and `set_status` from a process that no longer owns the run changes nothing. A queued or
+running run with no owner (from before format 5, or set so by hand) belongs to no one alive.
 Step statuses: started | ok | error | pending (waiting for a human) | breach (a budget stopped it; replayed as the same breach)
 
 Encryption (journal_crypto.py): given a key, the content columns (RUN_CONTENT, STEP_CONTENT) are sealed as they
 are written and opened as they are read, so everything above this class sees plain values either way.
 
 Format versions (docs/journal.md): the file's format number is SQLite's `PRAGMA user_version`. Format 1 is
-the first; format 2 added thread memory, 3 events, 4 thread state. Opening a journal brings an older format up to JOURNAL_FORMAT, after copying the file to
+the first; format 2 added thread memory, 3 events, 4 thread state, 5 run ownership. Opening a journal brings an older format up to JOURNAL_FORMAT, after copying the file to
 `<name>.format<N>.bak`; a newer format, or an SQLite file with no format number, is refused without touching
 the file. Each run also records the engine version and the language version it was started with.
 
@@ -37,7 +43,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
+import socket
 import sqlite3
 import threading
 import time
@@ -52,8 +60,16 @@ from .journal_seal import (RUN_CONTENT, STEP_CONTENT, THREAD_CONTENT, Sealing, _
                            _step_at, _thread_at)
 from .values import decode, encode
 
-JOURNAL_FORMAT = 4                     # bump with a new entry in MIGRATIONS whenever SCHEMA or replay changes
+JOURNAL_FORMAT = 5                     # bump with a new entry in MIGRATIONS whenever SCHEMA or replay changes
 FINAL = ("done", "failed", "cancelled")                             # run statuses that never change again
+LIVE = ("queued", "running")                    # run statuses that a process is working on: they have an owner
+ORPHANED = "the process stopped while this run was in progress"
+LEASE_SECONDS = 30.0                            # how long a run stays owned after its owner last renewed the lease
+
+
+def new_owner() -> str:
+    """An id for one journal object: who works on the runs it claims. Readable, so `gmd show` can say where."""
+    return f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 
 # Format 3 added `events` (sent to a run for `event.wait`, kept until it takes them) and the runs' `wake_at`
 # (when a suspended run's timed wait ends, readable so `gmd serve` can wake it without the key).
@@ -90,7 +106,8 @@ CREATE TABLE IF NOT EXISTS runs (
     run_id TEXT PRIMARY KEY, flow TEXT NOT NULL, args TEXT NOT NULL,
     source TEXT NOT NULL, source_hash TEXT NOT NULL, file_path TEXT, base_dirs TEXT NOT NULL,
     status TEXT NOT NULL, result TEXT, error TEXT, created REAL NOT NULL, updated REAL NOT NULL,
-    trigger TEXT, engine_version TEXT, language TEXT, thread TEXT, thread_upto INTEGER, wake_at REAL
+    trigger TEXT, engine_version TEXT, language TEXT, thread TEXT, thread_upto INTEGER, wake_at REAL,
+    owner TEXT, lease_until REAL
 );
 CREATE TABLE IF NOT EXISTS triggers (
     key TEXT PRIMARY KEY, run_id TEXT NOT NULL, created REAL NOT NULL
@@ -153,7 +170,14 @@ def _to_format_4(db) -> None:
         db.execute(s)
 
 
-MIGRATIONS: dict = {2: _to_format_2, 3: _to_format_3, 4: _to_format_4}
+def _to_format_5(db) -> None:
+    """Format 5: who is working on a queued or running run, and until when (`owner`, `lease_until`). Runs left
+    queued or running by an older version get no owner, so they count as orphans, as they did before."""
+    db.execute("ALTER TABLE runs ADD COLUMN owner TEXT")
+    db.execute("ALTER TABLE runs ADD COLUMN lease_until REAL")
+
+
+MIGRATIONS: dict = {2: _to_format_2, 3: _to_format_3, 4: _to_format_4, 5: _to_format_5}
 assert sorted(MIGRATIONS) == list(range(2, JOURNAL_FORMAT + 1)), "every format after 1 needs a migration"
 
 
@@ -225,6 +249,8 @@ class Journal(Sealing):
         self.path = journal_pg.redact(path) if self.is_postgres else path    # shown in messages: no password
         self._lock = threading.RLock()                 # parallel `par` branches share one connection
         self.closed = False
+        self.owner = new_owner()                       # who this object is, for the runs it works on
+        self.lease_seconds = LEASE_SECONDS
         if self.is_postgres:
             self.db = journal_pg.connect(path)
         else:
@@ -434,30 +460,69 @@ class Journal(Sealing):
                                        (thread,)).fetchone()[0]
             self.db.execute(
                 "INSERT INTO runs (run_id, flow, args, source, source_hash, file_path, base_dirs, status, result,"
-                " error, created, updated, trigger, engine_version, language, thread, thread_upto)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " error, created, updated, trigger, engine_version, language, thread, thread_upto, owner, lease_until)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (run_id, flow, self._seal(dumps(args), _run_at(run_id, "args")),
                  self._seal(source, _run_at(run_id, "source")),
                  self._key_hash_source(hashlib.sha256(source.encode("utf-8")).hexdigest()),
                  file_path, json.dumps([str(d) for d in base_dirs]), "running", None, None, now, now, trigger,
-                 __version__, language, thread, upto))
+                 __version__, language, thread, upto, self.owner, now + self.lease_seconds))
 
     def get_run(self, run_id) -> Optional[dict]:
         return self._one("SELECT * FROM runs WHERE run_id=?", (run_id,))
 
     def set_status(self, run_id, status, result=None, error=None, wake_at: Optional[float] = None) -> None:
         """A cancelled run stays cancelled, whatever the code that was running it says afterwards. `wake_at`: for a
-        suspended run, when its earliest timed wait ends (`gmd serve` wakes it then)."""
-        self._exec("UPDATE runs SET status=?, result=?, error=?, updated=?, wake_at=? WHERE run_id=? "
-                   "AND status != 'cancelled'",
+        suspended run, when its earliest timed wait ends (`gmd serve` wakes it then).
+
+        A run another process owns is left alone: a process whose lease ran out, and whose run was taken over,
+        cannot overwrite what the new owner records. A status other than queued or running gives up the run."""
+        keep = status in LIVE
+        self._exec("UPDATE runs SET status=?, result=?, error=?, updated=?, wake_at=?"
+                   + ("" if keep else ", owner=NULL, lease_until=NULL")
+                   + " WHERE run_id=? AND status != 'cancelled' AND (owner IS NULL OR owner=?)",
                    (status, self._seal(None if result is None else dumps(result), _run_at(run_id, "result")),
-                    self._seal(error, _run_at(run_id, "error")), time.time(), wake_at, run_id))
+                    self._seal(error, _run_at(run_id, "error")), time.time(), wake_at, run_id, self.owner))
+
+    def claim_run(self, run_id, from_statuses, to_status: str = "running", now: Optional[float] = None) -> bool:
+        """Take a run to work on, in one step that no other process can interleave with: it moves from one of
+        `from_statuses` to `to_status` (queued or running), owned by this journal object. A run another process
+        owns can be taken only once its lease has run out; a running run of this object's own cannot be taken
+        again (it is being worked on), a queued one can (`gmd serve` queues a run before working on it).
+        False, and nothing changes, if the run is not in one of those statuses or is someone else's."""
+        assert to_status in LIVE
+        now = time.time() if now is None else now
+        froms = tuple(from_statuses)
+        with self._lock, self.db:
+            n = self.db.execute(
+                "UPDATE runs SET status=?, owner=?, lease_until=?, updated=? WHERE run_id=? "
+                f"AND status IN ({','.join('?' * len(froms))}) "
+                "AND (status NOT IN ('queued', 'running') OR owner IS NULL OR lease_until IS NULL OR lease_until < ? "
+                "OR (status = 'queued' AND owner = ?))",
+                (to_status, self.owner, now + self.lease_seconds, now, run_id, *froms, now, self.owner)).rowcount
+        return n > 0
+
+    def renew_leases(self, now: Optional[float] = None) -> int:
+        """Move forward the lease of every queued or running run this object owns; how many there were."""
+        now = time.time() if now is None else now
+        with self._lock, self.db:
+            return self.db.execute(
+                "UPDATE runs SET lease_until=? WHERE owner=? AND status IN ('queued', 'running')",
+                (now + self.lease_seconds, self.owner)).rowcount
+
+    def run_owner(self, run_id) -> tuple:
+        """(status, owner, lease_until) of a run, read without opening anything sealed; (None, None, None) if
+        there is no such run."""
+        with self._lock:
+            row = self.db.execute("SELECT status, owner, lease_until FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        return (row[0], row[1], row[2]) if row else (None, None, None)
 
     def cancel(self, run_id) -> bool:
         """Mark a run cancelled, for good. False if it had already ended (done, failed or cancelled)."""
         with self._lock, self.db:
             n = self.db.execute(
-                "UPDATE runs SET status='cancelled', error=?, wake_at=NULL, updated=? WHERE run_id=? AND status NOT IN "
+                "UPDATE runs SET status='cancelled', error=?, wake_at=NULL, updated=?, owner=NULL, lease_until=NULL "
+                "WHERE run_id=? AND status NOT IN "
                 f"({','.join('?' * len(FINAL))})",
                 (self._seal("cancelled", _run_at(run_id, "error")), time.time(), run_id, *FINAL)).rowcount
         return n > 0
@@ -488,15 +553,21 @@ class Journal(Sealing):
             params.append(int(limit))
         return self._all(sql, tuple(params))
 
-    def mark_orphans(self) -> list:
-        """Runs still marked queued/running belong to a process that no longer exists: mark them interrupted
-        (so they can be resumed) and return their ids."""
-        with self._lock:
-            ids = [r["run_id"] for r in self._all("SELECT run_id FROM runs WHERE status IN ('queued','running')")]
-            if ids:
-                self._exec("UPDATE runs SET status='interrupted', updated=?, error=COALESCE(error, "
-                           "'the process stopped while this run was in progress') "
-                           "WHERE status IN ('queued','running')", (time.time(),))
+    def mark_orphans(self, own: bool = True, now: Optional[float] = None) -> list:
+        """Queued or running runs whose owner is gone: mark them interrupted (so they can be resumed) and return
+        their ids. A run is orphaned when it has no owner or its owner's lease has run out; with `own`, also when
+        this object owns it (its owner says its work is over: a server shutting down, or one just started).
+        Runs another process is still working on are left alone."""
+        now = time.time() if now is None else now
+        where = ("status IN ('queued','running') AND (owner IS NULL OR lease_until IS NULL OR lease_until < ?"
+                 + (" OR owner = ?)" if own else ")"))
+        params = (now, self.owner) if own else (now,)
+        with self._lock, self.db:
+            ids = [r[0] for r in self.db.execute(f"SELECT run_id FROM runs WHERE {where}", params).fetchall()]
+            for run_id in ids:                  # one by one: with a key, the message is sealed for its run
+                self.db.execute("UPDATE runs SET status='interrupted', updated=?, owner=NULL, lease_until=NULL, "
+                                f"error=COALESCE(error, ?) WHERE run_id=? AND {where}",
+                                (now, self._seal(ORPHANED, _run_at(run_id, "error")), run_id, *params))
         return ids
 
     def pending_step(self, run_id) -> Optional[dict]:

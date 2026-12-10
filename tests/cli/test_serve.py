@@ -700,3 +700,25 @@ if __name__ == "__main__":
                 failed += 1
                 print("FAIL", name, "->", repr(ex)[:300])
     sys.exit(1 if failed else 0)
+
+
+def test_a_client_that_hangs_up_leaves_no_traceback(capsys):
+    """A client resetting a kept-alive connection is ordinary: `gmd serve` prints no traceback for it."""
+    import socket
+    import struct
+    with Fixture() as fx:
+        server = make_server(fx.service, Auth(None), "127.0.0.1", 0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            for _ in range(3):
+                s = socket.create_connection(("127.0.0.1", server.server_address[1]))
+                s.sendall(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                assert b"200" in s.recv(4096)                       # the server now waits for the next request
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                s.close()                                           # closing with linger 0 resets the connection
+            time.sleep(0.5)
+        finally:
+            server.shutdown()
+            server.server_close()
+    err = capsys.readouterr().err
+    assert "Traceback" not in err and "ConnectionResetError" not in err

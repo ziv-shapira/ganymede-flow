@@ -9,6 +9,12 @@ What a caller can and cannot do
     can only continue the program that was started. Every decision records who made it.
   * resume a run that errored or was interrupted
 Nothing here ever prompts on the console: a server has no one at the keyboard.
+
+Several servers can share one journal (PostgreSQL). A run is taken to work on with the journal's `claim_run`, a
+compare-and-set, so an approval, an answer, an event or a timer reaching two servers continues the run once; the
+loser answers 409 run_busy (or, for timers and events, leaves it to the winner). While a run is queued or running
+here, its lease is renewed (ganymede_flow/leases.py); a server whose runs' leases ran out has died, and any server
+marks those runs interrupted (and resumes them, with resume_interrupted) in `adopt_orphans`.
 """
 from __future__ import annotations
 
@@ -27,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from ganymede_flow import leases
 from ganymede_flow import nodes as N
 from ganymede_flow.checker import Checker
 from ganymede_flow.doctor import flow_files
@@ -302,7 +309,16 @@ class Service:
                    self._opts(decision=decision, decision_source=who, rerun=rerun, reason=reason, edit=edit,
                               answer=answer))
 
+    def _claim(self, run_id: str, from_statuses: tuple) -> None:
+        """Queue the run here, unless another server got to it first (409 run_busy)."""
+        if not self.journal.claim_run(run_id, from_statuses, "queued"):
+            status = self.journal.run_owner(run_id)[0]
+            raise ServiceError(409, "run_busy", f"run `{run_id}` is `{status}`: another server is working on it, "
+                                                f"or has just answered it; try again in a moment")
+
     def _submit(self, run_id: str, fn: Callable) -> None:
+        held = leases.kept(self.journal)            # the run is queued here: keep it ours until it is done
+        held.__enter__()
         with self._lock:
             self._active.add(run_id)
 
@@ -316,6 +332,7 @@ class Service:
                 except Exception:  # noqa: BLE001
                     pass
             finally:
+                held.__exit__(None, None, None)
                 self._announce(run_id)                       # while the run is still ours, so a quick answer waits
                 with self._idle:
                     self._active.discard(run_id)
@@ -327,7 +344,14 @@ class Service:
                     except Exception:  # noqa: BLE001
                         self._publish(run_id, {"type": "finished", "run_id": run_id, "status": "error",
                                                "result": None, "message": "the run stopped unexpectedly"})
-        self._pool.submit(job)
+        try:
+            self._pool.submit(job)
+        except BaseException:               # shutting down: the run stays queued, and resumable once its lease ends
+            held.__exit__(None, None, None)
+            with self._idle:
+                self._active.discard(run_id)
+                self._idle.notify_all()
+            raise
 
     def _announce(self, run_id: str) -> None:
         """Tell the `[[serve.notify]]` destinations that a run which has just stopped is waiting. Never raises:
@@ -451,7 +475,7 @@ class Service:
                     check_edit(self.journal, run_id, self._loader(run["source"]), edit)
                 except InvalidEdit as e:
                     raise ServiceError(400, "invalid_edit", str(e)) from None
-            self.journal.set_status(run_id, "queued")
+            self._claim(run_id, ("suspended",))
             self._submit(run_id, lambda: self._run_resume(run_id, bool(approved), f"http:{who}", False,
                                                           None if approved else reason, edit))
         return self.summary(run_id)
@@ -467,7 +491,7 @@ class Service:
                 raise ServiceError(409, "not_resumable", f"run `{run_id}` is `{status}`; only `error` and "
                                    f"`interrupted` runs can be resumed (use approve for `suspended`)")
             self.journal.refuse_unsealed(run_id)
-            self.journal.set_status(run_id, "queued")
+            self._claim(run_id, ("error", "interrupted"))
             self._submit(run_id, lambda: self._run_resume(run_id, None, f"http:{who}", rerun))
         return self.summary(run_id)
 
@@ -489,7 +513,7 @@ class Service:
                 if "not waiting" in str(e):
                     raise ServiceError(409, "not_awaiting_answer", str(e)) from None
                 raise ServiceError(400, "invalid_answer", str(e)) from None
-            self.journal.set_status(run_id, "queued")
+            self._claim(run_id, ("suspended",))
             self._submit(run_id, lambda: self._run_resume(run_id, None, f"http:{who}", False, answer=value))
         return self.summary(run_id)
 
@@ -514,8 +538,7 @@ class Service:
                 raise ServiceError(400, "bad_event", str(e)) from None
             if idempotency_key:
                 self.journal.claim_key(idempotency_key, run_id)
-            if waiting and run_id not in self._active:
-                self.journal.set_status(run_id, "queued")
+            if waiting and run_id not in self._active and self.journal.claim_run(run_id, ("suspended",), "queued"):
                 self._submit(run_id, lambda: self._run_resume(run_id, None, who, False))
         return {**self.summary(run_id), "delivered": waiting}
 
@@ -531,9 +554,8 @@ class Service:
         woken = []
         for run_id in self.journal.due_runs(time.time() if now is None else now):
             with self._lock:
-                if run_id in self._active or self.journal.get_run(run_id)["status"] != "suspended":
-                    continue
-                self.journal.set_status(run_id, "queued")
+                if run_id in self._active or not self.journal.claim_run(run_id, ("suspended",), "queued"):
+                    continue                    # being worked on, here or by another server that woke it first
                 self._submit(run_id, lambda rid=run_id: self._run_resume(rid, None, "timer", False))
                 woken.append(run_id)
         return woken
@@ -552,11 +574,22 @@ class Service:
     def wake_forever(self, stop: threading.Event, interval: float = 1.0,
                      expire_every: float = THREAD_SWEEP_SECONDS) -> None:
         last_sweep = 0.0
+        last_adopt = time.monotonic()
         while not stop.wait(interval):
             try:
                 self.wake_due()
             except Exception as e:  # noqa: BLE001  (the waker must keep going)
                 self.log(f"waking runs failed: {type(e).__name__}: {e}")
+            if time.monotonic() - last_adopt >= self.journal.lease_seconds:
+                last_adopt = time.monotonic()
+                try:
+                    adopted = self.adopt_orphans()
+                    if adopted:
+                        self.log(f"{len(adopted)} run(s) whose process stopped "
+                                 f"{'resumed' if self.cfg.resume_interrupted else 'marked interrupted'}: "
+                                 f"{', '.join(adopted)}")
+                except Exception as e:  # noqa: BLE001
+                    self.log(f"looking for runs whose process stopped failed: {type(e).__name__}: {e}")
             if time.monotonic() - last_sweep >= expire_every:
                 last_sweep = time.monotonic()
                 try:
@@ -704,12 +737,20 @@ class Service:
         return []
 
     def recover(self) -> list:
-        """Runs a crash left queued or running become `interrupted`; optionally resume them."""
-        ids = self.journal.mark_orphans()
+        """At start: runs a crash left queued or running become `interrupted`; optionally resume them. Runs another
+        server is still working on (its lease has not run out) are left alone; `adopt_orphans` takes them later if
+        that server has died."""
+        return self.adopt_orphans(own=True)
+
+    def adopt_orphans(self, own: bool = False) -> list:
+        """Mark queued or running runs whose owner's lease has run out `interrupted`, and resume them here with
+        resume_interrupted. Each is claimed first, so of several servers doing this at once, one resumes it."""
+        ids = self.journal.mark_orphans(own=own)
         if ids and self.cfg.resume_interrupted:
             for run_id in ids:
                 with self._lock:
-                    self.journal.set_status(run_id, "queued")
+                    if run_id in self._active or not self.journal.claim_run(run_id, ("interrupted",), "queued"):
+                        continue
                     self._submit(run_id, lambda rid=run_id: self._run_resume(rid, None, "recovery", False))
         return ids
 
@@ -731,7 +772,7 @@ class Service:
         if self.notifier is not None:
             self.notifier.wait(5.0)               # a message about a run that just suspended should get out
             self.notifier.shutdown()
-        self.journal.mark_orphans()
+        self.journal.mark_orphans()           # ours (and any whose owner died): resumable, and ours no more
 
 
 # ====================================================================== schedules

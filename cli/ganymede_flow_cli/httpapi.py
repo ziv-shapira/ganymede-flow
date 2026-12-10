@@ -39,6 +39,7 @@ import hmac
 import json
 import queue
 import re
+import sys
 import traceback
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -121,6 +122,19 @@ ROUTES = [
     ("PUT", re.compile(r"^/threads/([^/]+)/state/([A-Za-z_][A-Za-z0-9_]*)$"), {ADMIN}),
     ("POST", re.compile(r"^/hooks/([A-Za-z0-9_-]+)$"), "hook"),
 ]
+
+
+CLIENT_GONE = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError)
+
+
+class _Server(ThreadingHTTPServer):
+    """A client that hangs up (resets the connection while the server waits for its next request on a kept-alive
+    connection, say) is ordinary, not an error: no traceback for it on stderr. Anything else is reported as usual."""
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], CLIENT_GONE):
+            return
+        super().handle_error(request, client_address)
 
 
 def make_server(service: Service, auth: Auth, host: str, port: int, max_body: int = 1_000_000,
@@ -420,6 +434,6 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
         def do_DELETE(self):
             self._dispatch("DELETE")
 
-    server = ThreadingHTTPServer((host, port), Handler)
+    server = _Server((host, port), Handler)
     server.daemon_threads = True
     return server
