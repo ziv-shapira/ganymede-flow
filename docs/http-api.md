@@ -19,7 +19,8 @@ headers other than those below, log output, the order of keys) may change in any
 
 ## Authentication
 
-Every endpoint except `/health` and `/hooks/{name}` needs `Authorization: Bearer <token>`. There are two
+Every endpoint except `/health`, `/hooks/{name}` and the approval page (`/approve`, which holds no data) needs
+`Authorization: Bearer <token>`. There are two
 tokens, set in the environment of the `gmd serve` process:
 
 | Role | Token from | Can |
@@ -53,6 +54,8 @@ token:
 | Method and path | Role | Success |
 |---|---|---|
 | `GET /health` | none | `200` |
+| `GET /approve` | none | `200`, [the approval page](#the-approval-page) (HTML) |
+| `GET /approve/{run_id}` | none | `200`, the same page |
 | `GET /flows` | admin | `200` |
 | `GET /runs` | admin | `200` |
 | `POST /runs` | admin | `202`, or `200` for a repeated `Idempotency-Key` or with `"stream": true` |
@@ -71,6 +74,15 @@ token:
 
 `{run_id}` looks like `run_` followed by 8 hex digits. Request bodies are JSON objects with
 `Content-Length` (chunked bodies are refused with `411`), at most `[serve] max_body_bytes` (default 1 MB).
+
+### The approval page
+
+`GET /approve` and `GET /approve/{run_id}` answer with one fixed HTML page, the same for every run and holding
+no run data, so a message can link to it without a token. The page asks for a token (the approver's, or admin's)
+and then uses `GET /runs/{run_id}`, `POST /runs/{run_id}/approve` and `POST /runs/{run_id}/answer` like any
+client, so it can do only what that token can. It is not JSON and its markup is not part of the contract; the
+endpoints it uses are. See [approvals.md](approvals.md) for what it shows, how messages that link to it are
+sent, and what is done to keep it safe.
 
 ### `GET /health`
 

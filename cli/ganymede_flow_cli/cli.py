@@ -381,6 +381,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     l = sub.add_parser("runs", help="list runs")
     l.add_argument("--thread", metavar="ID", help="only the runs of this thread")
+    l.add_argument("--summary", action="store_true",
+                   help="instead of listing runs, show per flow how many ran, how many failed, and what they cost")
+    l.add_argument("--since", metavar="TIME", help="with --summary: only runs started within this long, like 7d or 12h")
+    l.add_argument("--flow", metavar="NAME", help="with --summary: only this flow")
     journal_opt(l)
     l.set_defaults(fn=runs_show_threads.cmd_runs)
 

@@ -43,6 +43,8 @@ from ganymede_flow.trace import Tracer
 from ganymede_flow.typeops import TypeEnv, ValidationError, variants_from_json
 from ganymede_flow.values import to_jsonable
 
+from .notify import Notifier, check_url
+
 ACTIVE_STATUSES = ("queued", "running", "suspended")
 THREAD_SWEEP_SECONDS = 600     # how often `gmd serve` forgets threads idle past [run] thread_ttl
 SIGNATURE_TOLERANCE = 300     # seconds a timestamped webhook may be off from the server's clock, either way
@@ -111,6 +113,7 @@ class Service:
         self._pool = ThreadPoolExecutor(max_workers=self.cfg.max_concurrent_runs, thread_name_prefix="flow-run")
         self._hooks = {h.name: h for h in self.cfg.hooks}
         self._watchers: dict = {}           # run id -> queues of clients streaming its events (GET /runs/{id}/stream)
+        self.notifier = Notifier(self.cfg.notify, self.cfg.public_url, self.log) if self.cfg.notify else None
 
     # ---------------------------------------------------------------- streaming a run's events
     def watch(self, run_id: str, events: Optional[queue.Queue] = None) -> queue.Queue:
@@ -313,6 +316,7 @@ class Service:
                 except Exception:  # noqa: BLE001
                     pass
             finally:
+                self._announce(run_id)                       # while the run is still ours, so a quick answer waits
                 with self._idle:
                     self._active.discard(run_id)
                     self._idle.notify_all()
@@ -324,6 +328,18 @@ class Service:
                         self._publish(run_id, {"type": "finished", "run_id": run_id, "status": "error",
                                                "result": None, "message": "the run stopped unexpectedly"})
         self._pool.submit(job)
+
+    def _announce(self, run_id: str) -> None:
+        """Tell the `[[serve.notify]]` destinations that a run which has just stopped is waiting. Never raises:
+        a message is a courtesy, and the run is already safely in the journal."""
+        if self.notifier is None:
+            return
+        try:
+            s = self.summary(run_id)
+            if s["status"] == "suspended" and s.get("awaiting"):
+                self.notifier.suspended(s)
+        except Exception as e:  # noqa: BLE001
+            self.log(f"notifying about run {run_id} failed: {type(e).__name__}")
 
     # ---------------------------------------------------------------- reading runs
     def summary(self, run_id: str) -> dict:
@@ -645,6 +661,21 @@ class Service:
                 problems.append(f"hook `{h.name}`: {e.message}")
             except ThreadError as e:
                 problems.append(f"hook `{h.name}`: hooks start runs without a thread; {e}")
+        for n in self.cfg.notify:
+            value = os.environ.get(n.url_env, "")
+            if not value:
+                problems.append(f"notify `{n.name}`: environment variable {n.url_env} (the URL to post to) is not set")
+            elif (why := check_url(value)) is not None:
+                problems.append(f"notify `{n.name}`: the URL in {n.url_env} {why}")
+            if n.secret_env and not os.environ.get(n.secret_env):
+                problems.append(f"notify `{n.name}`: environment variable {n.secret_env} (its signing secret) is not set")
+            if n.flow is not None:
+                try:
+                    self._find(n.flow)
+                except ServiceError as e:
+                    problems.append(f"notify `{n.name}`: {e.message}")
+            if not self.cfg.public_url and any(k in n.on for k in ("approval", "review", "input")):
+                self.log(f"notify `{n.name}`: no `public_url` under [serve], so messages carry no approval link")
         for sc in self.cfg.schedules:
             try:
                 entry, flow = self._find(sc.flow, sc.file)
@@ -697,6 +728,9 @@ class Service:
         self._pool.shutdown(wait=False, cancel_futures=True)
         if not self.wait_idle(grace):
             self.log(f"{len(self._active)} run(s) still working after {grace:g}s; they stay resumable")
+        if self.notifier is not None:
+            self.notifier.wait(5.0)               # a message about a run that just suspended should get out
+            self.notifier.shutdown()
         self.journal.mark_orphans()
 
 

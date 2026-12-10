@@ -77,6 +77,11 @@
     flow = "checkout"                   # optional: only runs of this flow take it
     secret_env = "PAYMENT_HOOK_SECRET"
 
+    [[serve.notify]]                    # post a message when a run suspends and needs a person
+    name = "ops"
+    url_env = "OPS_NOTIFY_URL"          # the URL lives in the environment (an incoming-webhook URL is a secret)
+    format = "slack"                    # "json" (the default) is a JSON body; "slack" is {"text": ...}
+
     [[serve.schedules]]                 # `every` = interval ("30s", "5min", "1h") or `at` = daily "09:00"
     name = "morning"
     flow = "digest"
@@ -105,7 +110,7 @@ LANGUAGE_DEFAULT = "1"                  # what a project without `language`, or 
 RUN_LIMITS = ("max_tokens", "max_rounds", "max_retries", "max_parallel")
 ESTIMATE_KEYS = ("input_tokens", "tool_result_tokens", "tools_per_round", "model_seconds", "tool_seconds")
 SERVE_KEYS = {"host", "port", "max_concurrent_runs", "resume_interrupted", "token_env", "approver_token_env",
-              "max_body_bytes", "hooks", "schedules"}
+              "max_body_bytes", "public_url", "hooks", "schedules", "notify"}
 KNOWN_KEYS = {"project": {"name", "language"}, "run": {"journal", "journal_key_env", "thread_ttl", *RUN_LIMITS}, "serve": SERVE_KEYS, "host": {"paths", "mode", "python", "node", "timeout_seconds", "env"},
               "estimate": set(ESTIMATE_KEYS)}
 
@@ -131,6 +136,24 @@ class HookConfig:
     value_field: Optional[str] = None       # with `event`: dotted path to the event's value (None: the whole body)
 
 
+NOTIFY_KEYS = {"name", "url_env", "secret_env", "flow", "on", "format", "include_value"}
+NOTIFY_ON = ("approval", "review", "input", "event", "time")     # what a suspended run can be waiting for
+NOTIFY_ON_DEFAULT = ("approval", "review", "input")              # the waits that need a person
+NOTIFY_FORMATS = ("json", "slack")
+
+
+@dataclass
+class NotifyConfig:
+    """`[[serve.notify]]`: where `gmd serve` posts a message when a run suspends."""
+    name: str
+    url_env: str                            # the environment variable holding the URL to post to (it is a secret)
+    secret_env: Optional[str] = None        # sign the body like a webhook (X-Ganymede-Signature), if set
+    flow: Optional[str] = None              # only runs of this flow
+    on: tuple = NOTIFY_ON_DEFAULT           # only waits of these kinds
+    format: str = "json"                    # "slack": {"text": ...}, which Slack and Mattermost incoming webhooks take
+    include_value: bool = False             # put the value awaiting a decision in the message
+
+
 @dataclass
 class ScheduleConfig:
     name: str
@@ -152,6 +175,8 @@ class ServeConfig:
     max_body_bytes: int = 1_000_000
     hooks: list = field(default_factory=list)
     schedules: list = field(default_factory=list)
+    notify: list = field(default_factory=list)
+    public_url: Optional[str] = None        # how people reach this server, for the approval links in messages
 
 
 @dataclass
@@ -575,6 +600,47 @@ def _load_serve(m: Manifest, serve: dict, path) -> None:
                                 f'(GitHub-style, for senders that cannot add a timestamp)')
         c.hooks.append(HookConfig(name, flow, secret, h.get("file"), signature, event, h.get("run_field"),
                                   h.get("value_field")))
+
+    if serve.get("public_url") is not None:
+        url = typed("public_url", str, "a URL like \"https://flows.example.com\"")
+        if not re.match(r"^https?://[^\s/?#]+(/[^\s?#]*)?$", url):
+            raise ManifestError(f'{path}: serve.public_url must be a URL like "https://flows.example.com" '
+                                f"(http or https, no query)")
+        c.public_url = url.rstrip("/")
+
+    seen = set()
+    for i, n in enumerate(serve.get("notify", []) or []):
+        if not isinstance(n, dict):
+            raise ManifestError(f"{path}: serve.notify must be an array of tables ([[serve.notify]])")
+        name = n.get("name")
+        if not (isinstance(name, str) and _NAME.match(name)):
+            raise ManifestError(f"{path}: serve.notify[{i}].name must be letters, digits, - or _")
+        unknown = sorted(set(n) - NOTIFY_KEYS)
+        if unknown:
+            raise ManifestError(f"{path}: notify `{name}`: unknown key(s) {', '.join(unknown)} "
+                                f"(known: {', '.join(sorted(NOTIFY_KEYS))})")
+        if name in seen:
+            raise ManifestError(f"{path}: duplicate notify name `{name}`")
+        seen.add(name)
+        if not isinstance(n.get("url_env"), str) or not n["url_env"]:
+            raise ManifestError(f"{path}: notify `{name}` needs `url_env`: the environment variable that holds the "
+                                f"URL to post to (the URL is often a secret, so it never goes in this file)")
+        for k in ("secret_env", "flow"):
+            if n.get(k) is not None and not (isinstance(n[k], str) and n[k]):
+                raise ManifestError(f"{path}: notify `{name}`: {k} must be a non-empty string")
+        on = n.get("on", list(NOTIFY_ON_DEFAULT))
+        if (not isinstance(on, list) or not on or not all(isinstance(k, str) for k in on)
+                or any(k not in NOTIFY_ON for k in on)):
+            raise ManifestError(f"{path}: notify `{name}`: `on` must be a list of what a run may wait for: "
+                                f"{', '.join(NOTIFY_ON)}")
+        fmt = n.get("format", "json")
+        if fmt not in NOTIFY_FORMATS:
+            raise ManifestError(f'{path}: notify `{name}`: format must be "json" (the default) or "slack"')
+        include = n.get("include_value", False)
+        if not isinstance(include, bool):
+            raise ManifestError(f"{path}: notify `{name}`: include_value must be true or false")
+        c.notify.append(NotifyConfig(name, n["url_env"], n.get("secret_env"), n.get("flow"),
+                                     tuple(dict.fromkeys(on)), fmt, include))
 
     seen = set()
     for i, sc in enumerate(serve.get("schedules", []) or []):

@@ -5,7 +5,7 @@
 | **Status** | Living document — source of truth for *what* ganymede-flow is and *why* |
 | **Current release** | 1.3.1 (2026-12-09) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
-| **Last updated** | 2026-12-09 |
+| **Last updated** | 2026-12-10 |
 
 ## How to use this document
 
@@ -73,7 +73,7 @@ the tool*, not left to discipline:
 | **Tool author** (writes Python/TypeScript functions the flows call) | Plain functions, no framework; clear declaration of the authority a tool needs. |
 | **Application developer** (embeds flows in a Python app) | A small, stable Python API with the same guarantees as the CLI. |
 | **Operator** (runs `gmd serve` for a team or service) | HTTP API, webhooks, schedules, tokens with least privilege, durable journal, safe upgrades. |
-| **Approver** (a person signing off on a step) | A way to approve or reject a paused run that grants no other power. |
+| **Approver** (a person signing off on a step) | A way to approve or reject a paused run that grants no other power, to be told when one waits, and a page to do it on. |
 
 ## 4. Goals and non-goals
 
@@ -257,6 +257,7 @@ the tool*, not left to discipline:
 | R-CLI-10 | `gmd eval` takes `--score` more than once, and every run is scored by each scorer (each refused before anything runs if it is not a flow returning `Float`, is given twice, or needs a key a case lacks); a run whose flow or one scorer does not finish scores 0.0 with all of them. `--repeat N` (1 to 100) runs each case N times. It reports per case the mean over runs and scorers, each scorer's mean and, with `--repeat`, the spread (standard deviation over the runs); overall the mean, each scorer's mean and its spread. `--budget` covers the flow and every scorer times cases times runs; `--baseline` also compares each scorer's mean, and still exits 1 only when the overall mean drops. Extends R-CLI-7. | Shipped 0.15.0 |
 | R-CLI-11 | `gmd threads` lists each thread's states, `gmd threads show ID` shows their values with the run or source that wrote them, and `gmd threads clear ID` forgets memory and state (`--state NAME` one state, `--agent NAME` one agent's memory). | Shipped 0.15.0 |
 | R-CLI-13 | `gmd generate SPEC [PATH]` (**experimental**; outside the stable interfaces of G5) builds a project from a TOML spec ([generate.md](../docs/generate.md)). Tools, the capability set each flow holds, `ganymede.toml` and tool stubs are rendered from the spec; a model, run by a generator project written in `.gmd`, drafts `src/main.gmd` and `mock.json` and cannot declare tools or capabilities. The plan is approved before anything is written (`--yes` skips the question; with no terminal and no `--yes` it stops). A draft is written only when it checks, every flow has the spec's signature and grants and a passing test, `mock.json` scripts exactly its agents, and `gmd estimate` fits the spec's budget; otherwise problems go back to the model at most `--max-attempts` times, then nothing is written. Writes only into an empty or new folder; `--mock` needs no API key. | Shipped 1.2.0 |
+| R-CLI-15 | `gmd runs --summary [--since TIME] [--flow NAME] [--thread ID]` prints per flow its runs, how many ended `done` and `failed` (a failed run or one stopped by an error), the share that failed, how many wait, and, averaged over the runs that ended, cost, tokens and time in steps (not waiting). A cost shows only when the journal recorded one (prices are never guessed). Reads only what the journal keeps in the clear, so it works with a journal key. `--since` and `--flow` without `--summary` are refused. | Built (1.4.0) |
 | R-CLI-12 | `gmd run` and `gmd resume` take `--stream`: every event (R-RUN-17) as a JSON line on stdout, the result being the `finished` event; exit codes are unchanged. `--journal` and `GANYMEDE_JOURNAL` take a `postgresql://` URL or a `tinydb:FILE` location (R-RUN-16), and `gmd doctor` checks either without creating or changing anything (reachable, format, runs). | Shipped 0.15.0; TinyDB in 1.1.0 |
 
 ### 5.8 HTTP server (`gmd serve`) — spec: [http-api.md](../docs/http-api.md)
@@ -278,6 +279,8 @@ the tool*, not left to discipline:
 | R-SRV-13 | A `[[serve.hooks]]` entry with `event` and `run_field` (optionally `value_field`, and `flow` to limit it to runs of one flow) sends that event to the run its JSON body names instead of starting one: signed as R-SRV-3 and R-SRV-9, the signature its idempotency key (a resend answers `"duplicate": true` and sends nothing), the answer as `POST /runs/{id}/events/{name}` gives it. `400 bad_body` without a run id or value, `404 unknown_run` for a run that does not exist or is not of `flow`. `gmd serve` refuses to start when the event is not declared where its runs come from. A hook entry with an unknown key is refused. Additive: HTTP API stays version 1. | Shipped 0.15.0 |
 | R-SRV-14 | `GET /threads` adds `state` (names) and `GET /threads/{id}` adds `state` (values with `run_id`, `source`, `at`). `PUT /threads/{id}/state/{name}` (admin) sets a value checked against the served files' declaration (`404 unknown_state`, `400 bad_state`); `DELETE /threads/{id}?state=` forgets one state, and without `agent` or `state` forgets memory and state. | Shipped 0.15.0 |
 | R-SRV-15 | `GET /runs/{id}/stream` (admin) sends a run's events from then on as server-sent events (`event:` the type, `data:` the JSON), ending with `finished`, at once for a run nobody is working on, with a keep-alive comment every 15 seconds. `POST /runs` with `"stream": true` answers with the new run's events from the first (`400 bad_request` for a non-boolean). Closing the stream does not stop the run. Additive: HTTP API stays version 1. | Shipped 0.15.0 |
+| R-SRV-16 | `[[serve.notify]]` (`name`, `url_env`, optional `format` `"json"` or `"slack"`, `on`, `flow`, `secret_env`, `include_value`) and `[serve] public_url` make `gmd serve` post a message when a run suspends: what it waits for (`approval`, `review`, `input`, `event` or `time`; by default only the first three, the waits a person ends), and a link to the approval page for those. The URL comes only from an environment variable. The value awaiting a decision is left out unless `include_value`. A `json` message is signed like a webhook when `secret_env` is set. Sent in the background, tried up to three times on a network error, `5xx` or `429`, and logged without the URL when it fails; a failed message never affects the run. `gmd serve` refuses to start when a URL variable is unset or not `http(s)`, or a `flow` is not served. | Built (1.4.0) |
+| R-SRV-17 | `GET /approve` and `GET /approve/{run_id}` serve one fixed page that holds no run data and needs no token to load. It asks for the approver or admin token, keeps it only in the tab's `sessionStorage`, and decides or answers a run through `GET /runs/{id}`, `POST /runs/{id}/approve` and `POST /runs/{id}/answer`, so it can do only what the token can (R-SRV-8 holds). Its script and style are allowed by hash in a `Content-Security-Policy` that lets it connect only to its own origin, a run's content is shown as text and never as markup, and it cannot be framed. Additive: HTTP API stays version 1. | Built (1.4.0) |
 
 ### 5.9 Python API — spec: [python-api.md](../docs/python-api.md)
 
@@ -356,6 +359,9 @@ Summarised from [security.md § Limits](../docs/security.md#limits-to-know-about
 - The journal is plain text unless a journal key is set; with one, run ids, flows, event and state names, statuses, times,
   step and tool names, file paths, token counts and costs still are. Changing the key (`gmd journal rekey`) needs everything using the journal stopped, and copies made
   before it still open with the old key.
+- A notification (R-SRV-16) is best effort: it is retried a few times and then dropped. Its URL is often a secret
+  (a chat incoming webhook), kept only in the environment; `include_value` puts what an approver is asked to
+  decide into whatever receives the message.
 - No TLS, rate limiting or CORS in `gmd serve`.
 
 ## 9. Roadmap and open questions

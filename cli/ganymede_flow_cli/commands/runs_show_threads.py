@@ -1,7 +1,9 @@
 """`gmd runs`, `gmd threads` and `gmd show`: inspecting the journal."""
 import difflib
 import json
+import time
 from pathlib import Path
+from typing import Optional
 
 from .. import cli
 from ganymede_flow.budget import fmt_cost
@@ -10,8 +12,87 @@ from ganymede_flow.modules import compile_stored
 from ganymede_flow.values import short
 
 
+FINISHED = ("done", "failed", "error")      # a run that ended on its own; the rest are waiting, stopped or in flight
+FAILED = ("failed", "error")
+
+
+def summarize_runs(journal, *, since: Optional[float] = None, flow: Optional[str] = None,
+                   thread: Optional[str] = None) -> list:
+    """Per flow, over the runs started at or after `since` (a Unix time): how many runs, how they ended, and what
+    the ones that ended cost. Only what the journal keeps in the clear is read (statuses, counts, times, costs),
+    so it works the same with a journal key. `seconds` is the time spent in steps, which leaves out the time a run
+    waited for a person, an event or the clock."""
+    flows: dict = {}
+    for r in journal.list_runs(thread=thread):
+        if (since is not None and r["created"] < since) or (flow is not None and r["flow"] != flow):
+            continue
+        f = flows.setdefault(r["flow"], {"flow": r["flow"], "runs": 0, "done": 0, "failed": 0, "waiting": 0,
+                                         "other": 0, "cost_micro": 0, "tokens": 0, "seconds": 0.0, "last": 0.0})
+        f["runs"] += 1
+        f["last"] = max(f["last"], r["created"])
+        status = r["status"]
+        key = "done" if status == "done" else "failed" if status in FAILED else \
+            "waiting" if status == "suspended" else "other"
+        f[key] += 1
+        if status in FINISHED:
+            for s in journal.steps(r["run_id"]):
+                if s["sub"] == 0:
+                    f["cost_micro"] += s.get("cost") or 0
+                    f["tokens"] += (s.get("tokens_in") or 0) + (s.get("tokens_out") or 0)
+                    f["seconds"] += (s.get("duration_ms") or 0) / 1000
+    return sorted(flows.values(), key=lambda f: (-f["runs"], f["flow"]))
+
+
+def _print_summary(rows: list, what: str) -> None:
+    if not rows:
+        print(f"no runs {what}")
+        return
+    print(f"{'flow':<18} {'runs':>5} {'done':>5} {'failed':>6} {'fail %':>7} {'waiting':>7} "
+          f"{'cost/run':>10} {'total cost':>11} {'tokens/run':>11} {'time/run':>9}")
+    for f in rows:
+        ended = f["done"] + f["failed"]                       # the runs whose cost and time are counted
+        fail = f"{100 * f['failed'] / ended:.0f}%" if ended else "-"
+        priced = f["cost_micro"] > 0
+        print(f"{f['flow'][:18]:<18} {f['runs']:>5} {f['done']:>5} {f['failed']:>6} {fail:>7} {f['waiting']:>7} "
+              f"{fmt_cost(f['cost_micro'] / ended) if priced and ended else '-':>10} "
+              f"{fmt_cost(f['cost_micro']) if priced else '-':>11} "
+              f"{f'{f['tokens'] / ended:,.0f}' if f['tokens'] and ended else '-':>11} "
+              f"{f'{f['seconds'] / ended:.1f}s' if ended else '-':>9}")
+    total = sum(f["runs"] for f in rows)
+    print(f"\n{cli._plural(total, 'run')} {what}. cost, tokens and time are averaged over the runs that ended "
+          f"(done or failed); time leaves out waiting for people. A flow with no cost has no prices in ganymede.toml "
+          f"or made no model calls.")
+
+
+def _cmd_runs_summary(args, journal) -> int:
+    from ganymede_flow.budget import wait_seconds
+    since = None
+    what = "in the journal"
+    if args.since:
+        try:
+            span = wait_seconds(args.since)
+        except ValueError as e:
+            raise SystemExit(f"error: --since: {e}")
+        since = time.time() - span
+        what = f"started in the last {args.since}"
+    rows = summarize_runs(journal, since=since, flow=args.flow, thread=args.thread)
+    if args.flow and not rows:
+        known = sorted({r["flow"] for r in journal.list_runs()})
+        near = difflib.get_close_matches(args.flow, known, n=1)
+        print(f"no runs of flow `{args.flow}` {what}" + (f". Did you mean `{near[0]}`?" if near else ""))
+        return 0
+    if args.flow:
+        what += f" of `{args.flow}`"
+    _print_summary(rows, what)
+    return 0
+
+
 def cmd_runs(args) -> int:
     journal = cli._open_journal(args, cli._manifest(Path.cwd()), must_exist=True)
+    if args.summary:
+        return _cmd_runs_summary(args, journal)
+    if args.since or args.flow:
+        raise SystemExit("error: --since and --flow go with --summary")
     rows = journal.list_runs(thread=args.thread)
     if not rows:
         print(f"no runs in thread `{args.thread}`" if args.thread else "no runs yet")
