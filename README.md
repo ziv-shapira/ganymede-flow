@@ -18,8 +18,9 @@ are checked by the tool:
 - **Typed answers.** Every agent declares its output type; an answer that doesn't fit is rejected and retried.
 - **Hard budgets.** `within { cost: $0.50 }` is a limit the run cannot pass, and `gmd estimate` shows the worst
   case before you spend anything.
-- **Least authority.** Tools declare the files, hosts and programs they may touch, the checker proves a flow
-  never hands out more than it was granted, and each tool runs in its own worker process held to that authority.
+- **Least authority.** Tools declare the files, hosts and programs they may touch, and the checker proves a flow
+  never hands out more than it was granted. While it runs, each tool's worker process refuses anything outside
+  that authority: a guard against bugs and a model steering a tool, not a sandbox for code you don't trust.
 - **People in the loop.** `await human.approve(ticket)` pauses a run for minutes or days until someone signs off.
 - **Durable runs.** Every step is journaled, so a run survives a crash and resumes without redoing finished work.
 
@@ -78,10 +79,13 @@ flow triage(message: Text) -> Text
   joining, `for`, `break`, `match` and imports, so flows rarely need a tool just to shuffle data.
 - **Checked before it runs.** Unknown names, type mismatches, unhandled `match` arms, unbounded loops, missing
   `return`s and capability violations are reported with stable error codes, like a compiler.
-- **Capabilities, enforced.** Tools are ordinary Python or TypeScript functions. Each runs in its own worker
-  process with a clean environment, limited to the authority its caller was granted: the files it may touch
+- **Capabilities, checked and guarded.** Tools are ordinary Python or TypeScript functions. Each runs in its own
+  worker process with a clean environment, limited to the authority its caller was granted: the files it may touch
   (`fs.write("src/**")`), the hosts it may reach (`net("api.example.com")`) and the programs it may start
   (`shell("git")`). Kinds you make up, like `db.write`, are enforced as whatever `ganymede.toml` maps them to.
+  The worker's checks stop honest code from overreaching, not code written to escape them, and MCP servers run
+  outside them: run tools you don't trust in a container
+  ([security model](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/security.md)).
 - **Budgets.** `within { cost: $0.50, time: 5min, calls: 20, tokens: 60k }` on a flow, an agent or a block, with
   an optional `on_exceed` fallback. `gmd estimate` shows the worst case before you spend anything.
 - **Failures and feedback as values.** `try` turns a failed agent, tool or sub-flow into
@@ -319,7 +323,9 @@ Runs started from Python use the same checks, budgets, journal and sandbox as `g
   of truth for scope, requirements and non-goals
 
 The stable interfaces are the language (versioned in `ganymede.toml`), the Python API, the HTTP API and the
-journal format; everything else is internal.
+journal format; everything else is internal. ganymede-flow is young (its first release was on 1 December 2026) and
+maintained by one person, so expect the stable interfaces to keep growing, and the rough edges that come with
+few users so far; [issues](https://github.com/ziv-shapira/ganymede-flow/issues) are very welcome.
 
 ## Editor support
 

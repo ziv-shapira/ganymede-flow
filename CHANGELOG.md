@@ -13,7 +13,7 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
-## 1.5.0 - unreleased
+## 1.5.0 - 2026-12-10
 
 Still language version 1. **Journal format 5**: a journal is upgraded when this version first opens it (SQLite keeps
 a `.bak` copy as before; take a `pg_dump` of a PostgreSQL journal first), after which older versions cannot open it.
@@ -36,6 +36,13 @@ except that each can now refuse a run another process is working on, as below.
   picked up at once, as before.
 - **Fixed:** in an encrypted journal, a run left behind by a crash could not be resumed, because the message
   saying so was written in plain text and the run was then refused as tampered with.
+- **Fixed:** `gmd serve` printed a full traceback to its output whenever a client dropped a kept-alive connection
+  (`ConnectionResetError`), which browsers and proxies do all the time. A client hanging up is now ordinary and
+  prints nothing; other errors are reported as before.
+- **Marked Beta on PyPI.** The packages were labelled "Production/Stable". ganymede-flow is young and has few users
+  so far, so they now say Beta. Nothing about the stability promises in the CHANGELOG and the docs changes. The README
+  also says more plainly what the tool sandbox is: a guard against bugs and a model steering a tool, not a boundary
+  for code you don't trust ([security model](docs/security.md)).
 
 ## 1.4.0 - 2026-12-10
 
