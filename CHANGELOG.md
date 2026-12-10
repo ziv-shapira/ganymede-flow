@@ -39,6 +39,10 @@ except that each can now refuse a run another process is working on, as below.
 - **Fixed:** `gmd serve` printed a full traceback to its output whenever a client dropped a kept-alive connection
   (`ConnectionResetError`), which browsers and proxies do all the time. A client hanging up is now ordinary and
   prints nothing; other errors are reported as before.
+- **A fuller comparison.** [docs/comparison.md](docs/comparison.md) now covers Pydantic AI and the durable-execution
+  engines aimed at agents (DBOS, Restate and Inngest), checked against their own documentation. It says where they
+  do better than ganymede-flow: Pydantic AI has a dollar limit priced from a list it maintains, and the engines are
+  mature and run at scale in several languages.
 - **Marked Beta on PyPI.** The packages were labelled "Production/Stable". ganymede-flow is young and has few users
   so far, so they now say Beta. Nothing about the stability promises in the CHANGELOG and the docs changes. The README
   also says more plainly what the tool sandbox is: a guard against bugs and a model steering a tool, not a boundary

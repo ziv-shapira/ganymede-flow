@@ -121,6 +121,10 @@ ganymede-flow compares with what you might use instead, and when the alternative
   a Temporal service to run. It is not built around models: typed answers, prompts, and token and cost budgets
   are yours to add. Choose it when the workflow is mostly business process with a few model calls, or you
   already run Temporal.
+- **Pydantic AI, with DBOS, Restate, Inngest or Temporal for durability.** Typed answers, usage and dollar limits
+  that stop a run while it goes, tool approvals, and runs that survive a crash, in plain Python. Nothing checks
+  before a run what a tool may touch, and there is no worst-case estimate. Choose it when you want no new language
+  and are happy to keep permissions in your own code; for most teams today it is the strongest alternative.
 - **BAML.** A language for typed LLM functions (prompts with schemas) that you call from your own code. The
   workflow around those calls, meaning control flow, approvals, budgets and durability, stays in your
   application. ganymede-flow's agents cover similar ground, and the flow around them is written and checked in
@@ -296,7 +300,7 @@ Runs started from Python use the same checks, budgets, journal and sandbox as `g
 - [Why a language, not a library](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/why-a-language.md):
   what a checker can prove that a framework cannot, what a new language costs, and when to use something else
 - [Comparison](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/comparison.md): ganymede-flow next to
-  plain Python, LangGraph, Temporal and BAML
+  plain Python, Pydantic AI, LangGraph, Temporal, DBOS, Restate, Inngest and BAML
 - [Language reference](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/language.md): syntax, types,
   capabilities, budgets, imports, and every diagnostic code
 - [Writing `.gmd` with a coding agent](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/writing-gmd.md):

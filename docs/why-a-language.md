@@ -115,6 +115,8 @@ A new language has real costs, and I would rather list them than have you find t
 - **LangGraph** when you need its integrations or arbitrary Python in every step. You give up checking before the run
   what a step may touch or what the whole run may cost.
 - **Temporal** when the workflow is mostly business process, or you already run it. It is not built around models.
+- **Pydantic AI**, with a durable engine such as DBOS, Restate, Inngest or Temporal, when you want typed answers,
+  spend limits, approvals and crash recovery in plain Python, and can keep what a tool may touch in your own code.
 - **BAML** for typed LLM functions that you call from your own code. The workflow around those calls stays in your
   application.
 
