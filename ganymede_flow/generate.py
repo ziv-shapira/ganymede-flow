@@ -35,6 +35,30 @@ KIND = re.compile(r"^[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*$")
 PROJECT_NAME = re.compile(r"[A-Za-z0-9._ -]+")
 
 
+@dataclass(frozen=True)
+class Layout:
+    """Where the generated files go. A new project uses the usual names; added to an existing project, every file
+    gets a name of its own (from the spec's project name) so that nothing already there is touched."""
+    main: str = "src/main.gmd"
+    tools: str = "src/tools.gmd"
+    mock: str = "mock.json"
+    lock: str = LOCK_FILE
+    new_project: bool = True
+
+    @property
+    def tools_import(self) -> str:
+        return self.tools.rsplit("/", 1)[-1]           # the tools file sits beside the main one: imported by name
+
+
+NEW_PROJECT = Layout()
+
+
+def layout_for_adding(spec) -> Layout:
+    slug = re.sub(r"[^a-z0-9]+", "_", spec.name.lower()).strip("_") or "generated"
+    return Layout(main=f"src/{slug}.gmd", tools=f"src/{slug}_tools.gmd", mock=f"{slug}.mock.json",
+                  lock=f"generate.{slug}.lock.json", new_project=False)
+
+
 class GenerateError(GanymedeError):
     """Generation stopped; nothing was written."""
 
@@ -269,12 +293,13 @@ def parse_spec(data: dict, digest: str = "") -> Spec:
 
 
 # ---------------------------------------------------------------- what is rendered, not generated
-def render_skeleton(spec: Spec) -> dict:
-    """The files the model never writes, as {relative path: text}."""
-    files = {
-        "ganymede.toml": MANIFEST.replace("@NAME@", json.dumps(spec.name)).replace("@LANGUAGE@", "1"),
-        ".gitignore": GITIGNORE,
-    }
+def render_skeleton(spec: Spec, layout: Layout = NEW_PROJECT) -> dict:
+    """The files the model never writes, as {relative path: text}. (Added to an existing project, there is no
+    ganymede.toml or .gitignore: the project has its own.)"""
+    files = {}
+    if layout.new_project:
+        files = {"ganymede.toml": MANIFEST.replace("@NAME@", json.dumps(spec.name)).replace("@LANGUAGE@", "1"),
+                 ".gitignore": GITIGNORE}
     decls = []
     for f in spec.flows:
         if f.authority:
@@ -284,7 +309,7 @@ def render_skeleton(spec: Spec) -> dict:
         decls.append(f"{head}\n  needs [{', '.join(t.needs)}]{' idempotent' if t.idempotent else ''}"
                      f" = python \"tools.{t.module}:run\"")
     if decls:
-        files["src/tools.gmd"] = ("// Written by `gmd generate` from the spec: the tools and the authority each flow holds.\n"
+        files[layout.tools] = ("// Written by `gmd generate` from the spec: the tools and the authority each flow holds.\n"
                                   "// Change the spec and generate again rather than widening anything here.\n\n"
                                   + "\n\n".join(decls) + "\n")
     if spec.tools:
@@ -292,7 +317,7 @@ def render_skeleton(spec: Spec) -> dict:
     for t in spec.tools:
         args = ", ".join(t.param_names())
         files[f"tools/{t.module}.py"] = (
-            f'"""Host code for the tool `{t.name}`, declared in src/tools.gmd. It runs in a sandboxed worker with only\n'
+            f'"""Host code for the tool `{t.name}`, declared in {layout.tools}. It runs in a sandboxed worker with only\n'
             f'the authority the calling flow granted ({", ".join(t.needs)})."""\n\n\n'
             f"def run({args}):\n"
             f'    raise NotImplementedError("tool `{t.name}` is not written yet: edit tools/{t.module}.py")\n')
@@ -460,13 +485,15 @@ def render_readme(spec: Spec) -> str:
 
 
 # ---------------------------------------------------------------- assembling and verifying a draft
-def assemble(spec: Spec, skeleton: dict, source: str, mock_json: str) -> dict:
+def assemble(spec: Spec, skeleton: dict, source: str, mock_json: str, layout: Layout = NEW_PROJECT) -> dict:
     files = dict(skeleton)
-    body = "\n".join(l for l in source.splitlines() if not re.match(r'^\s*import\s+"tools\.gmd"\s*$', l)).strip()
-    head = "// Written by `gmd generate`; edit freely.\n" + ('import "tools.gmd"\n' if "src/tools.gmd" in skeleton else "")
-    files["src/main.gmd"] = head + "\n" + body + "\n"
-    files["mock.json"] = mock_json.strip() + "\n"
-    files["README.md"] = render_readme(spec)
+    names = "|".join(re.escape(n) for n in {"tools.gmd", layout.tools_import})      # the model is told "tools.gmd"
+    body = "\n".join(l for l in source.splitlines() if not re.match(rf'^\s*import\s+"(?:{names})"\s*$', l)).strip()
+    head = "// Written by `gmd generate`; edit freely.\n" + (f'import "{layout.tools_import}"\n' if layout.tools in skeleton else "")
+    files[layout.main] = head + "\n" + body + "\n"
+    files[layout.mock] = mock_json.strip() + "\n"
+    if layout.new_project:
+        files["README.md"] = render_readme(spec)
     return files
 
 
@@ -502,13 +529,13 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", "", re.sub(r'"[^"]*"', "", text))
 
 
-def _flow_problems(spec: Spec, src: str) -> list:
+def _flow_problems(spec: Spec, src: str, main: str = "src/main.gmd") -> list:
     code = _uncommented(src)
     problems = []
     for f in spec.flows:
         m = re.search(rf"(?m)^[ \t]*flow\s+{re.escape(f.name)}\s*\((?P<p>.*?)\)\s*->\s*(?P<r>[^\n{{]*)", code, re.S)
         if not m:
-            problems.append(f"flow `{f.name}` is not declared in src/main.gmd")
+            problems.append(f"flow `{f.name}` is not declared in {main}")
             continue
         returns = re.split(r"\b(?:within|grants)\b", m["r"])[0]
         if _norm(m["p"]) != _norm(f.params) or _norm(returns) != _norm(f.returns):
@@ -520,34 +547,36 @@ def _flow_problems(spec: Spec, src: str) -> list:
     return problems
 
 
-def verify(spec: Spec, files: dict) -> list:
-    """Every reason these files are not yet acceptable, as plain text a model can act on. Empty means they are."""
+def verify(spec: Spec, files: dict, layout: Layout = NEW_PROJECT, context: Optional[dict] = None) -> list:
+    """Every reason these files are not yet acceptable, as plain text a model can act on. Empty means they are.
+    `context` is more files to check them beside (an existing project's ganymede.toml); they are not judged."""
     from .api import Project           # imported here: api imports a lot, and only generation needs it
-    src, mock_json = files["src/main.gmd"], files["mock.json"]
+    src, mock_json = files[layout.main], files[layout.mock]
+    main, mock = layout.main, layout.mock
     problems = []
     declared = re.findall(r"(?m)^[ \t]*agent\s+([A-Za-z_][\w.]*)", _uncommented(src))
     if re.search(r"(?m)^[ \t]*(?:tool|caps)\s+[A-Za-z_]", _uncommented(src)):
-        problems.append("src/main.gmd declares a `tool` or `caps` of its own; only src/tools.gmd may, and it is fixed")
+        problems.append(f"{main} declares a `tool` or `caps` of its own; only {layout.tools} may, and it is fixed")
     try:
         script = json.loads(mock_json)
         if not isinstance(script, dict):
             raise ValueError
     except ValueError:
-        problems.append("mock.json is not a JSON object of agent name -> list of answers")
+        problems.append(f"{mock} is not a JSON object of agent name -> list of answers")
     else:
-        problems += [f"mock.json scripts `{k}`, which is not an agent in src/main.gmd" for k in script if k not in declared]
-        problems += [f"mock.json has no answers for agent `{a}`" for a in declared if a not in script]
-    problems += _flow_problems(spec, src)
+        problems += [f"{mock} scripts `{k}`, which is not an agent in {main}" for k in script if k not in declared]
+        problems += [f"{mock} has no answers for agent `{a}`" for a in declared if a not in script]
+    problems += _flow_problems(spec, src, main)
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
-        _write(root, files)
+        _write(root, {**(context or {}), **files})
         with Project(root, mock={}, journal=":memory:") as project:
             errors = _error_lines(project, root)
             if errors:
                 return problems + errors                    # nothing below means anything until the files check
             results = project.test()
             if not results:
-                problems.append("there are no tests: add `test` declarations to src/main.gmd")
+                problems.append(f"there are no tests: add `test` declarations to {main}")
             problems += [f"test \"{r.name}\" fails: {r.message}" for r in results if not r.passed]
             blocks = re.split(r'(?m)^[ \t]*test\s+"', _uncommented(src))[1:]
             problems += [f"no test calls flow `{f.name}`" for f in spec.flows
@@ -577,14 +606,14 @@ def _budget_problems(spec: Spec, project) -> list:
     return problems
 
 
-def check_skeleton(spec: Spec, skeleton: dict) -> None:
+def check_skeleton(spec: Spec, skeleton: dict, layout: Layout = NEW_PROJECT, context: Optional[dict] = None) -> None:
     """The tools and capability sets must check on their own, before any model is asked anything."""
-    if "src/tools.gmd" not in skeleton:
+    if layout.tools not in skeleton:
         return
     from .api import Project
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
-        _write(root, skeleton)
+        _write(root, {**(context or {}), **skeleton})
         with Project(root, mock={}, journal=":memory:") as project:
             errors = _error_lines(project, root)
     if errors:
@@ -599,11 +628,47 @@ class Generated:
     files: list
     plan: dict
     repairs: int
+    main: str = "src/main.gmd"            # the file with the flows (named after the project when added to one)
+
+
+def _plan_adding(spec: Spec, target: Path, layout: Layout, skeleton: dict) -> dict:
+    """Refuse, before any model is asked, to add to something that is not a project, to overwrite a file, or to
+    declare a flow the project already has. Returns the files to check the new ones beside (its ganymede.toml)."""
+    from .doctor import flow_files
+    from .project import load_manifest
+    manifest_file = target / "ganymede.toml"
+    if not target.is_dir() or not manifest_file.is_file():
+        raise GenerateError(f"{target} has no ganymede.toml, so there is no project to add to "
+                            f"(leave out --add to make a new project there)")
+    try:
+        load_manifest(manifest_file)
+    except GanymedeError as e:
+        raise GenerateError(f"cannot add to {target}: {e}") from None
+    # tools/__init__.py is an empty marker: it is kept if it is there, not a collision
+    ours = [p for p in (*skeleton, layout.main, layout.mock, layout.lock) if p != "tools/__init__.py"]
+    taken = [p for p in ours if (target / p).exists()]
+    if taken:
+        raise GenerateError(f"{target} already has {', '.join(taken)}; nothing is overwritten, so move "
+                            f"{'it' if len(taken) == 1 else 'them'} or give the spec another project name")
+    declared = {}
+    for path in flow_files(target):
+        for name in re.findall(r"(?m)^[ \t]*flow\s+([A-Za-z_]\w*)", _uncommented(path.read_text(encoding="utf-8", errors="replace"))):
+            declared.setdefault(name, path)
+    clash = [f"`{f.name}` (in {_shown(declared[f.name], target)})" for f in spec.flows if f.name in declared]
+    if clash:
+        raise GenerateError(f"the project already has a flow named {', '.join(clash)}; "
+                            f"rename it in the spec, so that `gmd run` stays unambiguous")
+    return {"ganymede.toml": manifest_file.read_text(encoding="utf-8")}
 
 
 def generate(spec: Spec, target, *, approve: Callable[[dict], bool], mock=None, api_key: Optional[str] = None,
-             provider=None, attempts: int = DEFAULT_ATTEMPTS, say: Callable[[str], None] = lambda _s: None) -> Generated:
+             provider=None, attempts: int = DEFAULT_ATTEMPTS, say: Callable[[str], None] = lambda _s: None,
+             add: bool = False) -> Generated:
     """Generate the project for `spec` into `target` (a folder that does not exist or is empty).
+
+    With `add=True`, `target` is an existing project instead: the spec's flows go into files of their own
+    (`src/<name>.gmd`, `src/<name>_tools.gmd`, `<name>.mock.json`, `generate.<name>.lock.json`, and tool stubs in
+    tools/), checked beside the project's own ganymede.toml. Nothing that is there is changed or overwritten.
 
     `approve(plan)` sees the model's plan before any file is written; returning False stops with nothing written.
     The model comes from `provider`, `mock` (a dict or a path, as for `gmd run --mock`), `api_key` or
@@ -614,15 +679,20 @@ def generate(spec: Spec, target, *, approve: Callable[[dict], bool], mock=None, 
     if not 0 <= attempts <= MAX_ATTEMPTS:
         raise GenerateError(f"attempts must be between 0 and {MAX_ATTEMPTS}")
     target = Path(target)
-    if target.exists() and (not target.is_dir() or any(target.iterdir())):
-        raise GenerateError(f"{target} already exists and is not empty")
-    skeleton = render_skeleton(spec)
-    check_skeleton(spec, skeleton)
+    layout = layout_for_adding(spec) if add else NEW_PROJECT
+    skeleton = render_skeleton(spec, layout)
+    context = None
+    if add:
+        context = _plan_adding(spec, target, layout, skeleton)
+    elif target.exists() and (not target.is_dir() or any(target.iterdir())):
+        raise GenerateError(f"{target} already exists and is not empty (to add the spec's flows to an existing "
+                            f"project, pass --add)")
+    check_skeleton(spec, skeleton, layout, context)
     if mock is not None and provider is None:
         script = mock if isinstance(mock, dict) else json.loads(Path(mock).read_text(encoding="utf-8"))
         provider = MockProvider(script)          # one script for the whole generation, consumed across its runs
     brief = spec.brief()
-    tools_text = skeleton.get("src/tools.gmd", "(none: the spec declares no tools and no authority)")
+    tools_text = skeleton.get(layout.tools, "(none: the spec declares no tools and no authority)")
 
     with tempfile.TemporaryDirectory() as d:
         gen = Path(d)
@@ -645,8 +715,8 @@ def generate(spec: Spec, target, *, approve: Callable[[dict], bool], mock=None, 
             draft = ask("make_draft", brief, tools_text, GUIDE, plan)
             repairs = 0
             while True:
-                files = assemble(spec, skeleton, draft["source"], draft["mock_json"])
-                problems = verify(spec, files)
+                files = assemble(spec, skeleton, draft["source"], draft["mock_json"], layout)
+                problems = verify(spec, files, layout, context)
                 if not problems:
                     break
                 if repairs >= attempts:
@@ -657,7 +727,11 @@ def generate(spec: Spec, target, *, approve: Callable[[dict], bool], mock=None, 
                 say(f"repairing ({repairs} of {attempts}): {len(problems)} problem(s)")
                 draft = ask("make_repair", brief, tools_text, GUIDE, plan, draft, "\n".join(f"- {p}" for p in problems))
 
-    files[LOCK_FILE] = json.dumps({"generator": "gmd generate (experimental)", "ganymede_flow": __version__,
-                                   "language": "1", "spec_sha256": spec.digest, "plan": plan}, indent=2) + "\n"
+    files[layout.lock] = json.dumps({"generator": "gmd generate (experimental)", "ganymede_flow": __version__,
+                                     "language": "1", "spec_sha256": spec.digest, "plan": plan,
+                                     **({} if layout.new_project else {"added_to_existing_project": True})},
+                                    indent=2) + "\n"
+    if (target / "tools/__init__.py").exists():
+        files.pop("tools/__init__.py", None)               # an existing project's own marker stays as it is
     _write(target, files)
-    return Generated(target, sorted(files), plan, repairs)
+    return Generated(target, sorted(files), plan, repairs, layout.main)

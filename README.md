@@ -180,7 +180,7 @@ The journal is a SQLite file by default; for several servers, put it in [Postgre
 | Command | What it does |
 |---|---|
 | `gmd new` | Create a project with an example flow. |
-| `gmd generate` | (Experimental) Build a project from a TOML spec: types, agents, flows and tests written by a model, then checked, tested and budget-checked before anything is written. See [generate.md](docs/generate.md). |
+| `gmd generate` | (Experimental) Build a project from a TOML spec: types, agents, flows and tests written by a model, then checked, tested and budget-checked before anything is written; `--add` puts the flows into a project you already have. See [generate.md](docs/generate.md). |
 | `gmd doctor` | Check Python, the API key, models, the journal, and every `.gmd` file and its tools. |
 | `gmd check` | Type- and capability-check `.gmd` files, like a compiler. |
 | `gmd estimate` | Show a flow's worst case before running it. |

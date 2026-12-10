@@ -33,6 +33,10 @@ page, `GET /approve`, and nothing existing changes.
 - **What flows cost and how they end:** `gmd runs --summary` shows per flow how many runs there were, how many
   failed, and the average cost, tokens and time of those that ended; `--since 7d`, `--flow NAME` and `--thread ID`
   narrow it. See [approvals.md](docs/approvals.md#seeing-what-flows-cost-and-how-they-end).
+- **Add generated flows to a project you already have:** `gmd generate SPEC --add` adds the spec's flows to the
+  project in the current folder (or `PATH`), in files named after the spec's project, checked and tested beside your
+  own `ganymede.toml`. It never changes or overwrites a file, and stops before asking the model if a file or a flow
+  name would clash. Experimental, like the rest of `gmd generate`. See [generate.md](docs/generate.md#adding-to-an-existing-project).
 - **Run it on a server:** the new [`deploy/`](deploy) folder has a Dockerfile, a Docker Compose file and a systemd
   unit for `gmd serve`, and [docs/deployment.md](docs/deployment.md) covers secrets, keeping the journal, TLS and
   `public_url`. `gmd serve` now also stops cleanly when it is sent SIGTERM (what `docker stop` and systemd send),

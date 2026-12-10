@@ -256,6 +256,9 @@ def build_parser() -> argparse.ArgumentParser:
     gn = sub.add_parser("generate", help="(experimental) build a project from a spec: checked, tested, then written")
     gn.add_argument("spec", help="the spec, a TOML file (see docs/generate.md)")
     gn.add_argument("path", nargs="?", help="where to write the project (default: the spec's project name)")
+    gn.add_argument("--add", action="store_true",
+                    help="add the spec's flows to the existing project at PATH (default: the current folder), in "
+                         "files of their own; nothing already there is changed")
     gn.add_argument("--mock", metavar="FILE", help="scripted model answers instead of calling a model")
     gn.add_argument("--yes", action="store_true", help="approve the plan without asking")
     gn.add_argument("--max-attempts", type=int, default=4, metavar="N",

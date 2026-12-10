@@ -325,3 +325,134 @@ def test_gmd_generate_reports_a_bad_spec_without_a_traceback(tmp_path):
     spec.write_text('[project]\nname = "x"\n', encoding="utf-8")
     with pytest.raises(SystemExit, match="the spec has problems"):
         call_main("generate", str(spec), str(tmp_path / "bot"), "--yes")
+
+
+# ---------------------------------------------------------------- adding to an existing project (--add)
+OTHER = '''// the project's own flow
+agent hello(name: Text) -> Text
+  { "Greet {name}." }
+
+flow greet(name: Text) -> Text
+{
+  return hello(name)
+}
+
+test "greets" {
+  mock hello(n) = "hi"
+  expect greet("x") == "hi"
+}
+'''
+
+
+@pytest.fixture
+def existing(tmp_path):
+    """An existing project with a flow, a test, its own mock and a README that must survive untouched."""
+    root = tmp_path / "proj"
+    (root / "src").mkdir(parents=True)
+    (root / "ganymede.toml").write_text('[project]\nname = "mine"\nlanguage = "1"\n', encoding="utf-8")
+    (root / "src" / "main.gmd").write_text(OTHER, encoding="utf-8")
+    (root / "mock.json").write_text('{"hello": ["hi"]}', encoding="utf-8")
+    (root / "README.md").write_text("mine", encoding="utf-8")
+    return root
+
+
+def snapshot(root):
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def test_adding_puts_the_new_flows_in_files_of_their_own_and_touches_nothing_else(existing, spec):
+    before = snapshot(existing)
+    done = run(spec, existing, script(), add=True)
+    after = snapshot(existing)
+    assert all(after[k] == v for k, v in before.items()), "an existing file was changed"
+    new = sorted(set(after) - set(before))
+    assert new == sorted(["src/review_bot.gmd", "src/review_bot_tools.gmd", "review_bot.mock.json",
+                          "generate.review_bot.lock.json", "tools/__init__.py", "tools/fs_read.py"])
+    assert done.main == "src/review_bot.gmd" and sorted(done.files) == new
+    assert 'import "review_bot_tools.gmd"' in (existing / "src" / "review_bot.gmd").read_text(encoding="utf-8")
+    lock = json.loads((existing / "generate.review_bot.lock.json").read_text(encoding="utf-8"))
+    assert lock["added_to_existing_project"] is True and lock["spec_sha256"] == spec.digest
+    with ganymede_flow.load(existing) as project:                     # both sets of flows live in one project
+        assert all(not [d for d in ds if d.is_error] for ds in project.check().values())
+        assert sorted(project.flows()) == ["greet", "review"]
+        assert all(r.passed for r in project.test()) and len(project.test()) == 2
+
+
+def test_an_added_flow_runs_with_its_own_mock(existing, spec):
+    run(spec, existing, script(), add=True)
+    assert ganymede_flow.run(existing, "review", "a diff", mock=existing / "review_bot.mock.json") == "Looks fine"
+
+
+def test_adding_is_checked_beside_the_projects_own_manifest(existing, spec):
+    (existing / "ganymede.toml").write_text(
+        '[project]\nname = "mine"\nlanguage = "1"\n[models]\ndefault = "claude-sonnet-5-5"\nsmall = "claude-haiku-5-5"\n',
+        encoding="utf-8")
+    uses_alias = GOOD.replace("agent assess(diff: Text) -> Review\n", "agent assess(diff: Text) -> Review\n  model small\n")
+    run(spec, existing, script(draft(uses_alias)), add=True)        # `small` exists only in this project's manifest
+
+
+def test_a_draft_that_is_not_good_enough_adds_nothing(existing, spec):
+    before = snapshot(existing)
+    broken = draft(GOOD.replace("-> Review\n  uses", "-> Revue\n  uses"))
+    with pytest.raises(G.GenerateError) as e:
+        run(spec, existing, script(broken, repairs=[broken]), attempts=1, add=True)
+    assert "src/review_bot.gmd" in str(e.value)                         # problems name the file it would have written
+    assert snapshot(existing) == before
+
+
+def test_adding_never_overwrites_a_file_it_would_write(existing, spec):
+    (existing / "src").joinpath("review_bot.gmd").write_text("// mine", encoding="utf-8")
+    with pytest.raises(G.GenerateError, match="already has src/review_bot.gmd"):
+        run(spec, existing, script(), add=True)
+    assert (existing / "src" / "review_bot.gmd").read_text(encoding="utf-8") == "// mine"
+    assert not (existing / "review_bot.mock.json").exists()
+
+
+def test_adding_refuses_a_flow_name_the_project_already_has(existing, spec):
+    (existing / "src" / "main.gmd").write_text(OTHER.replace("greet", "review"), encoding="utf-8")
+    with pytest.raises(G.GenerateError, match=r"already has a flow named `review` \(in src/main.gmd\)"):
+        run(spec, existing, script(), add=True)
+
+
+def test_adding_needs_a_project_to_add_to(tmp_path, spec):
+    (tmp_path / "plain").mkdir()
+    with pytest.raises(G.GenerateError, match="no ganymede.toml"):
+        run(spec, tmp_path / "plain", script(), add=True)
+    with pytest.raises(G.GenerateError, match="no ganymede.toml"):
+        run(spec, tmp_path / "missing", script(), add=True)
+
+
+def test_adding_keeps_the_projects_own_tools_marker(existing, spec):
+    (existing / "tools").mkdir()
+    (existing / "tools" / "__init__.py").write_text("# mine", encoding="utf-8")
+    run(spec, existing, script(), add=True)
+    assert (existing / "tools" / "__init__.py").read_text(encoding="utf-8") == "# mine"
+    assert (existing / "tools" / "fs_read.py").is_file()
+
+
+def test_a_tool_module_that_exists_is_not_overwritten(existing, spec):
+    (existing / "tools").mkdir()
+    (existing / "tools" / "fs_read.py").write_text("def run(path): return 'mine'", encoding="utf-8")
+    with pytest.raises(G.GenerateError, match="tools/fs_read.py"):
+        run(spec, existing, script(), add=True)
+
+
+def test_without_add_a_folder_with_files_points_to_the_flag(existing, spec):
+    with pytest.raises(G.GenerateError, match="--add"):
+        run(spec, existing, script())
+
+
+def test_gmd_generate_add_from_the_project_folder(existing, tmp_path):
+    spec, mock = tmp_path / "spec.toml", tmp_path / "script.json"
+    spec.write_text(SPEC, encoding="utf-8")
+    mock.write_text(json.dumps(script()), encoding="utf-8")
+    old = os.getcwd()
+    os.chdir(existing)
+    try:
+        code, stdout, stderr = call_main("generate", str(spec), "--add", "--mock", str(mock), "--yes")
+    finally:
+        os.chdir(old)
+    assert code == 0, stderr
+    assert "added to" in stdout and "src/review_bot.gmd" in stdout and "read src/review_bot.gmd" in stdout
+    code, _, _ = call_main("check", str(existing / "src" / "review_bot.gmd"))
+    assert code == 0
