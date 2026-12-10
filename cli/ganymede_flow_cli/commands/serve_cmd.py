@@ -1,6 +1,7 @@
 """`gmd serve`."""
 import os
 import secrets
+import signal
 import sys
 import threading
 from pathlib import Path
@@ -25,6 +26,26 @@ def _write_admin_token(root: Path, token: str) -> Path:
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
         f.write(token + "\n")
     return path
+
+
+def _stop_on_sigterm():
+    """Make SIGTERM (what `docker stop`, systemd and most process managers send) stop the server the way Ctrl+C
+    does, so the notifier is drained and the token file removed. Returns what to restore, or None when signals
+    cannot be set here (not the main thread)."""
+    def handler(signum, frame):
+        raise KeyboardInterrupt
+    try:
+        return signal.signal(signal.SIGTERM, handler)
+    except ValueError:
+        return None
+
+
+def _restore_sigterm(previous) -> None:
+    if previous is not None:
+        try:
+            signal.signal(signal.SIGTERM, previous)
+        except ValueError:
+            pass
 
 
 def cmd_serve(args) -> int:
@@ -87,11 +108,13 @@ def cmd_serve(args) -> int:
         token_file = _write_admin_token(root, generated)
         print(f"admin token generated for this run, in {token_file} (removed on shutdown; set {cfg.token_env} to "
               f"choose your own)", file=sys.stderr)
+    previous = _stop_on_sigterm()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nshutting down (running runs stay resumable)...", file=sys.stderr)
     finally:
+        _restore_sigterm(previous)
         stop.set()
         server.server_close()
         if token_file is not None:

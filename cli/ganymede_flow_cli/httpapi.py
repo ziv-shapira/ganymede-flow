@@ -1,6 +1,8 @@
 """The HTTP face of `gmd serve` (standard library only).
 
     GET  /health                    no auth   {"status": "ok", "api": "1", "version": "<gmd version>"}
+    GET  /approve[/{id}]            no auth   the approval page (static HTML; it asks for a token and uses the
+                                              endpoints below, so it can do nothing a token cannot)
     GET  /flows                     admin
     GET  /runs?status=&limit=&thread=   admin
     POST /runs                      admin     {"flow": "triage", "args": [...] | {...}, "file": "src/x.gmd"?,
@@ -46,7 +48,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from ganymede_flow.effects import NO_EDIT
 from ganymede_flow.journal_crypto import JournalKeyError
 
-from . import __version__
+from . import __version__, approve_page
 from .serve import Service, ServiceError
 
 API_VERSION = "1"            # the HTTP contract in docs/http-api.md; GET /health reports it
@@ -92,9 +94,17 @@ class _Stream:
     events: queue.Queue
 
 
+@dataclass
+class _Page:
+    """A fixed HTML page (the approval page), as opposed to a JSON answer."""
+    html: str
+
+
 _RUN_ID = r"(run_[0-9a-f]{8})"
 ROUTES = [
     ("GET", re.compile(r"^/health$"), None),
+    ("GET", re.compile(r"^/approve$"), None),
+    ("GET", re.compile(rf"^/approve/{_RUN_ID}$"), None),
     ("GET", re.compile(r"^/flows$"), {ADMIN}),
     ("GET", re.compile(r"^/runs$"), {ADMIN}),
     ("POST", re.compile(r"^/runs$"), {ADMIN}),
@@ -171,6 +181,22 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
             if not drained:
                 self.close_connection = True                     # an unread body would corrupt the next request
                 self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_page(self, page: "_Page") -> None:
+            """The approval page: the same for everyone and holding no run data, so it needs no token to load.
+            Its script and style are allowed by hash and it may connect only back here."""
+            self._drain()
+            body = page.html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy", approve_page.CSP)
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(body)
 
@@ -256,6 +282,8 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
                     status, payload = self._handle(method, url, match, role)
                     if isinstance(payload, _Stream):
                         self._send_stream(payload)
+                    elif isinstance(payload, _Page):
+                        self._send_page(payload)
                     else:
                         self._send(status, payload)
                 except ServiceError as e:
@@ -290,6 +318,8 @@ def make_server(service: Service, auth: Auth, host: str, port: int, max_body: in
             path = url.path
             if path == "/health":
                 return 200, {"status": "ok", "api": API_VERSION, "version": __version__}
+            if path == "/approve" or path.startswith("/approve/"):
+                return 200, _Page(approve_page.PAGE)
             if path == "/flows":
                 return 200, service.flows()
             if path == "/runs" and method == "GET":

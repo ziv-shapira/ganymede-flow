@@ -13,6 +13,35 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 1.4.0 - 2026-12-10
+
+Still language version 1 and journal format 4. The Python API is unchanged. The HTTP API only grows: one new
+page, `GET /approve`, and nothing existing changes.
+
+- **Get told when a run needs a person:** `[[serve.notify]]` in `ganymede.toml` makes `gmd serve` post a message
+  when a run suspends at `human.approve`, `human.review` or `human.ask`. Choose a Slack or Mattermost incoming
+  webhook (`format = "slack"`) or a JSON post to your own service, signed like a webhook if you give it a secret;
+  pick which flows and which kinds of wait speak (`flow`, `on`). The message says what the run waits for and links
+  to the approval page. The URL stays in an environment variable, the value awaiting a decision stays out of the
+  message unless you set `include_value = true`, and a message that cannot be delivered is retried and then only
+  logged: the run is safe and can still be approved by hand. `gmd serve` refuses to start if a notification could
+  never be sent. See [approvals.md](docs/approvals.md).
+- **An approval page:** `/approve/RUN_ID` on `gmd serve` is a page where an approver reads what is asked and
+  approves, edits (for a review), rejects with a reason, or answers a question. It asks for the approver token,
+  keeps it only in that browser tab, and does through the HTTP API exactly what the token could already do. Set
+  `[serve] public_url` so messages carry the link.
+- **What flows cost and how they end:** `gmd runs --summary` shows per flow how many runs there were, how many
+  failed, and the average cost, tokens and time of those that ended; `--since 7d`, `--flow NAME` and `--thread ID`
+  narrow it. See [approvals.md](docs/approvals.md#seeing-what-flows-cost-and-how-they-end).
+- **Add generated flows to a project you already have:** `gmd generate SPEC --add` adds the spec's flows to the
+  project in the current folder (or `PATH`), in files named after the spec's project, checked and tested beside your
+  own `ganymede.toml`. It never changes or overwrites a file, and stops before asking the model if a file or a flow
+  name would clash. Experimental, like the rest of `gmd generate`. See [generate.md](docs/generate.md#adding-to-an-existing-project).
+- **Run it on a server:** the new [`deploy/`](deploy) folder has a Dockerfile, a Docker Compose file and a systemd
+  unit for `gmd serve`, and [docs/deployment.md](docs/deployment.md) covers secrets, keeping the journal, TLS and
+  `public_url`. `gmd serve` now also stops cleanly when it is sent SIGTERM (what `docker stop` and systemd send),
+  not only on Ctrl+C: pending notifications are delivered first and the generated admin-token file is removed.
+
 ## 1.3.1 - 2026-12-09
 
 - **Help for coding agents:** [Writing `.gmd` with a coding agent](docs/writing-gmd.md) is a short guide, with a

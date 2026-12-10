@@ -1,0 +1,23 @@
+# Run a ganymede-flow project with Docker Compose. Put your secrets in a `.env` file beside this one (never commit it):
+#   ANTHROPIC_API_KEY=...
+#   GANYMEDE_SERVE_TOKEN=...            # the admin token for the API
+#   GANYMEDE_APPROVER_TOKEN=...         # optional: lets people approve and answer, and nothing else
+#   SLACK_WEBHOOK_URL=...               # optional: only if ganymede.toml has a [[serve.notify]] using it
+services:
+  flows:
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      - ANTHROPIC_API_KEY
+      - GANYMEDE_SERVE_TOKEN
+      - GANYMEDE_APPROVER_TOKEN
+      - SLACK_WEBHOOK_URL
+    volumes:
+      - gmd-data:/data
+    # Loopback only: put a reverse proxy with TLS in front (see docs/deployment.md), or change this on purpose.
+    ports:
+      - "127.0.0.1:8787:8787"
+
+volumes:
+  gmd-data:

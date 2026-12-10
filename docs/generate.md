@@ -12,6 +12,7 @@ them. The projects it writes are ordinary ganymede-flow projects: once written, 
 gmd generate review-bot.toml                 # writes ./review-bot, after you approve the plan
 gmd generate review-bot.toml out --yes       # approve without asking
 gmd generate review-bot.toml out --mock script.json --yes     # no API key: scripted model answers
+gmd generate review-bot.toml --add           # add its flows to the project in this folder
 ```
 
 ## The spec
@@ -74,11 +75,34 @@ spec gave it: a draft that declares its own is sent back. The tool bodies are yo
    - the worst case from `gmd estimate` fits the spec's `[budget]`.
 4. A draft with problems goes back to the model with each problem as plain text, diagnostic codes included, up
    to `--max-attempts` times (default 4). If it still has problems, the command prints them and writes nothing.
-5. Only a verified project is written, into a folder that does not exist or is empty. Existing files are never
-   overwritten.
+5. Only a verified project is written, into a folder that does not exist or is empty (or, with `--add`, into an
+   existing project: see below). Existing files are never overwritten.
 
 `generate.lock.json` records the `ganymede-flow` version, the language version, a hash of the spec and the
 approved plan.
+
+## Adding to an existing project
+
+`gmd generate SPEC [PATH] --add` adds the spec's flows to the project in `PATH` (the current folder if you leave it
+out) instead of making a new one. Nothing that is already there is changed. The new files are named after the
+spec's project name (`review-bot` becomes `review_bot`):
+
+| File | Holds |
+|---|---|
+| `src/review_bot.gmd` | the flows, types, agents and tests the model wrote |
+| `src/review_bot_tools.gmd` | the tools and the authority each flow holds (only if the spec has any) |
+| `review_bot.mock.json` | scripted answers for `gmd run --mock review_bot.mock.json` |
+| `tools/<tool>.py` | the tool stubs (and an empty `tools/__init__.py`, unless the project has one) |
+| `generate.review_bot.lock.json` | what `generate.lock.json` records for a new project |
+
+There is no new `ganymede.toml`, `.gitignore` or `README.md`: the project keeps its own. The draft is checked and
+tested beside the project's own `ganymede.toml`, so its model aliases and prices apply. Before any model is asked,
+the command stops if `PATH` has no `ganymede.toml`, if a file it would write is already there, or if the project
+already has a flow with a name from the spec (so that `gmd run NAME` stays unambiguous). Rename the flow in the
+spec, or the project name, and try again.
+
+The new file is checked on its own: the model does not see the project's other files, so it cannot reuse their types
+or call their flows. Import them yourself afterwards if you want that.
 
 ## The model
 
@@ -92,6 +116,7 @@ the whole generation, so successive repairs take successive answers. It uses the
 
 - The same spec can give different projects. Keep the approved plan and `generate.lock.json` with the result.
 - Tools are stubs, and the model does not write host code.
-- There is no regeneration: it will not touch a folder that already has files in it.
+- There is no regeneration: it will not touch a file that already exists. `--add` puts new flows beside what is
+  there; it does not change them.
 - `mock.json` is checked for shape, not run, so its answers may not fit what a flow needs; `gmd run --mock`
   tells you.

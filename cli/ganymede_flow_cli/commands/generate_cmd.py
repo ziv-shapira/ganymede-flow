@@ -32,16 +32,20 @@ def _approver(yes: bool):
 def cmd_generate(args) -> int:
     try:
         spec = load_spec(args.spec)
-        target = Path(args.path) if args.path else Path(re.sub(r"[ ]+", "-", spec.name))
+        if args.add:
+            target = Path(args.path or ".")
+        else:
+            target = Path(args.path) if args.path else Path(re.sub(r"[ ]+", "-", spec.name))
         say = (lambda s: None) if args.quiet else (lambda s: print(f"… {s}", file=sys.stderr))
-        done = generate(spec, target, approve=_approver(args.yes), mock=args.mock, attempts=args.max_attempts, say=say)
+        done = generate(spec, target, approve=_approver(args.yes), mock=args.mock, attempts=args.max_attempts, say=say,
+                        add=args.add)
     except GenerateError as e:
         raise SystemExit(f"error: {e}")
     p = cli._prog()
-    print(f"generated {done.target}{os.sep}"
+    print(f"{'added to' if args.add else 'generated'} {done.target}{os.sep}"
           + (f" after {done.repairs} repair{'' if done.repairs == 1 else 's'}" if done.repairs else ""))
     for rel in done.files:
         print(f"  {rel}")
     print(f"\nNext:\n  cd {done.target}\n  {p} check\n  {p} test\n"
-          f"\n`gmd generate` is experimental: read src/main.gmd before you rely on it.")
+          f"\n`gmd generate` is experimental: read {done.main} before you rely on it.")
     return 0

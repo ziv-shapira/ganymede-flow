@@ -180,7 +180,7 @@ The journal is a SQLite file by default; for several servers, put it in [Postgre
 | Command | What it does |
 |---|---|
 | `gmd new` | Create a project with an example flow. |
-| `gmd generate` | (Experimental) Build a project from a TOML spec: types, agents, flows and tests written by a model, then checked, tested and budget-checked before anything is written. See [generate.md](docs/generate.md). |
+| `gmd generate` | (Experimental) Build a project from a TOML spec: types, agents, flows and tests written by a model, then checked, tested and budget-checked before anything is written; `--add` puts the flows into a project you already have. See [generate.md](docs/generate.md). |
 | `gmd doctor` | Check Python, the API key, models, the journal, and every `.gmd` file and its tools. |
 | `gmd check` | Type- and capability-check `.gmd` files, like a compiler. |
 | `gmd estimate` | Show a flow's worst case before running it. |
@@ -188,10 +188,10 @@ The journal is a SQLite file by default; for several servers, put it in [Postgre
 | `gmd eval` | Run a flow over a JSONL file of cases, score each result with one or more scorer flows (optionally over repeated runs), and compare with an earlier eval. |
 | `gmd run` / `gmd resume` | Start a run; continue one that paused or stopped (`--approve`, `--answer VALUE`, ...). `--stream` prints the run's [events](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/streaming.md), the model's text included, as JSON lines. |
 | `gmd signal` / `gmd cancel` | Send an event to a run waiting in `event.wait`; cancel a run for good. |
-| `gmd runs` / `gmd show` | List runs; show one step by step. |
+| `gmd runs` / `gmd show` | List runs; show one step by step. `gmd runs --summary` shows per flow how many runs failed and what they cost on average. |
 | `gmd threads` | List threads; show what one remembers (`show ID`); forget it (`clear ID`). |
 | `gmd journal keygen` / `encrypt` / `rekey` | Make a key for encrypting the journal (`GANYMEDE_JOURNAL_KEY`); encrypt runs written before it was set; change the key. |
-| `gmd serve` | Serve a project over HTTP, with [server-sent events](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/http-api.md#get-runsrun_idstream) for following a run. |
+| `gmd serve` | Serve a project over HTTP, with [server-sent events](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/http-api.md#get-runsrun_idstream) for following a run, an [approval page](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/approvals.md) for approvers, and messages to Slack or your own service when a run needs someone. |
 | `gmd mcp` | Serve a project's flows as tools to Claude, Cursor or any [MCP](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/mcp.md) client. A flow that needs approval comes back suspended; only a person can approve it. |
 | `gmd lsp` | Run the language server (used by editors). |
 
@@ -304,6 +304,10 @@ Runs started from Python use the same checks, budgets, journal and sandbox as `g
 - [HTTP API](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/http-api.md) for `gmd serve`
 - [MCP](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/mcp.md): `gmd mcp` offers your flows as tools to
   MCP clients, with budgets and human approval kept
+- [Approvals](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/approvals.md): messages when a run
+  needs a person, the approval page, and `gmd runs --summary`
+- [Deployment](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/deployment.md): `gmd serve` in Docker or
+  under systemd, with the journal kept, secrets from the environment and TLS in front
 - [Security model](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/security.md): read it before
   exposing `gmd serve` or running tools you did not write
 - [Run journal](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/journal.md): its format, how it

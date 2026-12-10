@@ -1,0 +1,9 @@
+.git
+.env
+.ganymede
+__pycache__
+*.pyc
+.pytest_cache
+node_modules
+Dockerfile
+docker-compose.yml
