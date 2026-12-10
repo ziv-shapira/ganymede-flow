@@ -33,6 +33,10 @@ page, `GET /approve`, and nothing existing changes.
 - **What flows cost and how they end:** `gmd runs --summary` shows per flow how many runs there were, how many
   failed, and the average cost, tokens and time of those that ended; `--since 7d`, `--flow NAME` and `--thread ID`
   narrow it. See [approvals.md](docs/approvals.md#seeing-what-flows-cost-and-how-they-end).
+- **Run it on a server:** the new [`deploy/`](deploy) folder has a Dockerfile, a Docker Compose file and a systemd
+  unit for `gmd serve`, and [docs/deployment.md](docs/deployment.md) covers secrets, keeping the journal, TLS and
+  `public_url`. `gmd serve` now also stops cleanly when it is sent SIGTERM (what `docker stop` and systemd send),
+  not only on Ctrl+C: pending notifications are delivered first and the generated admin-token file is removed.
 
 ## 1.3.1 - 2026-12-09
 

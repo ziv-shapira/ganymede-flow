@@ -306,6 +306,8 @@ Runs started from Python use the same checks, budgets, journal and sandbox as `g
   MCP clients, with budgets and human approval kept
 - [Approvals](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/approvals.md): messages when a run
   needs a person, the approval page, and `gmd runs --summary`
+- [Deployment](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/deployment.md): `gmd serve` in Docker or
+  under systemd, with the journal kept, secrets from the environment and TLS in front
 - [Security model](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/security.md): read it before
   exposing `gmd serve` or running tools you did not write
 - [Run journal](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/journal.md): its format, how it

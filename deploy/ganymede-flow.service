@@ -1,0 +1,33 @@
+# systemd unit for `gmd serve` on a Linux server, without Docker.
+#
+#   sudo useradd --system --create-home --home-dir /srv/flows flows
+#   sudo cp -r YOUR_PROJECT /srv/flows/project
+#   sudo pip install ganymede-flow-cli            # or into a venv, and point ExecStart at it
+#   sudo install -m 600 -o flows /dev/null /etc/ganymede-flow.env   # then fill it in, see below
+#   sudo cp ganymede-flow.service /etc/systemd/system/ && sudo systemctl enable --now ganymede-flow
+#
+# /etc/ganymede-flow.env holds one KEY=value per line:
+#   ANTHROPIC_API_KEY=...
+#   GANYMEDE_SERVE_TOKEN=...
+[Unit]
+Description=ganymede-flow (gmd serve)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=flows
+WorkingDirectory=/srv/flows/project
+EnvironmentFile=/etc/ganymede-flow.env
+Environment=GANYMEDE_JOURNAL=/var/lib/ganymede-flow/journal.db
+StateDirectory=ganymede-flow
+ExecStart=/usr/local/bin/gmd serve --host 127.0.0.1 --port 8787
+Restart=on-failure
+RestartSec=5
+# SIGTERM (the default) stops the server cleanly; runs in progress resume on the next start.
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
