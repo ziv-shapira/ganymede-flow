@@ -174,7 +174,7 @@ the tool*, not left to discipline:
 
 | ID | Requirement | Status |
 |---|---|---|
-| R-AGT-1 | An agent's return type is sent to the model as JSON Schema; answers are validated and invalid answers retried up to `[run] max_retries`, then the run fails. | Shipped 0.8.0 |
+| R-AGT-1 | An agent's return type is sent to the model as JSON Schema; answers are validated and invalid answers retried up to `[run] max_retries`, then the run fails. An answer cut off at `max_tokens` is reported to the model and in the run's error as cut off, with the limit, not as a JSON error. | Shipped 0.8.0; cut-off reporting Built |
 | R-AGT-2 | Model selection by alias (`fast`, `large`, `default`, or `[models]` aliases) or by id. | Shipped 0.8.0 |
 | R-AGT-3 | Agents may call declared tools (`tools [...]`) within their `uses` authority. | Shipped 0.8.0 |
 | R-AGT-4 | Mock mode: replay a recorded model script (`--mock mock.json`) so flows run with no API key. | Shipped 0.8.0 |
@@ -1044,3 +1044,4 @@ Taken while building:
 | 2026-12-11 | Released 1.6.1: R-TRY-7 (the fake Ollama server) marked Shipped 1.6.1; current release updated. |
 | 2026-12-11 | Changed R-TRY-2 (the playground guides a first visit: run it, break it, test it, and `#slug` links to an example) and R-TRY-3 (the README leads with the one-minute start and the three recordings, then the reference), both Built; runs in the playground, broken since 1.5.0 by the lease heartbeat's thread, work again. |
 | 2026-12-11 | Released 1.6.2: the guided playground and example links of R-TRY-2 and the README order of R-TRY-3 marked Shipped 1.6.2; current release updated. |
+| 2026-12-11 | Changed R-AGT-1: an answer cut off at `max_tokens` is reported as cut off (to the model and in the run's error), found by testing the retry path with a real model. Built. |

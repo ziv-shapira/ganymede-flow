@@ -311,7 +311,8 @@ agent coder(plan: Plan) -> Diff
 - `= python "module:function"` in place of the prompt is reserved for agents written in host code, which
   language 1 does not have (E067). Put host code in a `tool` and call that instead.
 - The model's answer must match the return type. Invalid answers are retried (`[run] max_retries`) and then
-  fail the run.
+  fail the run. Each retry tells the model what was wrong. An answer cut off at `max_tokens` before it ended is
+  reported as cut off, with the limit, rather than as broken JSON: raise `max_tokens` or ask for less.
 - **Memory.** Without `memory`, every call starts a new conversation. With `memory N`, every call of the agent
   in the same run, from any flow, continues one conversation: the model sees the agent's last `N` questions
   (its prompt, filled in) and answers before the new question. Only finished calls are remembered, as the
