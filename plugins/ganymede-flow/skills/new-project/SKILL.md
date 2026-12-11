@@ -21,8 +21,8 @@ Run `gmd --version`. If that fails, try `python -m ganymede_flow_cli --version`,
 from now on. If neither works, ask before installing anything, then run `pip install ganymede-flow-cli`
 (Python 3.12 or newer).
 
-Then run `GMD generate --help` and check that it lists `--brief`. If it doesn't, the installed version is too
-old. Offer `pip install -U ganymede-flow-cli`. If the upgrade still has no `--brief`, stop and say that this skill
+Then run `GMD generate --help` and check that it lists `--brief`. If it doesn't, the installed version is older
+than 1.6.0, the first with `--brief`. Offer `pip install -U ganymede-flow-cli`. If the upgrade still has no `--brief`, stop and say that this skill
 needs a newer ganymede-flow than the one released.
 
 ## 2. Ask, briefly

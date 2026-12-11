@@ -13,18 +13,30 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
-## 1.6.0 - unreleased
+## 1.6.0 - 2026-12-11
 
-- **A guided start in Claude Code.** Install the plugin with
-  `/plugin install ganymede-flow --marketplace ziv-shapira/ganymede-flow`, then run `/ganymede-flow:new-project`.
+Still language version 1 and journal format 5. The Python API and the HTTP API are unchanged. `gmd generate` and
+its new `--brief` option are experimental, so they are outside the compatibility promises.
+
+- **Start a project in about a minute in Claude Code.** Install the plugin and start the guide:
+
+  ```
+  /plugin install ganymede-flow --marketplace ziv-shapira/ganymede-flow
+  /ganymede-flow:new-project
+  ```
+
   Claude asks what the project should do, what it may reach and when a person should step in. It shows you the
-  spec and a plan, then writes the flows and tests, and `gmd generate` checks and tests them before anything is
-  written. You don't need an API key: Claude writes the answers the model would otherwise give. The README shows it, from
-  install to a run, in a recording of under a minute.
+  spec and a plan, and writes nothing until you approve both. Then it writes the flows and tests, and
+  `gmd generate` checks them, runs their tests and checks the budget before any file is written. You end with a
+  project that passes `gmd check` and `gmd test` and runs with `--mock mock.json`. You don't need an API key to
+  build it, because Claude writes the answers the model would otherwise give. The README shows the whole thing,
+  from install to a run, in a recording of under a minute.
 - **`gmd generate --brief`** (experimental) prints what the model is given for a spec: the spec as text, the
   fixed `tools.gmd`, the language guide and the shape of a `--mock` script. It runs the same checks as
-  `gmd generate` first, calls no model and writes nothing. Use it to write the draft yourself, then check it with
-  `--mock script.json --yes --max-attempts 0` ([generate.md](docs/generate.md#writing-the-answers-yourself)).
+  `gmd generate` first, calls no model and writes nothing. Use it to write the draft yourself, or with another
+  model, then check it with `gmd generate SPEC --mock script.json --yes --max-attempts 0`. With no repairs
+  allowed, a draft with problems lists every problem and writes nothing
+  ([generate.md](docs/generate.md#writing-the-answers-yourself)).
 
 ## 1.5.0 - 2026-12-10
 
