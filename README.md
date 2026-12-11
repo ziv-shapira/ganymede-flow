@@ -7,6 +7,95 @@
 
 **Typed agent workflows you can put into production.**
 
+Write an LLM workflow in a small, checked language, and know before it runs what each agent returns, what the run
+can cost at worst, what its tools may touch and where a person signs off. Then run it durably: it waits days for
+an approval, survives a crash and never pays twice for work it already did.
+
+**[▶ Try it in your browser](https://ziv-shapira.github.io/ganymede-flow/)**, nothing to install and no API key
+&nbsp;·&nbsp; **[Build a project in a minute](#get-a-working-project-in-a-minute)**
+&nbsp;·&nbsp; **[Install](#installation)**
+
+## Get a working project in a minute
+
+In [Claude Code](https://claude.com/claude-code), answer a few questions and end up with a project that checks,
+passes its tests and runs, without an API key:
+
+![In Claude Code, the ganymede-flow plugin is installed and /ganymede-flow:new-project asks what to build; it shows the spec and the plan, then gmd generate writes the project, and gmd check, test and run pass on it](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/plugin.svg)
+
+```
+/plugin install ganymede-flow --marketplace ziv-shapira/ganymede-flow
+/ganymede-flow:new-project
+```
+
+Claude asks what the project should do, what it may reach and when a person should step in. You approve the spec
+and a plan, Claude writes the flows and tests, and `gmd generate` checks them, runs the tests and checks the
+budget before it writes a single file. Claude stands in for the model `gmd generate` would otherwise call, so you
+need no `ANTHROPIC_API_KEY`. In the recording the conversation is shortened from a real session; every `gmd` line
+is real output, made by `python docs/demo/record.py plugin`.
+
+Not using Claude Code? The same minute in a terminal, with a ready-made project and a recorded model:
+
+```sh
+pip install ganymede-flow-cli
+gmd new my-app
+cd my-app
+gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
+```
+
+## Watch a run wait for a person, then pick up where it left off
+
+![gmd check finds nothing wrong, gmd estimate shows the worst case is within the budget, gmd run stops to wait for approval, and gmd resume --approve finishes the run, replaying the step it had already done](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/demo.svg)
+
+`gmd check` finds nothing wrong, `gmd estimate` shows the worst case fits the budget, `gmd run` stops at the
+approval, and `gmd resume --approve` finishes the run, replaying the step it had already done instead of paying
+for it again. The flow it runs is about this long:
+
+```
+type Ticket = { category: billing | bug | feature | other, urgency: routine | urgent, summary: Text }
+
+agent classify(message: Text) -> Ticket
+  { "Read this customer message, pick its category, say whether it is urgent, and summarize it.\n\n{message}" }
+
+agent draft_reply(ticket: Ticket, message: Text) -> Text
+  { "Write a short, friendly reply to the customer.\n\nTicket: {ticket}\n\nTheir message:\n{message}" }
+
+flow triage(message: Text) -> Text
+  within { calls: 10, time: 5min }     // hard limits: the run stops rather than exceed them
+{
+  let ticket = classify(message)
+  if ticket.urgency == urgent {
+    await human.approve(ticket)        // the run waits here until a person signs off
+  }
+  return draft_reply(ticket, message)
+}
+```
+
+## Or describe it, and let `gmd generate` write it
+
+![gmd generate reads a spec, shows the plan, and writes a project; gmd check and gmd test then pass on it, and gmd run runs its flow until the approval step](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/generate.svg)
+
+A short TOML spec names the tools, the authority each flow holds and the budget. A model writes the agents, flows
+and tests, and nothing is written until they check, pass and fit the budget. This part is experimental; see
+[how it works](#generating-a-project-from-a-spec-experimental).
+
+## Play with the examples in your browser
+
+The [playground](https://ziv-shapira.github.io/ganymede-flow/) runs the real engine in your browser. Each example
+opens with three things to try: run it, break it and watch the checker catch the mistake, and run its tests.
+
+| Open it | What it does |
+|---|---|
+| [Support triage](https://ziv-shapira.github.io/ganymede-flow/#support-triage) | Sorts a customer message into a typed ticket; urgent ones wait for a person. |
+| [Refund desk](https://ziv-shapira.github.io/ganymede-flow/#refund-desk) | A support assistant that may refund orders, with a person approving each refund. |
+| [Invoice intake](https://ziv-shapira.github.io/ganymede-flow/#invoice-intake) | Reads an invoice, checks its sums, then waits up to a week for the payment. |
+| [Research brief](https://ziv-shapira.github.io/ganymede-flow/#research-brief) | Plans the questions, researches each in parallel, and writes a one-page brief. |
+| [PR review](https://ziv-shapira.github.io/ganymede-flow/#pr-review) | Reviews a branch file by file and drafts one review comment for a person to edit. |
+
+The same projects, with their tests and a walkthrough in comments, are in
+[examples](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples).
+
+## Why ganymede-flow
+
 An LLM agent that works in a demo tends to break in production. It returns an answer your code can't parse. A
 retry loop runs all night and leaves a bill nobody expected. A tool changes something nobody approved. A crash
 halfway through means starting over, and the customer gets the same email twice. An agent framework lets you
@@ -28,33 +117,10 @@ It is for developers taking LLM automations from prototype to production, such a
 and research or reporting pipelines, where a wrong answer, a runaway bill or an unapproved action costs
 something real.
 
-**[Try it in your browser](https://ziv-shapira.github.io/ganymede-flow/)**, with nothing to install and no API
-key, or browse the [examples](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples). Using Claude Code?
-[Get a working project in about a minute](#a-project-in-a-minute-with-claude-code) by answering a few questions.
+---
 
-![gmd check finds nothing wrong, gmd estimate shows the worst case is within the budget, gmd run stops to wait for approval, and gmd resume --approve finishes the run, replaying the step it had already done](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/demo.svg)
-
-A support-triage flow like the one in that recording:
-
-```
-type Ticket = { category: billing | bug | feature | other, urgency: routine | urgent, summary: Text }
-
-agent classify(message: Text) -> Ticket
-  { "Read this customer message, pick its category, say whether it is urgent, and summarize it.\n\n{message}" }
-
-agent draft_reply(ticket: Ticket, message: Text) -> Text
-  { "Write a short, friendly reply to the customer.\n\nTicket: {ticket}\n\nTheir message:\n{message}" }
-
-flow triage(message: Text) -> Text
-  within { calls: 10, time: 5min }     // hard limits: the run stops rather than exceed them
-{
-  let ticket = classify(message)
-  if ticket.urgency == urgent {
-    await human.approve(ticket)        // the run waits here until a person signs off
-  }
-  return draft_reply(ticket, message)
-}
-```
+The rest of this page is the detail: what the language can do, how it compares, installing, the commands,
+testing and evals, generating projects, using it from Python, and where the docs are.
 
 ## Features
 
@@ -184,31 +250,14 @@ The journal is a SQLite file by default; for several servers, put it in [Postgre
 (`pip install "ganymede-flow[tinydb]"`). To see runs in Jaeger, Tempo or another OpenTelemetry tool, set
 `OTEL_EXPORTER_OTLP_ENDPOINT` ([observability.md](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/observability.md)).
 
-### A project in a minute, with Claude Code
-
-Rather answer a few questions than write anything? In [Claude Code](https://claude.com/claude-code), install the
-plugin and start the guide:
-
-![In Claude Code, the ganymede-flow plugin is installed and /ganymede-flow:new-project asks what to build; it shows the spec and the plan, then gmd generate writes the project, and gmd check, test and run pass on it](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/plugin.svg)
-
-```
-/plugin install ganymede-flow --marketplace ziv-shapira/ganymede-flow
-/ganymede-flow:new-project
-```
-
-Claude asks what the project should do, what it may reach and when a person should step in. It shows you the
-spec and a plan, then writes the flows and tests. `gmd generate` checks them, runs the tests and checks the
-budget before anything is written. You end with a project that passes `gmd check` and `gmd test` and runs
-without an API key. Claude stands in for the model `gmd generate` would otherwise call, so no
-`ANTHROPIC_API_KEY` is needed to build it. In the recording, the conversation is shortened from a real session,
-and every `gmd` line is real output, made by `python docs/demo/record.py plugin`.
+Rather answer a few questions than write anything? See [a project in a minute with Claude Code](#get-a-working-project-in-a-minute).
 
 ### Commands
 
 | Command | What it does |
 |---|---|
 | `gmd new` | Create a project with an example flow. |
-| `gmd generate` | (Experimental) Build a project from a TOML spec: types, agents, flows and tests written by a model, then checked, tested and budget-checked before anything is written; `--add` puts the flows into a project you already have. See [generate.md](docs/generate.md). |
+| `gmd generate` | (Experimental) Build a project from a TOML spec: types, agents, flows and tests written by a model, then checked, tested and budget-checked before anything is written; `--add` puts the flows into a project you already have. See [generate.md](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/generate.md). |
 | `gmd doctor` | Check Python, the API key, models, the journal, and every `.gmd` file and its tools. |
 | `gmd check` | Type- and capability-check `.gmd` files, like a compiler. |
 | `gmd estimate` | Show a flow's worst case before running it. |
@@ -226,7 +275,7 @@ and every `gmd` line is real output, made by `python docs/demo/record.py plugin`
 ### Testing and evals
 
 Tests live next to the flows they check, and answer every model, tool and person themselves (see
-[Tests](docs/language.md#tests)):
+[Tests](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/language.md#tests)):
 
 ```
 test "urgent tickets wait for approval" {
@@ -270,8 +319,6 @@ flows, tests and mock script; the tools and the authority each flow holds come s
 model cannot widen them. You approve the plan first, and nothing is written unless the draft checks, its tests
 pass, every flow has a test and its worst case fits your budget.
 
-![gmd generate reads a spec, shows the plan, and writes a project; gmd check and gmd test then pass on it, and gmd run runs its flow until the approval step](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/generate.svg)
-
 ```toml
 [project]
 name = "review-bot"
@@ -294,9 +341,9 @@ steps = "Fetch the pull request's diff, review it with review_diff, and return t
 authority = ['net("api.github.com")']       # the only thing this flow may reach
 ```
 
-The recording uses scripted model answers, as the first one does; with `ANTHROPIC_API_KEY` set, drop `--mock` and a
+The [recording](#or-describe-it-and-let-gmd-generate-write-it) uses scripted model answers; with `ANTHROPIC_API_KEY` set, drop `--mock` and a
 real model writes the draft. It is experimental: read what it wrote before you rely on it. See
-[generate.md](docs/generate.md) and the [example specs](examples/specs).
+[generate.md](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/generate.md) and the [example specs](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples/specs).
 
 ## Using ganymede-flow from Python
 

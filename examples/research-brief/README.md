@@ -22,15 +22,18 @@ What it shows:
 ```sh
 gmd test                                  # no API key needed
 gmd estimate src/brief.gmd                # the worst case in calls, tokens and time
+gmd run src/brief.gmd brief "the history of the metric system" --mock mock.json    # a recorded run, no key
 gmd run src/brief.gmd brief "the history of the metric system"
 ```
 
-The last command needs `ANTHROPIC_API_KEY` and network access to en.wikipedia.org.
+The last command needs `ANTHROPIC_API_KEY` and network access to en.wikipedia.org. With `--mock mock.json` the
+agents answer from a recorded script instead, so nothing is fetched.
 
 ## Files
 
 | File | What it is |
 |---|---|
 | `src/brief.gmd` | the types, tool, agents, flows and test |
+| `mock.json` | recorded answers for each agent, for a run with no API key |
 | `tools/web.py` | `web.fetch`: downloads a page and returns its text |
 | `ganymede.toml` | models, parallelism and project settings |

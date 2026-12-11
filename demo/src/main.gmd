@@ -25,3 +25,19 @@ flow triage(message: Text) -> Text
   let reply = draft_reply(ticket, message)
   return reply
 }
+
+test "an urgent ticket waits for a person" {
+  mock classify(m) = { category: billing, urgency: urgent, summary: "Charged twice" }
+  mock draft_reply(t, m) = "Sorry about that, a refund is on its way."
+  mock human.approve(v) = approved
+  expect triage("I was charged twice!") == "Sorry about that, a refund is on its way."
+  expect calls(human.approve) == 1
+}
+
+test "a routine ticket is answered straight away" {
+  mock classify(m) = { category: feature, urgency: routine, summary: "Wants dark mode" }
+  mock draft_reply(t, m) = "Thanks for the idea!"
+  mock human.approve(v) = approved
+  expect triage("Please add a dark mode") == "Thanks for the idea!"
+  expect calls(human.approve) == 0
+}

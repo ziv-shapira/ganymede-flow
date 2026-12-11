@@ -285,14 +285,24 @@ class Interpreter:
                 raise
 
         results, errors = [None] * n, [None] * n
-        if n == 1:
+        futures = None
+        if n > 1:
+            futures = []
             try:
-                results[0] = work(0)
-            except BaseException as e:  # noqa: BLE001
-                errors[0] = e
+                with ThreadPoolExecutor(max_workers=min(n, self.max_parallel)) as pool:   # runs them in order
+                    for i in range(n):
+                        futures.append(pool.submit(work, i))
+            except RuntimeError:
+                if futures:                 # some started: a real failure, not a place without threads
+                    raise
+                futures = None              # no thread can start (Pyodide, in the browser playground)
+        if futures is None:                 # one item, or no threads: one after another, in order
+            for i in range(n):
+                try:
+                    results[i] = work(i)
+                except BaseException as e:  # noqa: BLE001
+                    errors[i] = e
         else:
-            with ThreadPoolExecutor(max_workers=min(n, self.max_parallel)) as pool:   # runs them in order
-                futures = [pool.submit(work, i) for i in range(n)]
             for i, f in enumerate(futures):
                 try:
                     results[i] = f.result()

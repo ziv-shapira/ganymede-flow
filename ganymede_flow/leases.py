@@ -45,7 +45,10 @@ def kept(journal) -> Iterator[None]:
         beat = _BEATS.get(id(journal))
         if beat is None or beat.journal is not journal:
             beat = _BEATS[id(journal)] = _Heartbeat(journal)
-            beat.thread.start()
+            try:
+                beat.thread.start()
+            except RuntimeError:        # no threads here (Pyodide, in the browser playground): with no other
+                pass                    # process to take a run over, a lease that is not renewed costs nothing
         beat.holders += 1
     try:
         yield
