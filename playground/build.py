@@ -18,15 +18,29 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
-# name shown in the picker, project folder (relative to the repository), the .gmd file to open, other files the
-# flow reads, and the arguments the Run box starts with
+# name shown in the picker, its link name (`#slug` opens it), one line on what it does, project folder (relative
+# to the repository), the .gmd file to open, other files the flow reads, and the arguments the Run box starts with
 PROJECTS = [
-    ("Support triage", "demo", "src/main.gmd", [], "I was charged twice this month!"),
-    ("Invoice intake", "examples/invoice-intake", "src/intake.gmd", ["inbox/acme-1042.txt"], "inbox/acme-1042.txt"),
-    ("Refund desk", "examples/refund-desk", "src/desk.gmd", [], "Order A-1042 arrived broken"),
-    ("Research brief", "examples/research-brief", "src/brief.gmd", [], "the history of the metric system"),
-    ("PR review", "examples/pr-review", "src/review.gmd", [], "main"),
+    ("Support triage", "support-triage", "Sorts a customer message into a typed ticket; urgent ones wait for a person.",
+     "demo", "src/main.gmd", [], "I was charged twice this month!"),
+    ("Refund desk", "refund-desk", "A support assistant that may refund orders, with a person approving each refund.",
+     "examples/refund-desk", "src/desk.gmd", [], "Order A-1042 arrived broken"),
+    ("Invoice intake", "invoice-intake", "Reads an invoice, checks its sums, then waits up to a week for the payment.",
+     "examples/invoice-intake", "src/intake.gmd", ["inbox/acme-1042.txt"], "inbox/acme-1042.txt"),
+    ("Research brief", "research-brief", "Plans the questions, researches each in parallel, and writes a one-page brief.",
+     "examples/research-brief", "src/brief.gmd", [], "the history of the metric system"),
+    ("PR review", "pr-review", "Reviews a branch file by file and drafts one review comment for a person to edit.",
+     "examples/pr-review", "src/review.gmd", [], "main"),
 ]
+
+# Why an example cannot be run in the browser, where it cannot: the page says so instead of failing.
+NO_RUN = {
+    "pr-review": "Its flow calls git itself, and tools don't run in the browser, so check and test it here, then run "
+                 "it on your machine with gmd run.",
+}
+
+# The flow the Run box picks, where it is not the file's first one.
+RUN_FLOW = {"research-brief": "brief"}
 
 
 def build(out: Path) -> None:
@@ -44,14 +58,16 @@ def build(out: Path) -> None:
         raise SystemExit(f"expected one ganymede_flow wheel, got {wheels}")
 
     examples = []
-    for title, folder, main, extra, args in PROJECTS:
+    for title, slug, blurb, folder, main, extra, args in PROJECTS:
         project = ROOT / folder
         files = {main: (project / main).read_text(encoding="utf-8")}
         for name in extra:
             files[name] = (project / name).read_text(encoding="utf-8")
         files["ganymede.toml"] = _strip_journal((project / "ganymede.toml").read_text(encoding="utf-8"))
         mock = project / "mock.json"
-        examples.append({"title": title, "main": main, "files": files, "args": args,
+        examples.append({"title": title, "slug": slug, "blurb": blurb, "no_run": NO_RUN.get(slug, ""),
+                         "flow": RUN_FLOW.get(slug, ""), "main": main,
+                         "files": files, "args": args,
                          "mock": mock.read_text(encoding="utf-8") if mock.is_file() else "{}"})
 
     manifest = {"wheel": f"wheels/{wheels[0]}", "examples": examples}

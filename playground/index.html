@@ -34,7 +34,6 @@
   button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
   button:disabled { opacity: .5; cursor: default; }
   main { flex: 1; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); min-height: 0; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; grid-template-rows: 60vh auto; } }
   section { display: flex; flex-direction: column; min-height: 0; }
   section + section { border-left: 1px solid var(--line); }
   .tabs { display: flex; gap: 2px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); background: var(--panel); }
@@ -60,14 +59,36 @@
   .continue input { flex: 1; font-family: var(--mono); font-size: 12.5px; }
   #waiting { flex-basis: 100%; font-size: 12.5px; }
   #status { font-size: 12.5px; color: var(--muted); }
+  #blurb { font-size: 13px; color: var(--muted); max-width: 46ch; }
+  header a.cta { color: var(--accent); font-weight: 600; }
+  #out .guide { font-family: system-ui, sans-serif; font-size: 14px; line-height: 1.5; white-space: normal; max-width: 60ch; }
+  #out .guide h2 { font-size: 17px; margin: 2px 0 4px; }
+  #out .guide p { margin: 0 0 12px; color: var(--muted); }
+  #out .guide ol { list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 10px; }
+  #out .guide li { display: grid; grid-template-columns: 112px 1fr; gap: 12px; align-items: baseline; }
+  #out button.act { font-family: system-ui, sans-serif; font-size: 13px; text-align: left; white-space: nowrap; }
+  #out button.act.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  #out .next { display: block; margin-top: 14px; padding-top: 10px; border-top: 1px dashed var(--line);
+               font-family: system-ui, sans-serif; font-size: 13px; color: var(--muted); }
+  #out .next button.act { margin: 0 4px; padding: 2px 10px; }
+  @media (max-width: 900px) {          /* a phone: what to try first, then the code; the page scrolls */
+    html, body { height: auto; }
+    main { flex: none; grid-template-columns: 1fr; grid-template-rows: auto 70vh; }
+    main > section:last-child { order: -1; border-bottom: 1px solid var(--line); }
+    section + section { border-left: none; }
+    #out { flex: none; max-height: 75vh; }
+  }
 </style>
 </head>
 <body>
 <header>
   <h1>ganymede-flow <span>playground</span></h1>
   <select id="example" aria-label="Example"></select>
-  <span id="status">Loading Python…</span>
+  <span id="blurb"></span>
+  <span id="status">Loading Python in your browser…</span>
   <span class="spacer"></span>
+  <a class="cta" href="https://github.com/ziv-shapira/ganymede-flow#get-a-working-project-in-a-minute" target="_blank" rel="noopener">Build your own in a minute</a>
+  <a href="https://github.com/ziv-shapira/ganymede-flow#installation" target="_blank" rel="noopener">Install</a>
   <a href="https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/language.md" target="_blank" rel="noopener">Language reference</a>
   <a href="https://github.com/ziv-shapira/ganymede-flow" target="_blank" rel="noopener">GitHub</a>
 </header>
@@ -84,6 +105,7 @@
       <button id="check" disabled>Check</button>
       <button id="test" disabled>Run tests</button>
       <span class="spacer" style="flex:1"></span>
+      <button id="guide" title="What to try first">Try this</button>
     </div>
     <div class="bar">
       <label for="flow">Run</label>
@@ -91,10 +113,7 @@
       <input type="text" id="args" aria-label="Arguments" placeholder='argument, or a JSON list of arguments'>
       <button id="run" class="primary" disabled>Run with mock</button>
     </div>
-    <pre id="out"><span class="dim">Check finds mistakes the way a compiler does. Run tests runs the file's <b>test</b> declarations.
-Run with mock runs a flow, answering its agents from the mock.json tab, so no API key is needed.
-Approvals are approved for you, and every run is in the thread "playground", so memory and state carry over
-from one run to the next until you edit a file. Tools do not run in the browser.</span></pre>
+    <pre id="out"></pre>
     <div class="continue" id="continue">
       <span id="waiting" class="dim"></span>
       <input type="text" id="answer" aria-label="Answer">
@@ -188,6 +207,31 @@ def answer(run_id, kind, event, value_json):
     return _result(r)
 `;
 
+function guide() {
+  const ex = manifest.examples[$("example").value] || {};
+  const runRow = ex.no_run
+    ? `<li><button class="act" disabled>▶ Run it</button><span>${esc(ex.no_run)}</span></li>`
+    : `<li><button class="act primary" data-act="run">▶ Run it</button><span>Run the flow. Watch each step, and see where it stops for a person.</span></li>`;
+  return `<div class="guide">
+<h2>A real ganymede-flow engine, running in your browser</h2>
+<p>No install and no API key: the agents answer from the <b>mock.json</b> tab, the way your tests would.</p>
+<ol>
+${runRow}
+<li><button class="act" data-act="break">✗ Break it</button><span>Misspell an agent and see the checker catch it before anything runs, like a compiler.</span></li>
+<li><button class="act${ex.no_run ? " primary" : ""}" data-act="test">✓ Test it</button><span>Run the file's own <b>test</b> declarations, with every model, tool and person mocked.</span></li>
+</ol>
+<p>Then edit the code: <b>Ctrl+Enter</b> checks it. <button class="act" data-act="reset">↺ Reset</button> puts the example back.</p>
+<p>Approvals are approved for you, and runs share the thread "playground", so memory and state carry over until you edit a file. Tools don't run in the browser, so their answers are mocked too.</p>
+</div>`;
+}
+
+const NEXT = {
+  run: `What next? <button class="act" data-act="break">✗ Break it</button> or <button class="act" data-act="test">✓ Test it</button>, or pick another example at the top.`,
+  break: `Fix it at the line above, or <button class="act" data-act="reset">↺ Reset</button> the example. Then <button class="act" data-act="test">✓ Test it</button>.`,
+  test: `Change something the tests check and run them again, or <button class="act" data-act="run">▶ Run it</button>.`,
+};
+function next(kind) { return `<span class="next">${NEXT[kind]}</span>`; }
+
 function esc(s) { return String(s).replace(/[&<>]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c])); }
 function show(html) { out.innerHTML = html; out.scrollTop = 0; }
 function busy(on, what) {
@@ -238,10 +282,46 @@ function jump(file, line) {
 out.addEventListener("click", (e) => {
   const a = e.target.closest("a[data-line]");
   if (a) jump(a.dataset.file, +a.dataset.line);
+  const b = e.target.closest("button[data-act]");
+  if (b) act(b.dataset.act);
 });
+
+function act(what) {
+  if (what === "reset") { loadExample(+$("example").value); show(guide()); return; }
+  if (!py) { $("status").textContent = "Still loading Python… one moment"; return; }
+  if (what === "run") doRun();
+  else if (what === "test") doTest();
+  else if (what === "break") breakIt();
+}
+
+// A mistake the checker catches with a clear message: the first call of an agent inside a flow loses its last letter.
+function breakIt() {
+  const ex = manifest.examples[$("example").value];
+  const text = files[ex.main];
+  const agents = [...text.matchAll(/^agent\s+(\w+)/gm)].map((m) => m[1]);
+  const start = Math.max(0, text.search(/^flow\s/m));
+  let best = null;
+  for (const name of agents) {
+    const m = new RegExp(`\\b${name}\\(`, "g");
+    m.lastIndex = start;
+    const hit = m.exec(text);
+    if (hit && (!best || hit.index < best.index)) best = {index: hit.index, name};
+  }
+  if (!best) { show(`<span class="dim">This file has no agent call to misspell: edit it yourself and press Check.</span>`); return; }
+  const wrong = best.name.slice(0, -1);
+  files[ex.main] = text.slice(0, best.index) + wrong + text.slice(best.index + best.name.length);
+  openTab(ex.main);
+  code.focus();
+  code.setSelectionRange(best.index, best.index + wrong.length);
+  code.scrollTop = Math.max(0, (text.slice(0, best.index).split("\n").length - 6) * 19.5);
+  doCheck(false, "break");
+}
 
 function loadExample(i) {
   const ex = manifest.examples[i];
+  $("example").value = i;
+  $("blurb").textContent = ex.blurb || "";
+  if (ex.slug && location.hash !== `#${ex.slug}`) history.replaceState(null, "", `#${ex.slug}`);
   files = {...ex.files}; mock = ex.mock;
   const names = Object.keys(files);
   setTabs([...names.filter((n) => n !== "ganymede.toml"), "mock.json", "ganymede.toml"]);
@@ -267,7 +347,7 @@ async function call(fn, ...args) {
   try { return JSON.parse(f(...args)); } finally { f.destroy(); }
 }
 
-async function doCheck(quiet) {
+async function doCheck(quiet, after) {
   busy(true, "Checking…");
   try {
     const r = await call("check", JSON.stringify(files));
@@ -275,12 +355,15 @@ async function doCheck(quiet) {
     const warns = r.diagnostics.length - errs;
     const prev = $("flow").value;
     $("flow").innerHTML = r.flows.map((f) => `<option>${esc(f)}</option>`).join("");
+    const preferred = manifest.examples[$("example").value]?.flow;
     if (r.flows.includes(prev)) $("flow").value = prev;
+    else if (r.flows.includes(preferred)) $("flow").value = preferred;
     if (!quiet || r.diagnostics.length) {
       show((r.diagnostics.length ? diagHtml(r.diagnostics) + "\n" : "") +
            (errs ? `<span class="err">${errs} error${errs > 1 ? "s" : ""}</span>, ${warns} warning${warns === 1 ? "" : "s"}`
                  : `<span class="ok">✓ checks clean</span>${warns ? `, ${warns} warning${warns === 1 ? "" : "s"}` : ""}` +
-                   `\n<span class="dim">flows: ${r.flows.map(esc).join(", ")}</span>`));
+                   `\n<span class="dim">flows: ${r.flows.map(esc).join(", ")}</span>`) +
+           (after ? next(after) : ""));
     }
   } catch (e) { show(`<span class="err">${esc(e.message || e)}</span>`); }
   busy(false);
@@ -297,7 +380,7 @@ async function doTest() {
       : `<span class="err">✗</span> ${esc(t.name)}  <a data-file="${esc(main)}" data-line="${t.line}">line ${t.line}</a>\n    <span class="err">${esc(t.message)}</span>`);
     const failed = r.tests.filter((t) => !t.passed).length;
     show((lines.join("\n") || '<span class="dim">no tests: add a <b>test "name" { ... }</b> declaration</span>') +
-         `\n\n${r.tests.length - failed} passed, ${failed ? `<span class="err">${failed} failed</span>` : "0 failed"}`);
+         `\n\n${r.tests.length - failed} passed, ${failed ? `<span class="err">${failed} failed</span>` : "0 failed"}` + next("test"));
   } catch (e) { show(`<span class="err">${esc(e.message || e)}</span>`); }
   finally { busy(false); }
 }
@@ -345,12 +428,14 @@ function offerContinue(r) {
 }
 
 async function doRun() {
+  const ex = manifest.examples[$("example").value];
+  if (ex && ex.no_run) { show(`<span class="warn">${esc(ex.no_run)}</span>` + next("run")); return; }
   const flow = $("flow").value;
   if (!flow) { await doCheck(); return; }
   busy(true, "Running…");
   try {
     const r = await call("run", JSON.stringify(files), mock, flow, JSON.stringify(parseArgs($("args").value)));
-    show(runHtml(r)); offerContinue(r);
+    show(runHtml(r) + (r.status === "suspended" ? "" : next("run"))); offerContinue(r);
   } catch (e) { show(`<span class="err">${esc(e.message || e)}</span>`); }
   finally { busy(false); }
 }
@@ -373,13 +458,21 @@ $("run").onclick = doRun;
 $("send").onclick = doSend;
 $("answer").addEventListener("keydown", (e) => { if (e.key === "Enter") doSend(); });
 $("args").addEventListener("keydown", (e) => { if (e.key === "Enter") doRun(); });
-$("example").onchange = (e) => loadExample(+e.target.value);
+$("example").onchange = (e) => { loadExample(+e.target.value); show(guide()); };
+$("guide").onclick = () => show(guide());
+function fromHash() {
+  const i = manifest.examples.findIndex((ex) => `#${ex.slug}` === location.hash);
+  return i < 0 ? 0 : i;
+}
+window.addEventListener("hashchange", () => { const i = fromHash(); if (i !== +$("example").value) { loadExample(i); show(guide()); } });
 
 (async () => {
   manifest = await (await fetch("manifest.json")).json();
   $("example").innerHTML = manifest.examples.map((ex, i) => `<option value="${i}">${esc(ex.title)}</option>`).join("");
-  loadExample(0);
+  loadExample(fromHash());
+  show(guide());
   try {
+    $("status").textContent = "Loading Python in your browser (about 10 seconds the first time)…";
     const pyodide = await loadPyodide();
     $("status").textContent = "Loading ganymede-flow…";
     await pyodide.loadPackage(["micropip", "sqlite3"]);
@@ -391,6 +484,7 @@ $("example").onchange = (e) => loadExample(+e.target.value);
     $("status").textContent = "Ready";
     document.querySelector("header h1 span").textContent = `playground · ${v}`;
     await doCheck(true);
+    show(guide());
   } catch (e) {
     $("status").textContent = "Could not load Python";
     show(`<span class="err">${esc(e.message || e)}</span>`);

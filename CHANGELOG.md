@@ -13,6 +13,24 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 1.6.2 - 2026-12-11
+
+Still language version 1 and journal format 5. The Python API and the HTTP API are unchanged.
+
+- **Running a flow in the playground works again.** Since 1.5.0, *Run with mock* failed in the browser with
+  "can't start new thread", and `par for` would have too: the browser has no threads. A run now goes ahead
+  without the lease heartbeat where no thread can start, and `par for` runs its items one after another there.
+  Nothing changes anywhere threads work.
+- **A playground that shows you around.** Each example in the [playground](https://ziv-shapira.github.io/ganymede-flow/)
+  now opens with three things to try: run it, break it (the checker catches a misspelled agent before anything
+  runs) and test it, with a reset and a hint for what to do next. A link such as
+  `https://ziv-shapira.github.io/ganymede-flow/#refund-desk` opens one example directly.
+- **A README that gets you started first.** The README now opens with a project in a minute (in Claude Code or a
+  terminal), the three recordings and links to each example in the playground. The reference material follows.
+- **Every playground example can be tried.** The research-brief example has a `mock.json`, so it runs with
+  `--mock` and no API key or network, in the playground and with `gmd run`. The PR-review example, which calls
+  `git` itself, says why it runs only on your machine. The support-triage demo has tests.
+
 ## 1.6.1 - 2026-12-11
 
 Still language version 1 and journal format 5. The Python API and the HTTP API are unchanged.

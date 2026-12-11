@@ -112,6 +112,21 @@ def test_results_come_back_in_the_list_order():
     assert run([], Fake()) == []
 
 
+def test_where_no_thread_can_start_items_run_one_after_another(monkeypatch):
+    from ganymede_flow import interp
+
+    class NoThreads(interp.ThreadPoolExecutor):
+        def submit(self, *a, **kw):
+            raise RuntimeError("can't start new thread")            # what Pyodide says, in the playground
+    monkeypatch.setattr(interp, "ThreadPoolExecutor", NoThreads)
+    fx = Fake()
+    assert run(["a", "b", "c"], fx) == ["A", "B", "C"] and fx.calls == ["a", "b", "c"] and fx.peak == 1
+    fx = Fake()
+    with pytest.raises(FlowFail, match="boom"):
+        run(["a", "boom", "c"], fx)
+    assert fx.calls == ["a", "boom"]                                 # as with max_parallel = 1
+
+
 def test_at_most_max_parallel_items_run_at_once():
     fx = Fake(delay=0.05)
     run([f"t{i}" for i in range(9)], fx, max_parallel=3)

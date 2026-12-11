@@ -1,0 +1,32 @@
+{
+  "plan": [
+    ["When and where was the metric system first adopted?", "How did it spread to other countries?", "Which countries still mostly use other units?"]
+  ],
+  "research": [
+    {"when": {"question": "When and where was the metric system first adopted?"}, "answer": {
+      "question": "When and where was the metric system first adopted?",
+      "findings": [
+        {"claim": "France introduced the metric system during the French Revolution, defining the metre in the 1790s.",
+         "source": {"url": "https://en.wikipedia.org/wiki/Metric_system", "title": "Metric system"}},
+        {"claim": "Its use became compulsory in France in 1840.",
+         "source": {"url": "https://en.wikipedia.org/wiki/History_of_the_metric_system", "title": "History of the metric system"}}
+      ]}},
+    {"when": {"question": "How did it spread to other countries?"}, "answer": {
+      "question": "How did it spread to other countries?",
+      "findings": [
+        {"claim": "The Metre Convention of 1875 set up international bodies to keep the standards, and most of Europe and Latin America adopted the system in the 19th century.",
+         "source": {"url": "https://en.wikipedia.org/wiki/Metre_Convention", "title": "Metre Convention"}}
+      ]}},
+    {"when": {"question": "Which countries still mostly use other units?"}, "answer": {
+      "question": "Which countries still mostly use other units?",
+      "findings": [
+        {"claim": "The United States still uses US customary units for most everyday measurements.",
+         "source": {"url": "https://en.wikipedia.org/wiki/Metrication", "title": "Metrication"}}
+      ]}}
+  ],
+  "write_brief": [
+    {"title": "The history of the metric system",
+     "summary": "The metric system began in revolutionary France, which defined the metre in the 1790s and made the system compulsory in 1840 (Metric system; History of the metric system).\n\nThe Metre Convention of 1875 gave it international standards, and most of Europe and Latin America adopted it during the 19th century (Metre Convention).\n\nToday almost every country uses it, the United States being the main exception for everyday measurements (Metrication).\n\nThis brief was written from a recorded script, so it runs with no API key and no network access.",
+     "open_questions": ["How long did the switch take in each country?"]}
+  ]
+}
