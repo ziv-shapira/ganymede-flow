@@ -1,0 +1,40 @@
+{
+ "plan_project": [
+  {
+   "summary": "Sort an email by topic and mood, draft a reply, and ask a person if the customer is angry.",
+   "items": [
+    {
+     "kind": "type",
+     "name": "Triage",
+     "summary": "The email's topic (billing, bug, account, other) and mood (calm, upset, angry)."
+    },
+    {
+     "kind": "agent",
+     "name": "classify",
+     "summary": "Reads the email and returns a typed Triage."
+    },
+    {
+     "kind": "agent",
+     "name": "draft_reply",
+     "summary": "Writes a short reply that fits the topic and mood."
+    },
+    {
+     "kind": "flow",
+     "name": "answer",
+     "summary": "Classifies, drafts, and waits for approval when the customer is angry."
+    },
+    {
+     "kind": "test",
+     "name": "2 tests",
+     "summary": "An angry email waits for approval; a calm one does not."
+    }
+   ]
+  }
+ ],
+ "write_draft": [
+  {
+   "source": "// Sort a customer email, draft a reply, and ask a person before answering an angry customer.\n\ntype Topic  = billing | bug | account | other\ntype Mood   = calm | upset | angry\ntype Triage = { topic: Topic, mood: Mood, summary: Text \"One line\" }\n\nagent classify(email: Text) -> Triage\n  { \"Read this customer email. Pick its topic and the customer's mood, and summarize it in one line.\\n\\n{email}\" }\n\nagent draft_reply(email: Text, triage: Triage) -> Text\n  { \"Write a short, kind reply to this customer email. Topic: {triage}.\\n\\n{email}\" }\n\nflow answer(email: Text) -> Text\n  within { calls: 4, time: 10min }\n{\n  let t = classify(email)\n  let reply = draft_reply(email, t)\n  if t.mood == angry {\n    await human.approve(reply)\n  }\n  return reply\n}\n\ntest \"an angry customer's reply waits for approval\" {\n  mock classify(e) = { topic: billing, mood: angry, summary: \"Charged twice\" }\n  mock draft_reply(e, t) = \"Sorry, we have refunded the second charge.\"\n  mock human.approve(v) = approved\n  expect answer(\"You charged me twice!!\") == \"Sorry, we have refunded the second charge.\"\n  expect calls(human.approve) == 1\n}\n\ntest \"a calm customer gets a reply without approval\" {\n  mock classify(e) = { topic: account, mood: calm, summary: \"Wants to change email\" }\n  mock draft_reply(e, t) = \"You can change it under Settings.\"\n  mock human.approve(v) = approved\n  expect answer(\"How do I change my email?\") == \"You can change it under Settings.\"\n  expect calls(human.approve) == 0\n}\n",
+   "mock_json": "{\"classify\": [{\"topic\": \"billing\", \"mood\": \"angry\", \"summary\": \"Charged twice\"}],\n \"draft_reply\": [\"Sorry about the double charge: we have refunded it.\"]}\n"
+  }
+ ]
+}

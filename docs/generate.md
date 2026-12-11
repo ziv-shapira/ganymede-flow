@@ -13,7 +13,12 @@ gmd generate review-bot.toml                 # writes ./review-bot, after you ap
 gmd generate review-bot.toml out --yes       # approve without asking
 gmd generate review-bot.toml out --mock script.json --yes     # no API key: scripted model answers
 gmd generate review-bot.toml --add           # add its flows to the project in this folder
+gmd generate review-bot.toml --brief         # print what the model is given, and stop
 ```
+
+In Claude Code, the `ganymede-flow` plugin does all of this for you: `/ganymede-flow:new-project` asks what you
+want, writes the spec, and writes the draft itself (see [Writing the answers yourself](#writing-the-answers-yourself)).
+Install it with `/plugin install ganymede-flow --marketplace ziv-shapira/ganymede-flow`.
 
 ## The spec
 
@@ -111,6 +116,21 @@ The generator is itself a small ganymede-flow project (agents with typed answers
 script for it gives answers for the agents `plan_project`, `write_draft` and `repair_draft`; one script serves
 the whole generation, so successive repairs take successive answers. It uses the default model of
 `ganymede.toml`'s template (`claude-sonnet-5-5`), not the one of the project it writes.
+
+## Writing the answers yourself
+
+The model does not have to be the one `gmd generate` calls. Another model, such as Claude in Claude Code, or a
+person, can write its answers, and `gmd generate` still checks them in exactly the same way:
+
+1. `gmd generate SPEC PATH --brief` runs every check made before a model is asked (the spec, its tools and
+   authority, and the target folder). It then prints what the model would be given: the spec as text, the fixed
+   `tools.gmd` and the language guide, along with the shape of a `--mock` script. It calls no model and writes
+   nothing.
+2. Write a script with one `plan_project` answer (`{"summary", "items": [{"kind", "name", "summary"}]}`) and one
+   `write_draft` answer (`{"source": <all of src/main.gmd>, "mock_json": <all of mock.json, as text>}`).
+3. `gmd generate SPEC PATH --mock script.json --yes --max-attempts 0`. With no repairs allowed, a draft with
+   problems is not sent back: every problem is printed, diagnostic codes included, and nothing is written. Fix
+   them and run it again.
 
 ## Limits
 

@@ -127,6 +127,16 @@ def test_the_readme_demo_generates_cleanly_with_its_own_script(tmp_path):
         assert all(r.passed for r in project.test()) and project.flows() == ["review_diff", "review"]
 
 
+def test_the_plugin_recording_generates_cleanly_with_its_own_script(tmp_path):
+    """docs/demo/plugin/ feeds the README's Claude Code recording (`python docs/demo/record.py plugin`), which
+    passes --max-attempts 0, as the guided skill does: the draft must be good the first time."""
+    demo = Path(ROOT) / "docs" / "demo" / "plugin"
+    spec = G.load_spec(demo / "support-desk.toml")
+    done = G.generate(spec, tmp_path / "support-desk", approve=lambda plan: True, mock=demo / "script.json", attempts=0)
+    with ganymede_flow.load(tmp_path / "support-desk") as project:
+        assert all(r.passed for r in project.test()) and project.flows() == ["answer"]
+
+
 def test_every_problem_in_a_spec_is_listed_at_once():
     with pytest.raises(G.SpecError) as e:
         G.parse_spec({"project": {"name": "x/y"}, "budget": {"time": "soon", "cost": "5"},
@@ -318,6 +328,42 @@ def test_gmd_generate_wants_approval_when_nobody_can_answer(tmp_path):
     with pytest.raises(SystemExit, match="needs your approval"):
         call_main("generate", str(spec), str(tmp_path / "bot"), "--mock", str(mock))
     assert not (tmp_path / "bot").exists()
+
+
+def test_the_brief_is_what_the_model_is_given_and_asks_no_model(tmp_path, spec):
+    text = G.brief(spec, tmp_path / "bot")
+    assert spec.brief() in text and G.GUIDE in text
+    assert "caps review_authority = [fs.read]" in text and "tool fs.read(path: Text) -> Text" in text
+    assert '"plan_project"' in text and '"write_draft"' in text
+    assert not (tmp_path / "bot").exists()
+
+
+def test_the_brief_runs_the_same_checks_before_any_model(tmp_path, spec):
+    (tmp_path / "bot").mkdir()
+    (tmp_path / "bot" / "x.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(G.GenerateError, match="not empty"):
+        G.brief(spec, tmp_path / "bot")
+
+
+def test_a_script_written_from_the_brief_generates_the_project(tmp_path):
+    """The guided skill's path: --brief, then the caller writes the plan and draft as a --mock script, with no repairs."""
+    spec, mock, out = tmp_path / "spec.toml", tmp_path / "script.json", tmp_path / "bot"
+    spec.write_text(SPEC, encoding="utf-8")
+    code, stdout, _ = call_main("generate", str(spec), str(out), "--brief")
+    assert code == 0 and "# The language guide" in stdout and not out.exists()
+    mock.write_text(json.dumps({"plan_project": [PLAN], "write_draft": [draft()]}), encoding="utf-8")
+    code, stdout, stderr = call_main("generate", str(spec), str(out), "--mock", str(mock), "--yes", "--max-attempts", "0")
+    assert code == 0, stderr
+    assert (out / "src" / "main.gmd").is_file()
+
+
+def test_with_no_repairs_a_bad_draft_lists_its_problems_and_writes_nothing(tmp_path):
+    spec, mock, out = tmp_path / "spec.toml", tmp_path / "script.json", tmp_path / "bot"
+    spec.write_text(SPEC, encoding="utf-8")
+    mock.write_text(json.dumps({"plan_project": [PLAN], "write_draft": [draft(source="flow review(")]}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="after 0 repair"):
+        call_main("generate", str(spec), str(out), "--mock", str(mock), "--yes", "--max-attempts", "0")
+    assert not out.exists()
 
 
 def test_gmd_generate_reports_a_bad_spec_without_a_traceback(tmp_path):

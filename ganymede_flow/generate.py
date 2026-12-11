@@ -661,6 +661,38 @@ def _plan_adding(spec: Spec, target: Path, layout: Layout, skeleton: dict) -> di
     return {"ganymede.toml": manifest_file.read_text(encoding="utf-8")}
 
 
+def _prepare(spec: Spec, target: Path, add: bool):
+    """Everything checked before any model is asked: where the files go, and that the spec's tools and authority
+    check. Returns (layout, skeleton, context)."""
+    layout = layout_for_adding(spec) if add else NEW_PROJECT
+    skeleton = render_skeleton(spec, layout)
+    context = None
+    if add:
+        context = _plan_adding(spec, target, layout, skeleton)
+    elif target.exists() and (not target.is_dir() or any(target.iterdir())):
+        raise GenerateError(f"{target} already exists and is not empty (to add the spec's flows to an existing "
+                            f"project, pass --add)")
+    check_skeleton(spec, skeleton, layout, context)
+    return layout, skeleton, context
+
+
+def brief(spec: Spec, target, *, add: bool = False) -> str:
+    """What the model would be given for `spec`: the spec as text, the fixed tools.gmd and the language guide,
+    plus the shape of the answers a `--mock` script gives. Runs the same checks as `generate` before any model is
+    asked, and calls no model. Lets another model (or a person) write the script for `gmd generate --mock`."""
+    layout, skeleton, _ = _prepare(spec, Path(target), add)
+    tools_text = skeleton.get(layout.tools, "(none: the spec declares no tools and no authority)")
+    return (f"# The spec\n\n{spec.brief()}\n# tools.gmd (fixed, written by gmd generate; imported for you)\n\n"
+            f"{tools_text.rstrip()}\n\n# The language guide\n\n{GUIDE}\n"
+            "# Answers in a --mock script\n\n"
+            'A script for `gmd generate --mock FILE` is a JSON object with these keys, each a list of answers used in '
+            'order:\n'
+            '  "plan_project": [{"summary": Text, "items": [{"kind": "type|agent|flow|test|note", "name": Text, '
+            '"summary": Text}]}]\n'
+            '  "write_draft":  [{"source": "<all of src/main.gmd>", "mock_json": "<all of mock.json, as JSON text>"}]\n'
+            '  "repair_draft": [... the same shape as write_draft, one per repair ...]\n')
+
+
 def generate(spec: Spec, target, *, approve: Callable[[dict], bool], mock=None, api_key: Optional[str] = None,
              provider=None, attempts: int = DEFAULT_ATTEMPTS, say: Callable[[str], None] = lambda _s: None,
              add: bool = False) -> Generated:
@@ -679,15 +711,7 @@ def generate(spec: Spec, target, *, approve: Callable[[dict], bool], mock=None, 
     if not 0 <= attempts <= MAX_ATTEMPTS:
         raise GenerateError(f"attempts must be between 0 and {MAX_ATTEMPTS}")
     target = Path(target)
-    layout = layout_for_adding(spec) if add else NEW_PROJECT
-    skeleton = render_skeleton(spec, layout)
-    context = None
-    if add:
-        context = _plan_adding(spec, target, layout, skeleton)
-    elif target.exists() and (not target.is_dir() or any(target.iterdir())):
-        raise GenerateError(f"{target} already exists and is not empty (to add the spec's flows to an existing "
-                            f"project, pass --add)")
-    check_skeleton(spec, skeleton, layout, context)
+    layout, skeleton, context = _prepare(spec, target, add)
     if mock is not None and provider is None:
         script = mock if isinstance(mock, dict) else json.loads(Path(mock).read_text(encoding="utf-8"))
         provider = MockProvider(script)          # one script for the whole generation, consumed across its runs
