@@ -36,8 +36,8 @@ The run ends with a ticket, and the fake server prints each request it got, incl
 
 - an agent that returns `Text` gets `[fake llama] you said: ...`;
 - an agent that returns a typed value gets the simplest JSON that fits its type: the first choice of each union,
-  the lowest number allowed, one item in each list. A `Text matching "..."` it cannot match fails, as a weak model
-  would;
+  the lowest number allowed, one item in each list. A `Text matching "..."` gets `fake answer` too, because the
+  server never runs a pattern sent to it, so the run fails there unless that text matches, as with a weak model;
 - an agent with tools is asked to call its first tool once, then answers;
 - a watched run (`gmd serve`, events) gets its answer as a stream, as from Ollama.
 

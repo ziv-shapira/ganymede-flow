@@ -61,11 +61,10 @@ def sample(schema: dict):
 
 
 def _text(schema: dict) -> str:
+    # A `pattern` is ignored: running a regex that came in a request could hang the server (ReDoS), so a
+    # `Text matching "..."` gets this text too, and the run fails on it unless it happens to match.
     low, high = schema.get("minLength", 0), schema.get("maxLength")
-    candidates = ["fake answer", "fake", "a", "0", "A1", "x@example.com", ""]
-    if "pattern" in schema:               # no general way to write a match: try a few, the run fails if none fits
-        candidates = [c for c in candidates if re.search(schema["pattern"], c)] or ["fake answer"]
-    text = candidates[0]
+    text = "fake answer"
     if len(text) < low:
         text += "x" * (low - len(text))
     return text[:high] if high is not None else text

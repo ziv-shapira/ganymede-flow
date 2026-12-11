@@ -69,7 +69,7 @@ def test_the_local_models_example_gets_a_typed_ticket(tmp_path, monkeypatch):
 @pytest.mark.parametrize("schema, ok", [
     ({"type": "string", "maxLength": 3}, lambda v: v == "fak"),
     ({"type": "string", "minLength": 20}, lambda v: len(v) == 20),
-    ({"type": "string", "pattern": "^[0-9]$"}, lambda v: v == "0"),
+    ({"type": "string", "pattern": "^(a+)+$"}, lambda v: v == "fake answer"),   # never run: it came in a request
     ({"type": "integer", "minimum": 3, "maximum": 9}, lambda v: v == 3),
     ({"type": "array", "items": {"type": "boolean"}, "minItems": 2}, lambda v: v == [False, False]),
     ({"type": "array", "items": {"type": "integer"}, "maxItems": 0}, lambda v: v == []),
