@@ -438,6 +438,14 @@ def test_eval_refuses_what_cannot_work():
             p.eval("triage", CASES, score="exact", budget="$1")
 
 
+def test_eval_cases_given_as_a_list_are_dicts_numbered_from_1():
+    with api.Project(project(EVAL), mock=SCRIPT, journal=":memory:") as p:
+        assert [c.index for c in p.eval("triage", CASES, score="exact").cases] == [1, 2, 3]   # as lines of a file
+        for cases in ([], [CASES[0], "not a case"], ["not a case", CASES[0]]):
+            with pytest.raises(api.GanymedeUsageError, match="non-empty list of dicts"):
+                p.eval("triage", cases, score="exact")
+
+
 def test_eval_budget_against_the_worst_case():
     d = project(EVAL)
     (d / "ganymede.toml").write_text('[project]\nname = "t"\n[models]\ndefault = "m1"\n'

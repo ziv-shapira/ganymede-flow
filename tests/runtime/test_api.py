@@ -74,6 +74,15 @@ def test_a_run_pauses_for_a_person_and_resumes_with_an_answer():
         assert (root / ".ganymede" / "journal.db").exists()                             # the project's own journal
 
 
+def test_get_says_what_a_suspended_run_waits_for():
+    with project() as root, ganymede_flow.load(root, mock=scaffold.MOCK, journal=":memory:") as app:
+        r = app.run("triage", "x")
+        waiting = app.get(r.run_id)
+        assert waiting.suspended and waiting.awaiting == r.awaiting and waiting.awaiting["step"] == "1"
+        app.resume(r.run_id, approve=True)
+        assert app.get(r.run_id).awaiting is None                         # nothing to wait for once it is done
+
+
 def test_rejecting_ends_the_run():
     with project() as root, ganymede_flow.load(root, mock=scaffold.MOCK, journal=":memory:") as app:
         r = app.resume(app.run("triage", "x").run_id, approve=False, by="ops-team")
@@ -160,6 +169,14 @@ def test_a_file_that_does_not_parse_is_reported_by_check_and_on_run():
                 assert "E000" in str(raises(api.GanymedeCheckError, lambda: app.run("triage", "x")))
         finally:
             api.parse = original
+
+
+def test_a_flow_defined_in_two_files_needs_file():
+    with project(files={"src/other.gmd": "flow triage ..."}) as root, \
+            ganymede_flow.load(root, mock=ROUTINE, journal=":memory:") as app:      # parsing is patched: same flows
+        e = raises(api.GanymedeUsageError, lambda: app.run("triage", "x"))
+        assert "more than one file" in str(e) and "main.gmd" in str(e) and "other.gmd" in str(e)
+        assert app.run("triage", "x", file="src/other.gmd").result == "Hello there"
 
 
 def test_no_model_access_and_missing_prices_are_usage_errors():
