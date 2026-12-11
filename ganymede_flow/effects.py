@@ -348,12 +348,16 @@ class LiveEffects(Effects):
                     value = self.types.validate(agent.ret, _extract_json(turn.text))
                     break
                 except (ValidationError, ValueError) as e:
+                    problem = str(e)
+                    if getattr(turn, "stop_reason", None) == "max_tokens":   # what failed is that it never ended
+                        problem = (f"it was cut off at max_tokens ({max_tokens}) before it ended; "
+                                   f"give a shorter answer")
                     retries += 1
                     if retries > max_retries:
-                        raise ValidationFailure(agent.name, str(e), turn.text) from None
+                        raise ValidationFailure(agent.name, problem, turn.text) from None
                     messages.append({"role": "assistant", "content": turn.text or "(empty)"})
                     messages.append({"role": "user", "content":
-                                     f"That reply was invalid: {e}. Reply again with ONLY a JSON value "
+                                     f"That reply was invalid: {problem}. Reply again with ONLY a JSON value "
                                      f"matching the schema, with no prose and no code fences."})
                     if rec:
                         rec.save_checkpoint(messages, rounds, spent())

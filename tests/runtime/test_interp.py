@@ -118,6 +118,44 @@ def test_validation_failure_after_retries_exhausted():
     assert e.agent == "coder"
 
 
+class CutOff(MockProvider):
+    """A model that stops at max_tokens on any reply that never closes: the provider reports why it stopped."""
+
+    def complete(self, **kw):
+        turn = super().complete(**kw)
+        if turn.text.startswith("{") and not turn.text.endswith("}"):
+            turn.stop_reason = "max_tokens"
+        return turn
+
+
+def run_cut_off(script, **kw):
+    chk = Checker(N.Program(prelude() + [flow(FULL, good_body())]))
+    assert not [d for d in chk.run() if d.is_error]
+    prov = CutOff(script)
+    fx = LiveEffects(chk, prov, Tracer(enabled=False), interactive=False, **kw)
+    return (lambda: Interpreter(chk, fx, Tracer(enabled=False)).run_flow(chk.callables["build"], {"task": "t"})), prov
+
+
+def test_a_reply_cut_off_at_max_tokens_is_fed_back_as_cut_off():
+    go, prov = run_cut_off(dict(OK_SCRIPT, coder=['{"patch": "xxxxxxxx', {"patch": "ok"}]))
+    assert go() == {"patch": "ok"}
+    feedback = [c for c in prov.calls if c["label"] == "coder"][1]["messages"][-1]["content"]
+    assert "cut off at max_tokens (4096)" in feedback and "Expecting value" not in feedback
+
+
+def test_a_reply_cut_off_every_time_fails_saying_so():
+    go, _ = run_cut_off(dict(OK_SCRIPT, coder=['{"patch": "xxxxxxxx']), max_tokens=800, max_retries=1)
+    e = raises(ValidationFailure, go)
+    assert "cut off at max_tokens (800)" in str(e) and e.output == '{"patch": "xxxxxxxx'
+
+
+def test_a_reply_that_ended_keeps_its_own_error():
+    go, prov = run_cut_off(dict(OK_SCRIPT, coder=['{"patch": 1}', {"patch": "ok"}]))   # complete, wrong type
+    assert go() == {"patch": "ok"}
+    feedback = [c for c in prov.calls if c["label"] == "coder"][1]["messages"][-1]["content"]
+    assert "cut off" not in feedback and "invalid" in feedback
+
+
 def test_wrong_shape_is_rejected_then_fenced_json_accepted():
     script = dict(OK_SCRIPT, coder=[{"wrong": 1}, "```json\n{\"patch\": \"x\"}\n```"])
     result, _ = run(prelude() + [flow(FULL, good_body())], script)

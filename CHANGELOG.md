@@ -13,6 +13,13 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## unreleased
+
+- **An answer cut off at `max_tokens` now says so.** When a model ran out of output tokens before finishing a
+  typed answer, the retry told it, and then the run's error told you, only "Expecting value: line 1 column 1
+  (char 0)". Both now say the answer was cut off at `max_tokens` and give the limit, so the model can answer
+  more briefly and you know to raise `max_tokens` (or ask for less) in the agent's `with`.
+
 ## 1.6.2 - 2026-12-11
 
 Still language version 1 and journal format 5. The Python API and the HTTP API are unchanged.
