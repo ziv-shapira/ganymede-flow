@@ -13,6 +13,13 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## unreleased
+
+- **Check an install with no model downloaded.** `examples/local-models/fake_ollama.py` stands in for Ollama on
+  its usual port and makes up answers: text, typed values that fit the agent's type, a tool call, and streamed
+  replies. Run `python fake_ollama.py`, then `gmd run` the example as with Ollama. It needs only Python, and it
+  checks your setup, not how well a model answers ([local-models](examples/local-models/README.md)).
+
 ## 1.6.0 - 2026-12-11
 
 Still language version 1 and journal format 5. The Python API and the HTTP API are unchanged. `gmd generate` and
