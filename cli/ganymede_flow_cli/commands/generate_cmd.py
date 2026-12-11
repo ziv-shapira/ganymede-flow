@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from .. import cli
-from ganymede_flow.generate import GenerateError, generate, load_spec
+from ganymede_flow.generate import GenerateError, brief, generate, load_spec
 
 
 def _show_plan(plan: dict) -> None:
@@ -36,6 +36,9 @@ def cmd_generate(args) -> int:
             target = Path(args.path or ".")
         else:
             target = Path(args.path) if args.path else Path(re.sub(r"[ ]+", "-", spec.name))
+        if args.brief:
+            print(brief(spec, target, add=args.add), end="")
+            return 0
         say = (lambda s: None) if args.quiet else (lambda s: print(f"… {s}", file=sys.stderr))
         done = generate(spec, target, approve=_approver(args.yes), mock=args.mock, attempts=args.max_attempts, say=say,
                         add=args.add)

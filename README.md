@@ -29,7 +29,8 @@ and research or reporting pipelines, where a wrong answer, a runaway bill or an 
 something real.
 
 **[Try it in your browser](https://ziv-shapira.github.io/ganymede-flow/)**, with nothing to install and no API
-key, or browse the [examples](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples).
+key, or browse the [examples](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples). Using Claude Code?
+[Get a working project in about a minute](#a-project-in-a-minute-with-claude-code) by answering a few questions.
 
 ![gmd check finds nothing wrong, gmd estimate shows the worst case is within the budget, gmd run stops to wait for approval, and gmd resume --approve finishes the run, replaying the step it had already done](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/demo.svg)
 
@@ -182,6 +183,25 @@ The journal is a SQLite file by default; for several servers, put it in [Postgre
 (`pip install "ganymede-flow[postgres]"`), or for a small one you can read as plain JSON, in [TinyDB](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/journal.md#where-the-journal-is-kept)
 (`pip install "ganymede-flow[tinydb]"`). To see runs in Jaeger, Tempo or another OpenTelemetry tool, set
 `OTEL_EXPORTER_OTLP_ENDPOINT` ([observability.md](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/observability.md)).
+
+### A project in a minute, with Claude Code
+
+Rather answer a few questions than write anything? In [Claude Code](https://claude.com/claude-code), install the
+plugin and start the guide:
+
+![In Claude Code, the ganymede-flow plugin is installed and /ganymede-flow:new-project asks what to build; it shows the spec and the plan, then gmd generate writes the project, and gmd check, test and run pass on it](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/plugin.svg)
+
+```
+/plugin install ganymede-flow --marketplace ziv-shapira/ganymede-flow
+/ganymede-flow:new-project
+```
+
+Claude asks what the project should do, what it may reach and when a person should step in. It shows you the
+spec and a plan, then writes the flows and tests. `gmd generate` checks them, runs the tests and checks the
+budget before anything is written. You end with a project that passes `gmd check` and `gmd test` and runs
+without an API key. Claude stands in for the model `gmd generate` would otherwise call, so no
+`ANTHROPIC_API_KEY` is needed to build it. In the recording, the conversation is shortened from a real session,
+and every `gmd` line is real output, made by `python docs/demo/record.py plugin`.
 
 ### Commands
 

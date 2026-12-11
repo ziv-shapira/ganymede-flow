@@ -1,0 +1,13 @@
+{
+  "name": "ganymede-flow",
+  "version": "0.1.0",
+  "description": "Build a working ganymede-flow project by answering a few questions: Claude writes the spec, the flows and the tests, and gmd checks and tests them before anything is written.",
+  "author": {
+    "name": "ganymede-flow contributors",
+    "url": "https://github.com/ziv-shapira/ganymede-flow"
+  },
+  "homepage": "https://github.com/ziv-shapira/ganymede-flow",
+  "repository": "https://github.com/ziv-shapira/ganymede-flow",
+  "license": "Apache-2.0",
+  "keywords": ["ganymede-flow", "workflows", "agents", "durable-execution"]
+}

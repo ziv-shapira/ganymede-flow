@@ -1,0 +1,13 @@
+[project]
+name = "support-desk"
+purpose = "Sort customer emails and draft replies; a person approves replies to angry ones."
+
+[budget]
+calls = 10
+time = "10min"
+
+[[flow]]
+name = "answer"
+params = "email: Text"
+returns = "Text"
+steps = "Sort the email, draft a reply, and wait for approval if the customer is angry."

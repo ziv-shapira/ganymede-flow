@@ -1,0 +1,14 @@
+{
+  "name": "ganymede-flow",
+  "owner": {
+    "name": "ganymede-flow contributors"
+  },
+  "description": "Claude Code plugins for ganymede-flow: typed agent workflows you can put into production.",
+  "plugins": [
+    {
+      "name": "ganymede-flow",
+      "source": "./plugins/ganymede-flow",
+      "description": "Build a working ganymede-flow project by answering a few questions: Claude writes the spec, the flows and the tests, and gmd checks and tests them before anything is written."
+    }
+  ]
+}

@@ -264,6 +264,9 @@ def build_parser() -> argparse.ArgumentParser:
     gn.add_argument("--max-attempts", type=int, default=4, metavar="N",
                     help="how many times the model may repair a draft that does not check (default 4)")
     gn.add_argument("--quiet", action="store_true", help="do not print progress")
+    gn.add_argument("--brief", action="store_true",
+                    help="print what the model would be given (the spec, tools.gmd, the language guide and the "
+                         "shape of a --mock script) and stop; calls no model and writes nothing")
     gn.set_defaults(fn=generate_cmd.cmd_generate)
 
     d = sub.add_parser("doctor", help="check your setup and say how to fix what is missing")
