@@ -63,7 +63,7 @@ Paid add-ons for teams that run flows for a business, all in a separate package:
 
 - an approval inbox with Slack, Teams and email, approver roles, and SSO;
 - audit-log export shaped for SOC 2 and for the EU AI Act's human-oversight requirements;
-- a Postgres journal for high availability;
+- managed operations around the open PostgreSQL journal (backups, upgrades, monitoring), which itself stays free;
 - a cost dashboard across runs and flows.
 
 ### 4. Hosted runtime (highest ceiling, most work)
