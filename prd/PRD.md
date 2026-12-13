@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | **Status** | Living document — source of truth for *what* ganymede-flow is and *why* |
-| **Current release** | 1.6.3 (2026-12-11) |
+| **Current release** | 1.6.4 (2026-12-13) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
-| **Last updated** | 2026-12-10 |
+| **Last updated** | 2026-12-13 |
 
 ## How to use this document
 
@@ -95,6 +95,8 @@ the tool*, not left to discipline:
 - NG3. A hardened sandbox for **malicious** code. The Python sandbox stops honest code from overreaching;
   untrusted code must run in a container or VM (see [security.md](../docs/security.md)).
 - NG4. A hosted service, TLS termination, rate limiting or CORS in `gmd serve`; put a reverse proxy in front.
+  A commercial hosted service, if one is ever offered, is a separate product: the open packages keep every
+  feature they have and never depend on it (see [MONETIZATION.md](MONETIZATION.md)).
 - NG5. Agents implemented in host code (`agent … = python "m:f"`) in language 1 (reserved, E067).
 
 ## 5. Requirements
@@ -1046,3 +1048,5 @@ Taken while building:
 | 2026-12-11 | Released 1.6.2: the guided playground and example links of R-TRY-2 and the README order of R-TRY-3 marked Shipped 1.6.2; current release updated. |
 | 2026-12-11 | Changed R-AGT-1: an answer cut off at `max_tokens` is reported as cut off (to the model and in the run's error), found by testing the retry path with a real model. Built. |
 | 2026-12-11 | Released 1.6.3: the cut-off reporting of R-AGT-1 marked Shipped 1.6.3; current release updated. |
+| 2026-12-13 | Changed NG4: a commercial hosted service, if one is ever offered, is a separate product that the open packages never depend on; added [MONETIZATION.md](MONETIZATION.md) as a proposed strategy. |
+| 2026-12-13 | Released 1.6.4: no requirement changes; current release updated. |
