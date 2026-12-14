@@ -270,7 +270,7 @@ The body of `POST /runs`, `approve`, `resume`, hooks, and the top of `GET /runs/
   | `approval` | `human.approve` | the value to approve | `approve` |
   | `review` | `human.review` | the value to review | `approve` |
   | `input` | `human.ask` | the question | `answer`; `schema` is the JSON Schema of the answer |
-  | `event` | `event.wait` | `{"event": "<name>"}` | `events/<name>`, or the time running out |
+  | `event` | `event.wait` | `{"event": "<name>"}`, with `"show"` when the wait shows a value (`event.wait("paid", 24h, url)`) | `events/<name>`, or the time running out |
   | `time` | `time.sleep` | `null` | nothing: the server wakes it |
 
   For `event` and `time`, `until` is when the wait ends (ISO 8601). The server resumes such a run by itself

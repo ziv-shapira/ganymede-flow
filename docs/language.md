@@ -599,7 +599,7 @@ hides the old one from there on (shadowing).
 | `par for x in xs max N { e }` | a list of the type of `e`: `e` once per item of the list `xs`, in parallel, in the list's order. `max N` is required (E020). See [Run-time behaviour](#run-time-behaviour). |
 | `human.review(value)` | `approved \| edited(T) \| rejected(Text)`, where `T` is the type of `value` |
 | `human.ask("question")` | the type of where the answer goes: `let n: Int in 1..9 = human.ask("How many?")` |
-| `event.wait("name", 48h)` | `received(T) \| timed_out`, where `T` is the declared type of event `name` |
+| `event.wait("name", 48h)`, `event.wait("name", 48h, shown)` | `received(T) \| timed_out`, where `T` is the declared type of event `name` |
 | `time.sleep(1h)` | `Unit` |
 | `run.id()` | `Text`: the id of this run. See [Waiting](#waiting-for-people-events-and-time). |
 
@@ -1001,6 +1001,19 @@ flow order(item: Text) -> Text {
   with `event` (see [the HTTP API](http-api.md#hooks-that-send-an-event)). An event
   sent before the run reaches its wait is kept, and the wait takes it at once. Each wait takes one event: the
   oldest one not taken yet.
+- **`event.wait("name", timeout, shown)`** also shows a value while the run waits: a BUY link, a job's page,
+  anything whoever started the run must hand on before the event can come. `shown` may be of any type. A
+  waiting run gives it as `awaiting.asking.show` (`{"event": "paid", "show": "https://..."}`) in
+  `GET /runs/RUN` and `app.get(run_id)`, and `gmd run` prints it. It is worked out once, when
+  the run reaches the wait, and again the same way when it resumes.
+
+  ```
+  let url = checkout_link(item, run.id())
+  match await event.wait("paid", 24h, url) {
+    received(p) => return "paid " + text.of(p.amount_total)
+    timed_out   => fail "not paid within a day"
+  }
+  ```
 - **`run.id()`** is the id of this run as `Text`, the same in every sub-flow and after every resume. Pass it to
   the tool that starts something outside (a checkout, a job), so the outside system can send it back and an
   event hook can find the run with `run_field`: for a Stripe checkout, as `client_reference_id`. It takes no

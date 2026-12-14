@@ -118,7 +118,7 @@ A `Diagnostic` from `check()` has these public fields:
 | `status` | `done`, `suspended`, `failed`, `error`, `interrupted` or `cancelled`. |
 | `result` | The flow's return value as plain Python data (dicts, lists, strings, numbers) when `done`, else `None`. |
 | `message` | Why the run stopped, when it did not finish. |
-| `awaiting` | While `suspended`, what the run waits for: `{"step", "kind", "asking"}`, plus `"until"` (Unix time) for a timed wait. `kind` is `approval` or `review` (`asking`: the value to decide on; answer with `resume(approve=...)`), `input` (`asking`: the `human.ask` question; answer with `resume(answer=...)`), `event` (`asking`: `{"event": name}`; send it with `signal`) or `time` (`time.sleep`; `resume` once `until` has passed). |
+| `awaiting` | While `suspended`, what the run waits for: `{"step", "kind", "asking"}`, plus `"until"` (Unix time) for a timed wait. `kind` is `approval` or `review` (`asking`: the value to decide on; answer with `resume(approve=...)`), `input` (`asking`: the `human.ask` question; answer with `resume(answer=...)`), `event` (`asking`: `{"event": name}`, with `"show"` when the wait shows a value; send it with `signal`) or `time` (`time.sleep`; `resume` once `until` has passed). |
 | `replayed` | How many steps were answered from the journal instead of being run again. |
 | `done`, `suspended` | Shortcuts for the two statuses you usually branch on. |
 | `value()` | The result, or raises `RunFailed` if the run did not finish. |
