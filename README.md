@@ -287,7 +287,8 @@ test "urgent tickets wait for approval" {
 }
 ```
 
-`gmd test` runs them all, with no API key, and exits 1 if one fails.
+`gmd test` runs them all, with no API key, and exits 1 if one fails. It also lists any `match` arm no test
+reaches, such as a `rejected` review nobody tried.
 
 An eval measures how well a flow does with the real model. Each line of the cases file is a JSON object whose
 keys name the flow's parameters; the scorer is a flow returning `Float` in 0.0..1.0 that gets the case's

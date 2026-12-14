@@ -11,7 +11,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
@@ -170,24 +170,34 @@ class TestEffects(LiveEffects):
 
 
 class TestInterpreter(Interpreter):
-    """Counts the flows a test calls, for `calls(flow)`."""
+    """Counts the flows a test calls, for `calls(flow)`, and adds each `match` arm it runs to `reached` (a set
+    shared by the tests of a file, for `arm_coverage`), if it is given one."""
     __test__ = False
+    reached: Optional[set] = None
 
     def run_flow(self, flow, args: dict) -> Any:
         if self.chk.callables.get(flow.name) is flow:
             self.fx.hit(flow.name)
         return super().run_flow(flow, args)
 
+    def arm_taken(self, arm: N.Arm) -> None:
+        if self.reached is not None:
+            with self.fx._count_lock:              # `par` branches run at the same time
+                self.reached.add(id(arm))
+
 
 def run_test(chk, test: N.TestDecl, *, file: str = "", tracer: Optional[Tracer] = None,
              prices: Optional[dict] = None, host: Optional[HostSettings] = None, base_dirs=(),
-             capabilities: Optional[dict] = None, max_parallel: Optional[int] = None) -> TestResult:
+             capabilities: Optional[dict] = None, max_parallel: Optional[int] = None,
+             reached: Optional[set] = None) -> TestResult:
     """Run one test of a checked program. Never raises for what the test or the flows do: that is its result.
-    `host` says how `real` tools run (None: in this process); `base_dirs` is where their code is found."""
+    `host` says how `real` tools run (None: in this process); `base_dirs` is where their code is found.
+    `reached`, if given, gets the `match` arms the test runs (see `arm_coverage`)."""
     tracer = tracer or Tracer(enabled=False)
     fx = TestEffects(chk, test, tracer, prices=prices, host=make_bridge(host, base_dirs), base_dirs=base_dirs,
                      capabilities=capabilities)
     interp = TestInterpreter(chk, fx, tracer, **({"max_parallel": max_parallel} if max_parallel else {}))
+    interp.reached = reached
     fx.interp = interp
     t0 = time.monotonic()
 
@@ -411,9 +421,58 @@ def tests_of(unit, name: Optional[str] = None) -> list:
             and (name is None or name.lower() in d.name.lower())]
 
 
+@dataclass
+class MissedArm:
+    file: str                         # as `unit.display` shows it
+    line: int
+    pattern: str                      # the arm's variant or type name, or `_`
+
+
+@dataclass
+class ArmCoverage:
+    """How many of the `match` arms a file declares (in its flows and helpers, not in its tests or in the files it
+    imports) its tests ran, and which they did not."""
+    total: int
+    missed: list                      # list[MissedArm], in the file's order
+
+    @property
+    def reached(self) -> int:
+        return self.total - len(self.missed)
+
+
+def _arms(node, seen: set):
+    """Every `match` arm under an AST node, in source order."""
+    if id(node) in seen:
+        return
+    seen.add(id(node))
+    if isinstance(node, (list, tuple)):
+        for x in node:
+            yield from _arms(x, seen)
+    elif is_dataclass(node) and not isinstance(node, type):
+        if isinstance(node, N.Match):
+            for arm in node.arms:
+                yield arm
+                yield from _arms(arm.body, seen)
+            yield from _arms(node.subject, seen)
+            return
+        for f in fields(node):
+            yield from _arms(getattr(node, f.name), seen)
+
+
+def arm_coverage(unit, reached: set) -> ArmCoverage:
+    """The arms of the file's own `match` statements that `reached` (filled by `run_unit(..., reached=...)`) does
+    not hold. A `match` in a `test` or a mock is the test's own code and is not counted."""
+    seen: set = set()
+    arms = [a for d in unit.program.decls if unit.owns(d) and not isinstance(d, N.TestDecl)
+            for a in _arms(d, seen)]
+    missed = [MissedArm(unit.display(a.pos.file), a.pos.line, a.pattern) for a in arms if id(a) not in reached]
+    return ArmCoverage(len(arms), missed)
+
+
 def run_unit(unit, *, name: Optional[str] = None, file: str = "", on_result: Optional[Callable] = None,
              **options) -> list:
-    """Run every test a checked file declares (see `tests_of`); `on_result(result)` is called after each."""
+    """Run every test a checked file declares (see `tests_of`); `on_result(result)` is called after each.
+    `reached=set()` collects the `match` arms the tests run, for `arm_coverage`."""
     out = []
     for t in tests_of(unit, name):
         r = run_test(unit.chk, t, file=file, **options)

@@ -20,7 +20,7 @@ from ganymede_flow.errors import ProviderError  # noqa: E402
 from ganymede_flow.modules import compile_text  # noqa: E402
 from ganymede_flow.parser import GanymedeSyntaxError, parse  # noqa: E402
 from ganymede_flow.providers import MockProvider  # noqa: E402
-from ganymede_flow.testing import run_unit  # noqa: E402
+from ganymede_flow.testing import arm_coverage, run_unit  # noqa: E402
 from ganymede_flow_cli import cli  # noqa: E402
 
 SRC = """
@@ -333,6 +333,55 @@ def test_gmd_test_passes_and_fails():
     assert code == 1 and "✗ fails" in out and "✓" not in out and "left side is 3" in out
     code, out, _ = gmd("test", d / "main.gmd", "-k", "urgent")
     assert code == 0 and "fails" not in out
+
+
+REVIEW_APPROVED = """test "approved" {
+  mock classify(m) = { category: billing, urgency: routine, summary: "s" }
+  mock draft_reply(t, m) = "d"
+  mock human.review(v) = approved
+  match try edit("x") {
+    ok(v) => expect v == "d"
+    _ => expect false
+  }
+}
+"""
+
+
+def test_arm_coverage_lists_the_arms_no_test_runs():
+    unit = compile_text(SRC + REVIEW_APPROVED)
+    reached: set = set()
+    run_unit(unit, reached=reached)
+    cov = arm_coverage(unit, reached)
+    missed = [(m.line, m.pattern) for m in cov.missed]
+    # `edit` has three arms and `order` two; the test's own `match` is not counted
+    assert cov.total == 5 and cov.reached == 1
+    assert [p for _, p in missed] == ["edited", "rejected", "received", "timed_out"]
+    lines = SRC.splitlines()
+    assert all(lines[line - 1].strip().startswith(p) for line, p in missed)
+
+
+def test_gmd_test_shows_match_arm_coverage():
+    d = project(REVIEW_APPROVED)
+    code, out, _ = gmd("test", d / "main.gmd")
+    assert code == 0 and "match arms: 1 of 5 reached; no test reaches" in out
+    assert "main.gmd:" in out and "  edited" in out and "  timed_out" in out
+    code, out, _ = gmd("test", d / "main.gmd", "--quiet")
+    assert code == 0 and "1 of 5 reached" in out
+    code, out, _ = gmd("test", d / "main.gmd", "-k", "approved")
+    assert code == 0 and "match arms" not in out
+
+
+def test_gmd_test_says_when_every_arm_is_reached():
+    src = ('type Size = big | small\n'
+           'flow f(s: Size) -> Text {\n  match s {\n    big => return "B"\n    small => return "S"\n  }\n}\n'
+           'test "both" {\n  expect f(big) == "B"\n  expect f(small) == "S"\n}\n')
+    d = Path(tempfile.mkdtemp())
+    (d / "main.gmd").write_text(src, encoding="utf-8")
+    code, out, _ = gmd("test", d / "main.gmd")
+    assert code == 0, out
+    assert "match arms: all 2 reached" in out
+    code, out, _ = gmd("test", d / "main.gmd", "--quiet")
+    assert "match arms" not in out
 
 
 def test_gmd_test_with_no_tests_and_broken_files():

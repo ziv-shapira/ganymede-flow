@@ -52,8 +52,20 @@ def _test_options(manifest, path: Path) -> dict:
             "max_parallel": manifest.run_limits.get("max_parallel") if manifest else None}
 
 
+def _show_arms(cov, quiet: bool) -> None:
+    """Which `match` arms of the file its tests never ran. Advice only: it does not change the exit code."""
+    if not cov.total or (quiet and not cov.missed):
+        return
+    if not cov.missed:
+        print(f"  match arms: all {cov.total} reached")
+        return
+    print(f"  match arms: {cov.reached} of {cov.total} reached; no test reaches")
+    for m in cov.missed:
+        print(f"      {m.file}:{m.line}  {m.pattern}")
+
+
 def cmd_test(args) -> int:
-    from ganymede_flow.testing import run_unit, tests_of
+    from ganymede_flow.testing import arm_coverage, run_unit, tests_of
     named = bool(args.files)
     files = [Path(f) for f in args.files]
     if not files:
@@ -85,9 +97,12 @@ def cmd_test(args) -> int:
         if not tests_of(unit, args.k):
             continue
         print(f"── {path}")
-        for r in run_unit(unit, name=args.k, file=str(path), on_result=show,
+        reached: set = set()
+        for r in run_unit(unit, name=args.k, file=str(path), on_result=show, reached=reached,
                           **_test_options(cli._manifest(path.resolve().parent), path)):
             passed, failed = passed + r.passed, failed + (not r.passed)
+        if not args.k:                                  # some of the tests would say little about the arms
+            _show_arms(arm_coverage(unit, reached), args.quiet)
     if passed + failed == 0 and not broken:
         print("no tests found" + (f" matching `{args.k}`" if args.k else ""))
         return 0

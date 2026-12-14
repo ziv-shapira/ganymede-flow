@@ -1087,6 +1087,11 @@ test "urgent tickets wait for approval" {
   `within { calls: N }` is tested, and `cost` and `tokens` budgets are not.
 - **A test fails** when an `expect` is false, when a failure nothing catches ends it (a `fail`, a rejection, a
   budget breach), or when a mock's answer does not fit. Otherwise it passes.
+- **Match arm coverage.** After a file's tests, `gmd test` says how many arms of the file's own `match`
+  statements the tests ran (`match arms: 3 of 5 reached`) and lists each one none of them reached, by file,
+  line and name. A `match` in a test or a mock, or in an imported file, is not counted. It is advice: the exit
+  code does not change. `--quiet` shows it only when an arm is missed, and `-k` hides it, since only some tests
+  ran.
 - A mock or `real` line the test never reaches is W007. A bad target is E092: a flow (flows run), something
   not declared, a built-in like `text.of`, an agent marked `real`, or a name mocked or marked twice.
 
