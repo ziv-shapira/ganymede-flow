@@ -13,6 +13,15 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## unreleased
+
+Still language version 1 and journal format 5. The Python API and the HTTP API are unchanged.
+
+- **`run.id()` gives a flow its run's id.** Pass it to the tool that starts a checkout or a job, and the
+  outside system can send it back: an event hook with `run_field` then wakes that run. For a Stripe checkout,
+  set it as `client_reference_id` and point the hook at `data.object.client_reference_id`. It is the same in
+  sub-flows and after a resume, and `"run_test"` in a `gmd test`.
+
 ## 1.6.6 - 2026-12-14
 
 Still language version 1 and journal format 5. The Python API and the HTTP API are unchanged.
