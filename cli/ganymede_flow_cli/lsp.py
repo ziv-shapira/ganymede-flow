@@ -36,7 +36,7 @@ KEYWORDS = ["import", "as", "type", "caps", "tool", "agent", "flow", "needs", "u
             "and", "or", "not", "try", "with", "break", "matching", "min", "memory", "per", "thread", "event", "state", "approval",
             "test", "mock", "real", "expect"]
 BUILTINS = ["human.approve", "human.review", "human.ask", "event.wait", "time.sleep",
-            "list.len", "list.append", "list.contains", "text.of", "calls", *sorted(HELPERS)]
+            "list.len", "list.append", "list.contains", "text.of", "run.id", "calls", *sorted(HELPERS)]
 BUILTIN_DOCS = {
     "human.approve": "```flow\nhuman.approve(value)\n```\nPauses the run until a person approves or rejects. "
                      "With nobody at a console the run suspends; answer with `gmd resume RUN --approve` or "
@@ -55,6 +55,9 @@ BUILTIN_DOCS = {
                   "`gmd signal RUN name VALUE` or `POST /runs/RUN/events/name`.",
     "time.sleep": "```flow\nawait time.sleep(30min)\n```\nPauses the run for a while (units s, min, h, d). "
                   "`gmd serve` wakes it; elsewhere, `gmd resume RUN` once the time is up.",
+    "run.id": "```flow\nrun.id() -> Text\n```\nThe id of this run, the same across its sub-flows and resumes. Pass it "
+              "to a tool that hands it to an outside system (a payment's metadata, a job's labels), so a webhook "
+              "can send an event back to this run. In a `test` it is `\"run_test\"`.",
     "calls": "```flow\ncalls(name) -> Int\n```\nIn a `test` only: how many times the test has called `name` so far "
              "(an agent, tool, flow, `human.approve`, `human.review`, `human.ask`, `event.wait` or `time.sleep`). "
              "`expect calls(refund) == 0`.",
