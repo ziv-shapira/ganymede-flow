@@ -9,7 +9,7 @@ If you are writing or editing `.gmd` files: read the agent guide first, write a 
 - [Writing .gmd with a coding agent](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/writing-gmd.md): the check-and-fix loop, a complete example, common mistakes by diagnostic code, and a block to paste into CLAUDE.md or AGENTS.md
 - [Language reference](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/language.md): syntax, types, capabilities, budgets, imports, tests, and every diagnostic code
 - [README](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/README.md): what it is, installation, the commands, and how it compares with LangGraph, Temporal, BAML and plain Python
-- [Examples](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples): complete projects with tests (PR reviewer, research brief, refund desk with approvals, invoice intake that waits for payment)
+- [Examples](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples): complete projects with tests (PR reviewer, research brief, refund desk with approvals, invoice intake that waits for payment, a Stripe checkout with a BUY link)
 - [Playground](https://ziv-shapira.github.io/ganymede-flow/): check, test and run examples in the browser, with no install and no API key
 
 ## Reference
