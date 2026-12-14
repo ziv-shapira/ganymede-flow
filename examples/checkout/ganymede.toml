@@ -1,0 +1,22 @@
+[project]
+name = "checkout"
+language = "1"
+
+[run]
+journal = ".ganymede/journal.db"
+
+[host]
+paths = ["."]                # tools are found as tools/shop.py
+env = ["STRIPE_SECRET_KEY", "CHECKOUT_SUCCESS_URL"]   # the only variables the tools may see
+
+# Stripe calls this hook when a checkout is paid. Point a Stripe webhook endpoint at
+# https://YOUR-HOST/hooks/stripe-paid, send it only `checkout.session.completed`, and put its signing secret
+# (whsec_...) in STRIPE_WEBHOOK_SECRET.
+[[serve.hooks]]
+name = "stripe-paid"
+event = "paid"
+flow = "buy"                                   # this secret can only wake runs of `buy`
+signature = "stripe"
+run_field = "data.object.client_reference_id"  # the run id checkout_link gave Stripe
+value_field = "data.object"                    # the Checkout Session is the event's value
+secret_env = "STRIPE_WEBHOOK_SECRET"

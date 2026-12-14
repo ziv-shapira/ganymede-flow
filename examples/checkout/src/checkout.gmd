@@ -1,0 +1,135 @@
+// Sell one product: make a Stripe Checkout link that carries this run's id, show the link while the run waits,
+// and finish when Stripe's webhook says the checkout was paid, for up to a day, without holding a process.
+//
+//   gmd run src/checkout.gmd buy teapot --mock mock.json        (prints the BUY link and suspends)
+//   gmd signal RUN_ID paid '{"id": "cs_test_1", "amount_total": 3400, "currency": "usd", "payment_status": "paid"}' --mock mock.json
+//   gmd test                                                      (no API key needed)
+
+type Offer = {
+  sku:          Text max 40,
+  name:         Text max 120,
+  amount_cents: Int in 1..10000000,
+  currency:     Text matching "^[a-z]{3}$" "An ISO 4217 code in lower case, as Stripe writes it."
+}
+
+// The part of Stripe's Checkout Session the flow reads. Stripe sends many more fields; they are ignored.
+type Session = {
+  id:             Text,
+  amount_total:   Int,
+  currency:       Text,
+  payment_status: paid | unpaid | no_payment_required
+}
+event paid: Session "Stripe's checkout.session.completed: the buyer finished the checkout."
+
+// Prices are looked up in code (tools/shop.py), never chosen by a model.
+tool quote(sku: Text) -> Offer "The product and its price."
+  needs [] idempotent = python "tools.shop:quote"
+
+// Called by the flow, not given to an agent, so no model can make payment links. It needs the network; the flow's
+// grant below lets it reach api.stripe.com and nothing else. `idempotent`: if a crash cuts the call short, the run
+// calls it again, and Stripe's idempotency key returns the same session.
+tool checkout_link(offer: Offer, run: Text) -> Text "A Stripe Checkout link for the offer."
+  needs [net] idempotent = python "tools.shop:checkout_link"
+
+agent thank_you(product: Text) -> Text
+  with { temperature: 0.3 }
+  { "Write one short, warm sentence thanking a customer who just bought: {product}. Say it ships within two days." }
+
+flow buy(sku: Text) -> Text
+  grants [net("api.stripe.com")]
+  within { calls: 3, time: 2min }
+{
+  let offer = quote(sku)
+  let url = checkout_link(offer, run.id())       // Stripe sends run.id() back as client_reference_id
+
+  // The run shows the link while it waits (`awaiting.asking.show` in GET /runs/RUN), so the page that started
+  // it can send the buyer there. Stripe's webhook (the `stripe-paid` hook in ganymede.toml) wakes it.
+  match await event.wait("paid", 24h, url) {
+    received(s) => {
+      match s.payment_status {
+        paid                => {}
+        no_payment_required => {}
+        unpaid              => fail "checkout " + s.id + " finished, but the payment has not cleared yet"
+      }
+      // Check what was paid against the price in code, not against anything the buyer's browser said.
+      if s.amount_total != offer.amount_cents or s.currency != offer.currency {
+        fail "checkout " + s.id + " paid " + text.of(s.amount_total) + " " + s.currency + " for a "
+          + text.of(offer.amount_cents) + " " + offer.currency + " order"
+      }
+      return thank_you(offer.name)
+    }
+    timed_out => fail offer.name + " was not paid within a day"
+  }
+}
+
+test "a paid checkout thanks the buyer" {
+  real quote
+  mock checkout_link(offer, run) = "https://checkout.example/pay/teapot"
+  mock event.wait(name) = received({ id: "cs_1", amount_total: 3400, currency: "usd", payment_status: paid })
+  mock thank_you(product) = "Thank you!"
+
+  expect buy("teapot") == "Thank you!"
+  expect calls(checkout_link) == 1
+}
+
+test "a checkout paid for the wrong amount fails, and nobody is thanked" {
+  real quote
+  mock checkout_link(offer, run) = "https://checkout.example/pay/teapot"
+  mock event.wait(name) = received({ id: "cs_2", amount_total: 100, currency: "usd", payment_status: paid })
+  mock thank_you(product) = "unused"
+
+  match try buy("teapot") {
+    ok(r)     => expect false
+    failed(e) => expect e.message == "checkout cs_2 paid 100 usd for a 3400 usd order"
+  }
+  expect calls(thank_you) == 0
+}
+
+test "a payment that has not cleared fails the run" {
+  real quote
+  mock checkout_link(offer, run) = "https://checkout.example/pay/teapot"
+  mock event.wait(name) = received({ id: "cs_3", amount_total: 3400, currency: "usd", payment_status: unpaid })
+  mock thank_you(product) = "unused"
+
+  match try buy("teapot") {
+    ok(r)     => expect false
+    failed(e) => expect e.message == "checkout cs_3 finished, but the payment has not cleared yet"
+  }
+}
+
+test "a checkout nobody pays within a day fails the run" {
+  real quote
+  mock checkout_link(offer, run) = "https://checkout.example/pay/teapot"
+  mock event.wait(name) = timed_out
+  mock thank_you(product) = "unused"
+
+  match try buy("teapot") {
+    ok(r)     => expect false
+    failed(e) => expect e.message == "Ceramic teapot was not paid within a day"
+  }
+}
+
+test "an unknown product makes no payment link" {
+  real quote
+  mock checkout_link(offer, run) = "unused"
+  mock event.wait(name) = timed_out
+  mock thank_you(product) = "unused"
+
+  match try buy("kettle") {
+    ok(r)     => expect false
+    failed(e) => expect e.kind == tool_error
+  }
+  expect calls(checkout_link) == 0
+}
+
+test "a checkout a coupon made free still has to match the price" {
+  real quote
+  mock checkout_link(offer, run) = "https://checkout.example/pay/teapot"
+  mock event.wait(name) = received({ id: "cs_4", amount_total: 0, currency: "usd", payment_status: no_payment_required })
+  mock thank_you(product) = "unused"
+
+  match try buy("teapot") {
+    ok(r)     => expect false
+    failed(e) => expect e.message == "checkout cs_4 paid 0 usd for a 3400 usd order"
+  }
+}
