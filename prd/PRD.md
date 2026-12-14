@@ -5,7 +5,7 @@
 | **Status** | Living document — source of truth for *what* ganymede-flow is and *why* |
 | **Current release** | 1.6.4 (2026-12-13) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
-| **Last updated** | 2026-12-13 |
+| **Last updated** | 2026-12-14 |
 
 ## How to use this document
 
@@ -412,6 +412,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~Streaming a run's events and the model's text~~ | Shipped 0.15.0 | Moved to §5 (R-AGT-16, R-RUN-17, R-CLI-12, R-SRV-15, R-PY-13); see the decisions below. |
 | ~~OpenTelemetry traces~~ | Shipped 0.15.0 | Moved to §5 (R-RUN-18); see the decisions below. |
 | ~~A journal in PostgreSQL~~ | Shipped 0.15.0 | Moved to §5 (R-RUN-16, R-CLI-12, R-PY-13); see the decisions below. No journal format change. |
+| P-13 Earning guarantees: a flow maturity score, quests and challenges | Proposed | See the sketch below. No language or journal change. |
 
 ### Proposal sketches
 
@@ -421,6 +422,69 @@ below. P-12 followed P-8 and is built too, and so are the smaller gaps listed af
 image and document inputs, streaming, OpenTelemetry, a PostgreSQL journal). A new sketch keeps the existing guarantees: the checker still
 proves capabilities only shrink, `gmd estimate` still shows a worst case, and a resumed run still replays rather
 than re-runs. Diagnostic codes in a sketch are placeholders until it is built.
+
+### P-13: Earning guarantees (sketch)
+
+**Problem.** A new author gets a flow that checks and runs in minutes (R-TRY-2, R-TRY-6), but nothing shows them
+how far it is from one they can put into production, or what to add next. The guarantees that set ganymede-flow
+apart (typed answers, least authority, a proven budget, a person's sign-off, tests and evals) are each documented,
+but an author only finds them by reading. The examples, like `examples/pr-review`, use most of them; a first
+project usually uses few.
+
+**Idea.** Make the guarantees the game. A flow "levels up" by becoming more provable, never by being run more.
+Gamification that works for developers looks like a Lighthouse score or test coverage: the number measures
+something real, and raising it makes the code better. Points, streaks and per-user levels do not, and are out.
+
+**1. A maturity ladder for each flow.** A report (placeholder: `gmd score [FILES]`, also shown by the playground
+and at the end of `/ganymede-flow:new-project`) lists each flow's rungs, computed only from what the checker,
+`gmd estimate`, `gmd test`, `gmd eval` and the journal already know:
+
+| Rung | Earned when | `examples/pr-review` today |
+|---|---|---|
+| Typed | every agent the flow reaches returns a type other than `Text`, or a `Text` with `max` | earned |
+| Bounded | the types its agents return carry limits (`max`, `min`, `in a..b`) | earned |
+| Least authority | every capability in `grants` is scoped (`shell("git")`, not `shell`) | earned |
+| Budgeted | the flow has `within { }` and `gmd estimate` proves the worst case fits | earned |
+| Signed off | every side-effecting tool and every returned verdict passes a `human.*` step or a tool `approval` | earned |
+| Tested | `test` declarations reach every arm of every `match` on a `human.*` outcome or `try` | earned: its two tests reach `approved`, `edited` and `rejected` |
+| Evaluated | a `gmd eval` case file and at least one scorer exist for the flow, with a saved baseline | not yet |
+| Proven in use | the journal holds at least N finished runs of the flow, with a failure share under X (`gmd runs --summary`) | not yet |
+
+A rung not earned names the one next step and a minimal example of it ("add a scorer: …"), in the same voice as
+the playground's next-step hints (R-TRY-2). A partly earned rung shows its fraction. The report exits 0 whatever
+the score: it is advice, never a gate (a team that wants a gate can script one). A badge for a README
+(`ganymede-flow: 6/8`) is printed on request.
+
+**2. Quests in the playground.** Each example gets a short series of quests with a win the checker decides, so
+no grader or judge model is needed, and it all runs in Pyodide with no server. For pr-review: narrow `shell` to
+`shell("git")`; make `gmd estimate` prove the run under 50 calls; reject a finding on line 0 by its type; write the
+missing test for a `match` arm; and a last one, a flow that cannot post a comment without a person approving it.
+Progress lives in the page's local storage and a quest has a link (`#quest/pr-review-3`).
+
+**3. Challenges (outside the packages).** A recurring public challenge: a fixed spec and a hidden eval set,
+ranked by eval score, then by worst-case cost from `gmd estimate`, then by the smallest authority granted. It
+teaches the product's values (correct, cheap, least privilege) and gives promotion one use case at a time
+([MONETIZATION.md](MONETIZATION.md)). It lives on the site or in GitHub Discussions, not in `gmd`.
+
+**Guarantees kept.** Nothing here changes the language, the checker's diagnostics, budgets or the journal. The
+score is computed locally from the project's files and journal; nothing is sent anywhere, and there is no
+telemetry. Nothing rewards spending: a rung never asks for more runs, calls or models than its check needs.
+Out of scope: a visual builder (NG2), accounts, and points or levels per user.
+
+**Success signals** (to add to §7 when agreed): the share of new projects that earn Tested within a week of
+`gmd new`; the median number of rungs a project has a week after `gmd new`; quests finished per playground visit.
+
+**Open questions.**
+
+1. A new command (`gmd score`) or a section of an existing one (`gmd check --report`)? A new command is easier
+   to find, but adds to R-CLI-1.
+2. Are rungs stable names covered by G5 (so a badge or a script can rely on them), or free to change until the
+   ladder settles? If they become codes, they belong in [language.md](../docs/language.md).
+3. Is `match` arm coverage worth reporting in `gmd test` on its own first? It is the most useful rung by
+   itself, and needs the test runner to record which arms a test reached.
+4. What N and X make "Proven in use" mean something, and should a project set them in `ganymede.toml`?
+5. Does "Signed off" need a way to say that a side effect is safe without a person (a read-only or idempotent
+   tool), so the rung does not push people to add approvals that only slow a run down?
 
 ### Decisions taken for imports, media, streaming, traces and PostgreSQL (now R-LANG-35, R-LANG-36, R-CHK-25, R-AGT-15, R-AGT-16, R-RUN-16 to R-RUN-18, R-CLI-12, R-SRV-15, R-PY-13)
 
@@ -1050,3 +1114,4 @@ Taken while building:
 | 2026-12-11 | Released 1.6.3: the cut-off reporting of R-AGT-1 marked Shipped 1.6.3; current release updated. |
 | 2026-12-13 | Changed NG4: a commercial hosted service, if one is ever offered, is a separate product that the open packages never depend on; added [MONETIZATION.md](MONETIZATION.md) as a proposed strategy. |
 | 2026-12-13 | Released 1.6.4: no requirement changes; current release updated. |
+| 2026-12-14 | Added the P-13 sketch (earning guarantees: a flow maturity score, playground quests and public challenges) to §9 as Proposed. Five open questions. |
