@@ -27,8 +27,8 @@ Still language version 1 and journal format 5. The Python API and the HTTP API a
   `run.id()` as the checkout's `client_reference_id`, a paid checkout wakes the run that made it. See
   [the HTTP API](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/http-api.md#webhooks).
 - **A run can show a value while it waits for an event.** `event.wait("paid", 24h, url)` keeps waiting as
-  before, and meanwhile gives `url` as `awaiting.asking.show` in `GET /runs/RUN`, the Python API and
-  `gmd runs show`; `gmd run` prints it. Use it for a BUY link: the page that started the run reads the link
+  before, and meanwhile gives `url` as `awaiting.asking.show` in `GET /runs/RUN` and the Python API;
+  `gmd run` prints it. Use it for a BUY link: the page that started the run reads the link
   and sends the buyer there, and the run goes on when the payment's webhook arrives. Waits without a third
   argument are unchanged.
 
