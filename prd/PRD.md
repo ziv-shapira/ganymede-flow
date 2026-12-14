@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Living document — source of truth for *what* ganymede-flow is and *why* |
-| **Current release** | 1.6.5 (2026-12-14) |
+| **Current release** | 1.6.6 (2026-12-14) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
 | **Last updated** | 2026-12-14 |
 
@@ -1118,3 +1118,4 @@ Taken while building:
 | 2026-12-14 | Added the P-13 sketch (earning guarantees: a flow maturity score, playground quests and public challenges) to §9 as Proposed. Five open questions. |
 | 2026-12-14 | Built `match` arm coverage in `gmd test` (P-13 open question 3): R-CLI-16 added as Built. |
 | 2026-12-14 | Released 1.6.5: R-CLI-16 (`match` arm coverage in `gmd test`) marked Shipped 1.6.5; current release updated. |
+| 2026-12-14 | Released 1.6.6: no requirement changes; current release updated. |
