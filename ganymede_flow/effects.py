@@ -120,6 +120,10 @@ class Effects:
     def time_sleep(self, seconds: float) -> None:
         raise NotImplementedError
 
+    def this_run_id(self) -> str:
+        """The id of the run this is part of (`run.id()`): the same for the whole run, its sub-flows and its resumes."""
+        raise NotImplementedError
+
     def state_read(self, name: str, check) -> tuple:
         """The run's thread's value of state `name`: (True, value checked against `check`, an EditType), or
         (False, None) if nothing was written yet (the caller then uses the declared default)."""

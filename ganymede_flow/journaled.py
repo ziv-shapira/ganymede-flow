@@ -330,6 +330,9 @@ class JournaledEffects(Effects):
                     {"until": until})
         raise Suspended(self.run_id, p["step"], {"event": name}, kind="event", until=until)
 
+    def this_run_id(self) -> str:
+        return self.run_id
+
     def time_sleep(self, seconds: float) -> None:
         p = self._prepare("time", "time.sleep", {"seconds": seconds})
         if p["done"]:

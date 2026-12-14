@@ -42,6 +42,9 @@ class TestResult:
         return "passed" if self.passed else "failed"
 
 
+TEST_RUN_ID = "run_test"                   # what `run.id()` gives in a test, so `expect` can name it
+
+
 class TestEffects(LiveEffects):
     """What a test's calls do: its mocks answer, `real` tools run, and every call is counted."""
     __test__ = False
@@ -152,6 +155,9 @@ class TestEffects(LiveEffects):
 
     def time_sleep(self, seconds: float) -> None:
         self.hit("time.sleep")                     # a test never waits
+
+    def this_run_id(self) -> str:
+        return TEST_RUN_ID
 
     # ---------------------------------------------------------------- thread state, kept for this test only
     def state_read(self, name: str, check) -> tuple:

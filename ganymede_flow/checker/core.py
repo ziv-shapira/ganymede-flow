@@ -19,7 +19,7 @@ HOST_LANGS = {"python", "ts", "mcp"}
 MCP_SERVER = re.compile(r"[A-Za-z0-9_-]+")       # a server's name in ganymede.toml ([mcp.NAME])
 LIST_BUILTINS = {"list.len": 1, "list.append": 2, "list.contains": 2}     # name -> arity
 WAITS = {"human.ask", "event.wait", "time.sleep"}       # suspend the run until an answer, an event or a time
-BUILTINS = {"human.approve", "human.review", "text.of", *LIST_BUILTINS, *WAITS, *HELPERS}
+BUILTINS = {"human.approve", "human.review", "text.of", "run.id", *LIST_BUILTINS, *WAITS, *HELPERS}
 TEXT = frozenset({"Text"})
 # What a test can mock besides agents and tools: people and events, each with the one argument it is given
 MOCKABLE = {"human.approve": "value", "human.review": "value", "human.ask": "question", "event.wait": "event"}

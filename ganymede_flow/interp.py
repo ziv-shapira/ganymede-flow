@@ -652,6 +652,8 @@ class Interpreter:
             return self.list_call(c, args)
         if c.name == "text.of":
             return self.text_of(args[0])
+        if c.name == "run.id":
+            return self.fx.this_run_id()
         decl = self.chk.callables.get(c.name)
         if decl is None and c.name in self.chk.payloads:       # `rejected("reason")`: a variant, not a call
             payload = self._payload_types.setdefault(c.name, [N.Variant(self.chk.payloads[c.name])])

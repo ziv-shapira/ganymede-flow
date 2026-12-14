@@ -526,6 +526,10 @@ class StmtExprMixin:
             return frozenset(out | {self.gen("edited", t)}) if t is not None else None
         if c.name == "text.of":
             return self.text_of(c, arg_types)
+        if c.name == "run.id":
+            if c.args:
+                self.err("E014", f"`run.id` takes 0 argument(s), got {len(c.args)}", c.pos, len(c.name))
+            return frozenset({"Text"})
         if c.name in HELPERS:
             return self.helper_call(c, arg_types)
         if c.name in self.builtins:
