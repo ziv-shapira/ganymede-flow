@@ -160,13 +160,14 @@ testing and evals, generating projects, using it from Python, and where the docs
   revise instead of stopping, or lets them approve their own edited version. `match` makes sure every outcome is handled.
 - **Durable runs.** Every model call, tool call and human decision is recorded in SQLite, so a run can wait days
   for approval, survive a crash, and resume by replaying finished steps instead of re-running them. A flow can
-  ask a person a typed question (`human.ask`), wait for an outside event with a timeout (`event.wait`) or sleep
+  ask a person a typed question (`human.ask`), wait for an outside event with a timeout (`event.wait`, showing
+  a value such as a payment link meanwhile) or sleep
   (`time.sleep`), and any run can be cancelled. With a key
   set, what the journal holds is encrypted (AES-256-GCM), and a run whose journal was tampered with is not
   resumed.
 - **Serve it.** `gmd serve` exposes an HTTP API to start runs, approve or reject paused ones (with an approver
   token that sees only what it is asked to decide), answer their questions, send them events and cancel them,
-  plus signed webhooks and schedules. It wakes runs whose wait is over.
+  plus signed webhooks (Stripe's among them) and schedules. It wakes runs whose wait is over.
 - **Editor support.** A language server (`gmd lsp`) with diagnostics, hover, go-to-definition and completion,
   and a VS Code extension.
 
@@ -364,7 +365,8 @@ Runs started from Python use the same checks, budgets, journal and sandbox as `g
 
 - [Playground](https://ziv-shapira.github.io/ganymede-flow/): check, test and run the examples in your browser
 - [Examples](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples): complete projects with tests (a PR
-  reviewer, a research brief, a refund desk with approvals, invoice intake that waits for payment)
+  reviewer, a research brief, a refund desk with approvals, invoice intake that waits for payment, a Stripe
+  checkout with a BUY link)
 - [Why a language, not a library](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/why-a-language.md):
   what a checker can prove that a framework cannot, what a new language costs, and when to use something else
 - [Comparison](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/comparison.md): ganymede-flow next to
