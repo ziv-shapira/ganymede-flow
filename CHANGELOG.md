@@ -31,6 +31,11 @@ Still language version 1 and journal format 5. The Python API and the HTTP API a
   `gmd run` prints it. Use it for a BUY link: the page that started the run reads the link
   and sends the buyer there, and the run goes on when the payment's webhook arrives. Waits without a third
   argument are unchanged.
+- **A new example, [checkout](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples/checkout).** It
+  sells a product with a Stripe BUY link: the link carries `run.id()`, the waiting run shows it, and a
+  `signature = "stripe"` hook wakes the run when the payment arrives. Prices stay in code and the amount paid
+  is checked before the buyer is thanked. `gmd test` runs it with no keys; with a Stripe test key it makes real
+  Checkout Sessions.
 
 ## 1.6.6 - 2026-12-14
 
