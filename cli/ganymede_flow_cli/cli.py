@@ -240,9 +240,22 @@ ADMIN_TOKEN_FILE, _write_admin_token = serve_cmd.ADMIN_TOKEN_FILE, serve_cmd._wr
 
 
 # ---------------------------------------------------------------- main
+class _PrintVersion(argparse.Action):
+    """`--version`: print VERSION_LINE exactly. argparse's own version action wraps it to the terminal width (80
+    columns when there is none), which splits a branch build's long version over two lines."""
+
+    def __init__(self, option_strings, dest=argparse.SUPPRESS, default=argparse.SUPPRESS,
+                 help="show program's version number and exit"):
+        super().__init__(option_strings, dest=dest, default=default, nargs=0, help=help)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        print(VERSION_LINE)
+        parser.exit()
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="gmd", description="ganymede-flow: typed agent workflows that can pause and resume.")
-    ap.add_argument("--version", action="version", version=VERSION_LINE)
+    ap.add_argument("--version", action=_PrintVersion)
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="command")
 
     def journal_opt(p):

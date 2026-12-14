@@ -13,6 +13,16 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 1.6.6 - 2026-12-14
+
+Still language version 1 and journal format 5. The Python API and the HTTP API are unchanged.
+
+- **The playground escapes quotes in the links it shows.** A file name with a `"` in it could break out of the
+  link to its line in a `gmd check` or `gmd test` result and add markup of its own; it now shows as plain text.
+- **`gmd --version` prints its version on one line, however long.** It used to wrap at the terminal's width (80
+  columns when piped), which split the long version of a build from a branch over two lines and broke scripts
+  that look for it.
+
 ## 1.6.5 - 2026-12-14
 
 Still language version 1 and journal format 5. The Python API and the HTTP API are unchanged.

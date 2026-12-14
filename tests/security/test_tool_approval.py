@@ -31,7 +31,7 @@ flow direct(order: Text) -> Text {
 }
 """
 
-BILLING = '''
+TOOL_MODULE = '''
 CALLS = []
 def refund(order, amount):
     CALLS.append((order, amount))
@@ -45,7 +45,7 @@ def project(source: str = SOURCE) -> Path:
     d = Path(tempfile.mkdtemp())
     (d / "ganymede.toml").write_text('[project]\nname = "t"\n', encoding="utf-8")
     (d / "main.gmd").write_text(source, encoding="utf-8")
-    (d / "billing.py").write_text(BILLING, encoding="utf-8")
+    (d / "billing.py").write_text(TOOL_MODULE, encoding="utf-8")
     return d
 
 

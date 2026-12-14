@@ -348,6 +348,23 @@ def test_cli_new_then_refuses_to_overwrite():
         assert isinstance(code, str) and "not empty" in code
 
 
+def test_cli_version_stays_on_one_line_however_long():
+    # a branch build's version holds the branch name twice; CI greps for the whole line
+    long_line = "gmd 106+dependabot.github.actions.actions.upload.pages.artifact.5 " \
+                "(ganymede-flow 106+dependabot.github.actions.actions.upload.pages.artifact.5)"
+    saved_line, saved_columns = cli.VERSION_LINE, os.environ.get("COLUMNS")
+    cli.VERSION_LINE, os.environ["COLUMNS"] = long_line, "40"
+    try:
+        code, out, err = call_main("--version")
+    finally:
+        cli.VERSION_LINE = saved_line
+        if saved_columns is None:
+            os.environ.pop("COLUMNS", None)
+        else:
+            os.environ["COLUMNS"] = saved_columns
+    assert code == 0 and out == long_line + "\n" and err == ""
+
+
 def test_cli_version_and_doctor_output():
     code, out, err = call_main("--version")
     assert code == 0 and f"ganymede-flow {__version__}" in (out + err)

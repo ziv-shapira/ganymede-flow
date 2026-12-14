@@ -689,6 +689,30 @@ def test_cli_serve_will_not_start_with_a_hook_whose_secret_is_missing():
         cli.parse = original
 
 
+def test_cli_serve_names_the_variables_it_rejects_but_never_prints_their_values():
+    values = {"LEAK_HOOK_SECRET": "hook-secret-value-1f9", "LEAK_NOTIFY_URL": "ftp://notify-url-value-7c2",
+              "LEAK_NOTIFY_SECRET": "notify-secret-value-4ab"}
+    original = cli.parse
+    cli.parse = lambda source: template_program()
+    os.environ.update(values)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "src").mkdir()
+            (Path(d) / "src" / "main.gmd").write_text("x")
+            (Path(d) / "ganymede.toml").write_text(
+                '[[serve.hooks]]\nname = "t"\nflow = "no_such_flow"\nsecret_env = "LEAK_HOOK_SECRET"\n'
+                '[[serve.notify]]\nname = "ops"\nurl_env = "LEAK_NOTIFY_URL"\nsecret_env = "LEAK_NOTIFY_SECRET"\n')
+            (Path(d) / "mock.json").write_text("{}")
+            code, out, err = call_main("serve", d, "--port", "0", "--mock", str(Path(d) / "mock.json"))
+            assert code == 1 and "not starting" in err and "LEAK_NOTIFY_URL" in err and "no_such_flow" in err
+            for value in values.values():
+                assert value not in err and value not in out
+    finally:
+        cli.parse = original
+        for name in values:
+            os.environ.pop(name, None)
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

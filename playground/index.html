@@ -232,7 +232,7 @@ const NEXT = {
 };
 function next(kind) { return `<span class="next">${NEXT[kind]}</span>`; }
 
-function esc(s) { return String(s).replace(/[&<>]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c])); }
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])); }
 function show(html) { out.innerHTML = html; out.scrollTop = 0; }
 function busy(on, what) {
   for (const b of ["check", "test", "run", "send"]) $(b).disabled = on || !py;
@@ -331,7 +331,7 @@ function loadExample(i) {
   if (py) doCheck(true);
 }
 
-function where(d) { return `<a data-file="${esc(d.file)}" data-line="${d.line}">${esc(d.file)}:${d.line}:${d.col}</a>`; }
+function where(d) { return `<a data-file="${esc(d.file)}" data-line="${esc(d.line)}">${esc(d.file)}:${d.line}:${d.col}</a>`; }
 function diagHtml(ds) {
   return ds.map((d) => {
     const cls = d.level === "error" ? "err" : "warn";
@@ -377,7 +377,7 @@ async function doTest() {
     const main = manifest.examples[$("example").value]?.main || tab;
     const lines = r.tests.map((t) => t.passed
       ? `<span class="ok">✓</span> ${esc(t.name)}`
-      : `<span class="err">✗</span> ${esc(t.name)}  <a data-file="${esc(main)}" data-line="${t.line}">line ${t.line}</a>\n    <span class="err">${esc(t.message)}</span>`);
+      : `<span class="err">✗</span> ${esc(t.name)}  <a data-file="${esc(main)}" data-line="${esc(t.line)}">line ${esc(t.line)}</a>\n    <span class="err">${esc(t.message)}</span>`);
     const failed = r.tests.filter((t) => !t.passed).length;
     show((lines.join("\n") || '<span class="dim">no tests: add a <b>test "name" { ... }</b> declaration</span>') +
          `\n\n${r.tests.length - failed} passed, ${failed ? `<span class="err">${failed} failed</span>` : "0 failed"}` + next("test"));
