@@ -24,8 +24,9 @@ Still language version 1 and journal format 5. The Python API and the HTTP API a
   tests a person accepting an invoice that does not add up and turning one down.
 - **A proposal for showing how close a flow is to production.** The roadmap now sketches a score for each flow
   that counts the guarantees it has earned (typed answers, scoped authority, a proven budget, sign-off, tests,
-  evals), with quests in the playground and public challenges. Only its first piece, the `match` arm report above, is built; comments are welcome. See
-  P-13 in [prd/PRD.md](prd/PRD.md).
+  evals), with quests in the playground and public challenges. Only its first piece, the `match` arm report
+  above, is built; comments are welcome. See
+  [P-13 in the PRD](https://github.com/ziv-shapira/ganymede-flow/blob/main/prd/PRD.md#p-13-earning-guarantees-sketch).
 
 ## 1.6.4 - 2026-12-13
 
