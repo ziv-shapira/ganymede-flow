@@ -613,7 +613,14 @@ class Service:
         body: GitHub-style, the body alone is signed, so nothing signed says when it was sent. The signature is
             the idempotency key here too, for good: a body is run once, however often it is resent and whatever
             delivery id comes with it (those headers are not signed). Senders that send the same body twice on
-            purpose should sign with the timestamp instead."""
+            purpose should sign with the timestamp instead.
+        stripe: Stripe's `Stripe-Signature: t=<timestamp>,v1=<hex>[,v1=<hex>...]`, an HMAC-SHA256 of
+            `"<t>." + body` with the endpoint's signing secret (`whsec_...`, used as it is). Any `v1` may match:
+            while a secret is rolled Stripe signs with both. The timestamp is checked as for `timestamped`. Stripe
+            signs each retry of an event anew, so the key is the event's id (`evt_...`, inside the signed body):
+            a retried event is sent once."""
+        if hook.signature == "stripe":
+            return self._verify_stripe(hook, secret, body, headers)
         if hook.signature == "body":
             given = headers.get("x-ganymede-signature") or headers.get("x-hub-signature-256") or ""
             expected = self.sign(secret, body)
@@ -633,6 +640,27 @@ class Service:
                                f"the timestamp is more than {SIGNATURE_TOLERANCE}s from the server's clock; "
                                f"a delivery must be signed when it is sent")
         return f"hook:{hook.name}:sig:{expected[7:]}"
+
+    def _verify_stripe(self, hook, secret: str, body: bytes, headers: dict) -> str:
+        parts = [p.split("=", 1) for p in (headers.get("stripe-signature") or "").split(",") if "=" in p]
+        stamps = [v.strip() for k, v in parts if k.strip() == "t"]
+        given = [v.strip() for k, v in parts if k.strip() == "v1"]
+        if len(stamps) != 1 or not stamps[0].isdigit() or len(stamps[0]) > 12 or not given:
+            raise ServiceError(401, "bad_signature", "send Stripe-Signature as Stripe does: t=<timestamp>,v1=<signature>")
+        expected = self.sign(secret, body, int(stamps[0]))[7:]
+        if not any(hmac.compare_digest(g.encode("utf-8"), expected.encode("utf-8")) for g in given):
+            raise ServiceError(401, "bad_signature", "missing or invalid signature")
+        if abs(self.clock() - int(stamps[0])) > SIGNATURE_TOLERANCE:
+            raise ServiceError(401, "bad_timestamp",
+                               f"the timestamp is more than {SIGNATURE_TOLERANCE}s from the server's clock; "
+                               f"a delivery must be signed when it is sent")
+        try:
+            event_id = json.loads(body.decode("utf-8")).get("id")
+        except (ValueError, UnicodeDecodeError, AttributeError):
+            event_id = None
+        if isinstance(event_id, str) and event_id:
+            return f"hook:{hook.name}:stripe:{event_id}"
+        return f"hook:{hook.name}:sig:{expected}"
 
     def trigger_hook(self, name: str, body: bytes, headers: dict) -> dict:
         """`headers` has lower-cased names. The body is authenticated before anything is parsed."""
