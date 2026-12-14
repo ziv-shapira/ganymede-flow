@@ -139,7 +139,7 @@ class TestEffects(LiveEffects):
         except ValidationError as e:
             raise MockError(f"the mock of `human.ask` gave an answer that does not fit: {e}") from None
 
-    def event_wait(self, name: str, seconds: float, payload) -> Any:
+    def event_wait(self, name: str, seconds: float, payload, show: Any = None) -> Any:
         self.hit("event.wait")
         got = self._mock("event.wait", [name])
         if isinstance(got, Variant) and got.name == "timed_out" and got.payload is None:

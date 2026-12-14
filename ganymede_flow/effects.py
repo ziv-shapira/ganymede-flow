@@ -113,8 +113,9 @@ class Effects:
         """A person's answer to `question`, a value that fits `answer` (a typeops.EditType)."""
         raise NotImplementedError
 
-    def event_wait(self, name: str, seconds: float, payload) -> Any:
-        """The value of event `name` (checked against `payload`, an EditType), or NO_EVENT once `seconds` pass."""
+    def event_wait(self, name: str, seconds: float, payload, show: Any = None) -> Any:
+        """The value of event `name` (checked against `payload`, an EditType), or NO_EVENT once `seconds` pass.
+        `show` (plain JSON data, or None) is what the run shows while it waits: `awaiting.asking.show`."""
         raise NotImplementedError
 
     def time_sleep(self, seconds: float) -> None:
@@ -714,7 +715,7 @@ class LiveEffects(Effects):
             print(file=sys.stderr)
             raise NoOneThere() from None
 
-    def event_wait(self, name: str, seconds: float, payload) -> Any:
+    def event_wait(self, name: str, seconds: float, payload, show: Any = None) -> Any:
         raise FlowFail(f"`event.wait(\"{name}\", ...)` needs the journal, so the run can wait", catchable=False)
 
     def time_sleep(self, seconds: float) -> None:

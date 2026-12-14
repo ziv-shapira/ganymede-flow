@@ -557,10 +557,12 @@ class StmtExprMixin:
         return self.type_set(d.ret)
 
     def wait_call(self, c: N.Call, env, dest: Optional[list], expected: Optional[frozenset]) -> Optional[frozenset]:
-        """`human.ask(question)`, `event.wait("name", 48h)` and `time.sleep(24h)`: calls that suspend the run."""
-        want = {"human.ask": 1, "event.wait": 2, "time.sleep": 1}[c.name]
-        if len(c.args) != want:
-            self.err("E014", f"`{c.name}` takes {want} argument(s), got {len(c.args)}", c.pos, len(c.name))
+        """`human.ask(question)`, `event.wait("name", 48h)` (optionally with a value to show while it waits, as
+        `event.wait("paid", 24h, url)`) and `time.sleep(24h)`: calls that suspend the run."""
+        want = {"human.ask": (1,), "event.wait": (2, 3), "time.sleep": (1,)}[c.name]
+        if len(c.args) not in want:
+            self.err("E014", f"`{c.name}` takes {' or '.join(map(str, want))} argument(s), got {len(c.args)}",
+                     c.pos, len(c.name))
             return None
         if c.name == "human.ask":
             t = self.expr(c.args[0], env)
@@ -575,9 +577,11 @@ class StmtExprMixin:
                 return None
             c.answer_type = variants_to_json(dest)
             return self.type_set(dest)
-        self.duration(c.args[-1])
+        self.duration(c.args[0] if c.name == "time.sleep" else c.args[1])
         if c.name == "time.sleep":
             return None
+        if len(c.args) == 3:                    # what to show while it waits: any value, sent as JSON
+            self.expr(c.args[2], env)
         name = c.args[0]
         decl = self.events.get(name.value) if isinstance(name, N.Str) else None
         if decl is None:

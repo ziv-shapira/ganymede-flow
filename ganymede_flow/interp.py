@@ -575,13 +575,14 @@ class Interpreter:
         """`human.ask`, `event.wait` and `time.sleep`: each suspends the run until it can go on (see journaled.py)."""
         if c.name == "human.ask":
             return self.fx.human_ask(self.eval(c.args[0], scope), EditType(self.chk.tenv, c.answer_type))
-        seconds = wait_seconds(c.args[-1].text)
         if c.name == "time.sleep":
-            self.fx.time_sleep(seconds)
+            self.fx.time_sleep(wait_seconds(c.args[0].text))
             return None
+        seconds = wait_seconds(c.args[1].text)
         name = c.args[0].value
         decl = self.chk.events[name]
-        got = self.fx.event_wait(name, seconds, EditType(self.chk.tenv, variants_to_json(decl.type)))
+        show = to_jsonable(self.eval(c.args[2], scope)) if len(c.args) == 3 else None
+        got = self.fx.event_wait(name, seconds, EditType(self.chk.tenv, variants_to_json(decl.type)), show=show)
         return Variant("timed_out") if got is NO_EVENT else Variant("received", got)
 
     @staticmethod

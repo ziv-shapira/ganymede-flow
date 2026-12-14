@@ -258,7 +258,8 @@ def awaiting(journal: JournalStore, run_id: str) -> Optional[dict]:
     kind = WAIT_KINDS.get(s["name"], "approval")
     data = loads(s["input"]) or {}
     out = {"step": s["step"], "kind": kind,
-           "asking": data.get("question") if kind == "input" else {"event": data.get("event")} if kind == "event"
+           "asking": data.get("question") if kind == "input"
+           else {"event": data.get("event"), **({"show": data["show"]} if "show" in data else {})} if kind == "event"
            else None if kind == "time" else data.get("value")}
     if kind in ("event", "time"):
         out["until"] = (loads(s["output"]) or {}).get("until")

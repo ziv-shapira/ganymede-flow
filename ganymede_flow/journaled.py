@@ -308,9 +308,11 @@ class JournaledEffects(Effects):
                 return until
         return _now() + seconds
 
-    def event_wait(self, name: str, seconds: float, payload) -> Any:
-        """An event's value, or NO_EVENT when the time is up. An event sent before the run got here waits for it."""
-        p = self._prepare("event", "event.wait", {"event": name, "seconds": seconds})
+    def event_wait(self, name: str, seconds: float, payload, show: Any = None) -> Any:
+        """An event's value, or NO_EVENT when the time is up. An event sent before the run got here waits for it.
+        `show` goes into the step's input only when given, so a wait without it is recorded as before."""
+        p = self._prepare("event", "event.wait", {"event": name, "seconds": seconds,
+                                                  **({"show": show} if show is not None else {})})
         if p["done"]:
             out = loads(p["row"]["output"])
             self._replay(p, shown="received" if out.get("received") else "timed out")
@@ -328,7 +330,8 @@ class JournaledEffects(Effects):
             return NO_EVENT
         self.j.pend(self.run_id, p["step"], "event", "event.wait", self._flow(), p["hash"], p["input"],
                     {"until": until})
-        raise Suspended(self.run_id, p["step"], {"event": name}, kind="event", until=until)
+        raise Suspended(self.run_id, p["step"], {"event": name, **({"show": show} if show is not None else {})},
+                        kind="event", until=until)
 
     def this_run_id(self) -> str:
         return self.run_id
