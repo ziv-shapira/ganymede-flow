@@ -18,10 +18,11 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 - **`gmd test` shows which `match` arms your tests never reach.** After each file's tests it prints
   `match arms: 3 of 5 reached` and lists each arm no test ran, by file, line and name: a `rejected` review or a
   `timed_out` wait you never tried. It is advice only, so the exit code does not change; `--quiet` shows it only
-  when an arm is missed, and `-k` hides it.
+  when an arm is missed, and `-k` hides it. The `invoice-intake` example, where it found two such arms, now
+  tests a person accepting an invoice that does not add up and turning one down.
 - **A proposal for showing how close a flow is to production.** The roadmap now sketches a score for each flow
   that counts the guarantees it has earned (typed answers, scoped authority, a proven budget, sign-off, tests,
-  evals), with quests in the playground and public challenges. Nothing is built yet; comments are welcome. See
+  evals), with quests in the playground and public challenges. Only its first piece, the `match` arm report above, is built; comments are welcome. See
   P-13 in [prd/PRD.md](prd/PRD.md).
 
 ## 1.6.4 - 2026-12-13

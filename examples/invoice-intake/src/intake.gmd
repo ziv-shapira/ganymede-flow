@@ -82,6 +82,31 @@ test "a person's correction is what gets paid" {
   expect intake("inbox/acme-1042.txt") == "1042 paid (WIRE-1)"
 }
 
+test "a person may accept an invoice that does not add up, and its printed total is what gets paid" {
+  mock read_invoice(invoice) = { vendor: "Acme", number: "1042", currency: "USD", total_cents: 2600,
+                                 lines: [{ description: "Bolts", quantity: 100, unit_cents: 25 }] }
+  mock human.review(value) = approved
+  mock human.approve(value) = approved
+  mock event.wait(name) = received({ reference: "WIRE-2", amount_cents: 2600 })
+
+  expect intake("inbox/acme-1042.txt") == "1042 paid (WIRE-2)"
+  expect calls(human.review) == 1
+}
+
+test "an invoice a person turns down fails the run before sign-off" {
+  mock read_invoice(invoice) = { vendor: "Acme", number: "1042", currency: "USD", total_cents: 9999,
+                                 lines: [{ description: "Bolts", quantity: 100, unit_cents: 25 }] }
+  mock human.review(value) = rejected("not our order")
+  mock human.approve(value) = approved
+  mock event.wait(name) = timed_out
+
+  match try intake("inbox/acme-1042.txt") {
+    ok(r)     => expect false
+    failed(e) => expect e.message == "invoice 1042 turned down: not our order"
+  }
+  expect calls(human.approve) == 0
+}
+
 test "no payment within a week fails the run" {
   mock read_invoice(invoice) = { vendor: "Acme", number: "1042", currency: "USD", total_cents: 2500,
                                  lines: [{ description: "Bolts", quantity: 100, unit_cents: 25 }] }
