@@ -8,6 +8,7 @@ import re
 import tempfile
 import threading
 import time
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -287,6 +288,36 @@ def test_the_approval_page_loads_without_a_token_and_holds_nothing_about_any_run
             server.server_close()
 
 
+class _RawElementParser(HTMLParser):
+    """Collects the exact text of every <script> and <style> element, whatever the tag's case."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.elements = []
+        self._open = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self._open = tag
+            self.elements.append((tag, ""))
+
+    def handle_endtag(self, tag):
+        if tag == self._open:
+            self._open = None
+
+    def handle_data(self, data):
+        if self._open:
+            tag, text = self.elements[-1]
+            self.elements[-1] = (tag, text + data)
+
+
+def _raw_elements(page):
+    parser = _RawElementParser()
+    parser.feed(page)
+    parser.close()
+    return parser.elements
+
+
 def test_the_pages_policy_allows_exactly_its_own_script_and_style_and_no_markup_from_a_run():
     status_ok = None
     with Fixture() as fx:
@@ -298,8 +329,10 @@ def test_the_pages_policy_allows_exactly_its_own_script_and_style_and_no_markup_
             server.shutdown()
             server.server_close()
     page = body.decode("utf-8")
-    script = re.search(r"<script>(.*)</script>", page, re.S).group(1)
-    style = re.search(r"<style>(.*)</style>", page, re.S).group(1)
+    elements = _raw_elements(page)
+    assert sorted(tag for tag, _ in elements) == ["script", "style"]   # one of each, in any letter case
+    script = next(text for tag, text in elements if tag == "script")
+    style = next(text for tag, text in elements if tag == "style")
 
     def digest(text):
         return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode() + "'"
@@ -308,7 +341,7 @@ def test_the_pages_policy_allows_exactly_its_own_script_and_style_and_no_markup_
     assert f"script-src {digest(script)};" in csp and f"style-src {digest(style)};" in csp
     assert "default-src 'none'" in csp and "connect-src 'self'" in csp and "frame-ancestors 'none'" in csp
     assert "unsafe-inline" not in csp and "unsafe-eval" not in csp
-    assert page.count("<script") == 1 and "src=" not in page and "onclick" not in page
+    assert page.lower().count("<script") == 1 and "src=" not in page and "onclick" not in page
     for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "location.href ="):
         assert sink not in script                       # what a run shows goes in as text, never as markup
     assert 'sessionStorage.setItem(KEY' in script and "localStorage" not in script and "document.cookie" not in script
