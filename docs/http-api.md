@@ -393,8 +393,8 @@ secret_env = "PAYMENT_HOOK_SECRET"
 ```
 
 - The body must be JSON. `run_field` and `value_field` are dotted paths into it; a number picks an item of a
-  list (`items.0.id`). The run id is put into the payment or job when the run starts it, so the sender
-  returns it.
+  list (`items.0.id`). The flow puts the run id into the payment or job when it starts it, by passing
+  [`run.id()`](language.md#waiting-for-people-events-and-time) to the tool that does, so the sender returns it.
 - It is signed and checked exactly like any hook, and its signature is its idempotency key too: a resent
   delivery sends nothing again and answers with the run and `"duplicate": true`.
 - The answer is the run's summary with `"delivered"`, as for `POST /runs/{run_id}/events/{name}`: `true` when

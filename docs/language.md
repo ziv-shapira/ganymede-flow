@@ -601,6 +601,7 @@ hides the old one from there on (shadowing).
 | `human.ask("question")` | the type of where the answer goes: `let n: Int in 1..9 = human.ask("How many?")` |
 | `event.wait("name", 48h)` | `received(T) \| timed_out`, where `T` is the declared type of event `name` |
 | `time.sleep(1h)` | `Unit` |
+| `run.id()` | `Text`: the id of this run. See [Waiting](#waiting-for-people-events-and-time). |
 
 **Precedence**, loosest first: `or`, then `and`, then `not`, then the comparisons (`==` `!=` `<`
 `<=` `>` `>=`), then `+` `-`, then `*` `/` `%`, then unary `-`, then field access and indexing. Operators
@@ -1000,6 +1001,10 @@ flow order(item: Text) -> Text {
   with `event` (see [the HTTP API](http-api.md#hooks-that-send-an-event)). An event
   sent before the run reaches its wait is kept, and the wait takes it at once. Each wait takes one event: the
   oldest one not taken yet.
+- **`run.id()`** is the id of this run as `Text`, the same in every sub-flow and after every resume. Pass it to
+  the tool that starts something outside (a checkout, a job), so the outside system can send it back and an
+  event hook can find the run with `run_field`: for a Stripe checkout, as `client_reference_id`. It takes no
+  arguments (E014). In a `test` it is `"run_test"`, so `expect` can name it.
 - **`time.sleep(duration)`** waits for that long.
 - **Durations** are a whole or decimal number with a unit, `s`, `min`, `h` or `d` (`90s`, `1.5h`, `7d`). They
   must be more than zero, and may only be written as the length of a wait (E090). The end of a wait is fixed
