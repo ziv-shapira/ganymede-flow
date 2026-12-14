@@ -67,7 +67,8 @@
     name = "ticket"
     flow = "triage"
     secret_env = "TICKET_HOOK_SECRET"   # the secret itself lives in the environment, never in this file
-    signature = "timestamped"           # (default) or "body" for senders like GitHub that sign the body alone
+    signature = "timestamped"           # (default), "body" for senders like GitHub that sign the body alone,
+                                        # or "stripe" for Stripe webhooks (Stripe-Signature)
 
     [[serve.hooks]]                     # POST /hooks/paid sends event `paid` to a waiting run instead
     name = "paid"
@@ -119,7 +120,7 @@ class ManifestError(GanymedeError):
     """ganymede.toml is missing a required value, has a wrong type, or cannot be read."""
 
 
-HOOK_SIGNATURES = ("timestamped", "body")
+HOOK_SIGNATURES = ("timestamped", "body", "stripe")
 HOOK_KEYS = {"name", "flow", "event", "secret_env", "file", "signature", "run_field", "value_field"}
 _FIELD = re.compile(r"[^.\s]+(\.[^.\s]+)*")
 
@@ -130,7 +131,8 @@ class HookConfig:
     flow: Optional[str]                     # the flow it starts; with `event`, optionally the flow whose runs take it
     secret_env: str
     file: Optional[str] = None
-    signature: str = "timestamped"          # "body": GitHub-style, the body alone is signed (replayable)
+    signature: str = "timestamped"          # "body": GitHub-style, the body alone is signed (replayable);
+                                            # "stripe": Stripe's `Stripe-Signature: t=...,v1=...`
     event: Optional[str] = None             # send this event to a run instead of starting one
     run_field: Optional[str] = None         # with `event`: dotted path in the JSON body to the run id
     value_field: Optional[str] = None       # with `event`: dotted path to the event's value (None: the whole body)
@@ -596,8 +598,8 @@ def _load_serve(m: Manifest, serve: dict, path) -> None:
         seen.add(name)
         signature = h.get("signature", "timestamped")
         if signature not in HOOK_SIGNATURES:
-            raise ManifestError(f'{path}: hook `{name}`: signature must be "timestamped" (the default) or "body" '
-                                f'(GitHub-style, for senders that cannot add a timestamp)')
+            raise ManifestError(f'{path}: hook `{name}`: signature must be "timestamped" (the default), "body" '
+                                f'(GitHub-style, for senders that cannot add a timestamp) or "stripe" (Stripe webhooks)')
         c.hooks.append(HookConfig(name, flow, secret, h.get("file"), signature, event, h.get("run_field"),
                                   h.get("value_field")))
 
