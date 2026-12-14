@@ -336,7 +336,7 @@ the status `queued`, without `awaiting`.
 `[[serve.hooks]]` in `ganymede.toml` defines `POST /hooks/{name}`, which starts that hook's flow, or sends
 an event to a run (see [Hooks that send an event](#hooks-that-send-an-event)).
 
-Hooks are never unsigned. Each hook signs one of two ways, set by `signature` in its `[[serve.hooks]]` entry.
+Hooks are never unsigned. Each hook signs one of three ways, set by `signature` in its `[[serve.hooks]]` entry.
 
 **`signature = "timestamped"` (the default).** Send two headers:
 
@@ -372,6 +372,33 @@ curl -X POST http://127.0.0.1:8787/hooks/ticket -H "X-Ganymede-Timestamp: $ts" \
 - A sender that may send the same body twice on purpose, and wants two runs, should use `timestamped`.
 - Nothing signed says when the delivery was sent, so someone who captures one can read it. Use this mode
   behind TLS.
+
+**`signature = "stripe"`** takes Stripe's webhooks as Stripe signs them, so Stripe can call the hook directly.
+- Set `secret_env` to the variable holding the endpoint's signing secret, `whsec_...` as Stripe shows it.
+- Stripe sends `Stripe-Signature: t=<timestamp>,v1=<hex of HMAC-SHA256(secret, "<t>." + raw body)>`. Any `v1`
+  in the header may match: while you roll the secret, Stripe signs with both. `v0` is ignored.
+- The timestamp must be within 5 minutes of the server's clock, as for `timestamped`.
+- **An event is sent once.** Stripe signs each retry anew, so the idempotency key is the Stripe event's `id`
+  (`evt_...`) from the signed body, not the signature: a retried delivery answers `"duplicate": true`. A body
+  without an `id` falls back to the signature.
+- A wrong or missing header is `401 bad_signature`, an old timestamp `401 bad_timestamp`. The `X-Ganymede-*`
+  headers do not open a Stripe hook.
+
+A checkout that wakes the run that made it: the flow passes
+[`run.id()`](language.md#waiting-for-people-events-and-time) to the tool that creates the Checkout Session, as
+its `client_reference_id`, and waits for `paid`. In Stripe, send only `checkout.session.completed` to this
+endpoint.
+
+```toml
+[[serve.hooks]]
+name = "stripe-paid"
+event = "paid"
+flow = "buy"
+signature = "stripe"
+run_field = "data.object.client_reference_id"
+value_field = "data.object"
+secret_env = "STRIPE_WEBHOOK_SECRET"
+```
 
 **Body.** If the flow takes a single `Text` parameter, the whole body is that argument. Otherwise the body
 must be a JSON object keyed by parameter name.
