@@ -52,7 +52,8 @@ BUILTIN_DOCS = {
                  "or `POST /runs/RUN/answer {\"value\": ...}`.",
     "event.wait": "```flow\nawait event.wait(\"name\", 48h) -> received(T) | timed_out\n```\nPauses the run until "
                   "the declared event `event name: T` arrives, or the time runs out. Send it with "
-                  "`gmd signal RUN name VALUE` or `POST /runs/RUN/events/name`.",
+                  "`gmd signal RUN name VALUE` or `POST /runs/RUN/events/name`. A third argument, "
+                  "`event.wait(\"paid\", 24h, url)`, is shown while it waits, as `awaiting.asking.show`.",
     "time.sleep": "```flow\nawait time.sleep(30min)\n```\nPauses the run for a while (units s, min, h, d). "
                   "`gmd serve` wakes it; elsewhere, `gmd resume RUN` once the time is up.",
     "run.id": "```flow\nrun.id() -> Text\n```\nThe id of this run, the same across its sub-flows and resumes. Pass it "
