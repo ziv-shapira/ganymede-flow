@@ -180,6 +180,8 @@ def _report(outcome, tracer, journaled: bool, streamed: bool = False) -> int:
             print(f"  answer with:  {p} resume {o.run_id} --answer VALUE    (the text itself for Text, else JSON)",
                   file=sys.stderr)
         elif o.kind == "event":
+            if "show" in (o.value or {}):
+                print(f"  showing:      {short(o.value['show'], 100)}", file=sys.stderr)
             print(f"  waiting for event `{(o.value or {}).get('event')}`{until}; send it with: "
                   f"{p} signal {o.run_id} {(o.value or {}).get('event')} VALUE", file=sys.stderr)
         elif o.kind == "time":
