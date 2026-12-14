@@ -21,6 +21,11 @@ Still language version 1 and journal format 5. The Python API and the HTTP API a
   outside system can send it back: an event hook with `run_field` then wakes that run. For a Stripe checkout,
   set it as `client_reference_id` and point the hook at `data.object.client_reference_id`. It is the same in
   sub-flows and after a resume, and `"run_test"` in a `gmd test`.
+- **Hooks take Stripe's webhooks directly.** Set `signature = "stripe"` on a `[[serve.hooks]]` entry and
+  point a Stripe webhook endpoint at it, with its `whsec_...` signing secret in `secret_env`. The hook checks
+  Stripe's `Stripe-Signature` header and sends each Stripe event once, even when Stripe retries it. With
+  `run.id()` as the checkout's `client_reference_id`, a paid checkout wakes the run that made it. See
+  [the HTTP API](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/http-api.md#webhooks).
 
 ## 1.6.6 - 2026-12-14
 
