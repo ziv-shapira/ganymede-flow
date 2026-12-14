@@ -323,12 +323,16 @@ class Interpreter:
             name, payload = self.type_name_of(subject, m), subject
         for arm in m.arms:
             if arm.pattern in ("_", name) or (arm.pattern == "some" and name != "none"):
+                self.arm_taken(arm)
                 inner = Scope(scope)
                 if arm.binding:
                     inner.define(arm.binding, subject if arm.pattern == "some" else payload)
                 self.exec_stmt(arm.body, inner)
                 return
         raise RuntimeFlowError(f"no match arm for `{name or short(subject)}`")
+
+    def arm_taken(self, arm: N.Arm) -> None:
+        """Called with each `match` arm about to run; `gmd test` overrides it to see which arms its tests reach."""
 
     def type_name_of(self, v: Any, m: N.Match) -> Optional[str]:
         """The arm name a plain value goes to: its primitive type, or for a record the record type an arm names
