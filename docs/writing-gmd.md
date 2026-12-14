@@ -31,7 +31,7 @@ its syntax. It is not Python, TypeScript or YAML.
 ## The loop to follow
 
 1. **Look at an example first.** [`examples/`](../examples) has complete projects (a PR reviewer, a research
-   brief, a refund desk with approvals, invoice intake that waits for payment). Copy their shape.
+   brief, a refund desk with approvals, invoice intake that waits for payment, a Stripe checkout). Copy their shape.
 2. **Write the types and agents, then the flow.** Declare `type`s, then `agent`s with an output type, then the
    `flow` that calls them.
 3. **`gmd check`.** It is the compiler. Every problem has a stable code, a location and a hint. Fix the first
