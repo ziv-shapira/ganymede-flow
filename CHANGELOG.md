@@ -13,6 +13,19 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## unreleased
+
+Still language version 1 and journal format 5. The Python API adds `ToolFailure`; the HTTP API is unchanged.
+
+- **Tests can make a mocked tool fail.** In a tool's mock, `fail tool_error("429 rate limited")` makes the
+  call fail as a real tool that raised or timed out would, so `try` sees `tool_error` and you can test how a
+  flow handles timeouts, rate limits and outages without a network. With `FlowTester`, give or raise
+  `ganymede_flow.ToolFailure("...")` from a tool's mock: `tester.mock("fetch", ToolFailure("429"), "ok")`
+  fails the first call and answers the retry. A plain `fail "..."` in a mock still fails the flow as before.
+- **A mock can answer by call number.** `calls(fetch)` in `fetch`'s own mock is the number of the call being
+  answered, so `if calls(fetch) == 1 { fail tool_error("429") }` fails the first call and lets the retry
+  through. It counts across the whole test.
+
 ## 1.6.7 - 2026-12-15
 
 Still language version 1 and journal format 5. The Python API and the HTTP API are unchanged.

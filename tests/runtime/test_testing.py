@@ -674,3 +674,36 @@ def test_fail_tool_error_outside_a_tool_mock_is_e102():
                                         '  expect get("a") == "a"\n}\n')
     assert "E012" in codes(TOOL_FAILS + 'test "t" {\n  mock fetch(u) { fail tool_error(1) }\n'
                                         '  expect get("a") == "a"\n}\n')
+
+
+def test_a_mock_answers_by_call_number_with_calls():
+    """`calls(NAME)` in NAME's own mock counts the call being answered (1 for the first), across the whole test."""
+    r = results(TOOL_FAILS + """
+flow retry(url: Text) -> Text {
+  match try fetch(url) {
+    ok(v) => return v
+    failed(err) => return "retried: " + fetch(url)
+  }
+}
+
+test "fails once, then answers" {
+  mock fetch(url) {
+    if calls(fetch) == 1 { fail tool_error("429 rate limited") }
+    return "200 OK #" + text.of(calls(fetch))
+  }
+  expect retry("a") == "retried: 200 OK #2"
+  expect retry("a") == "200 OK #3"
+  expect calls(fetch) == 3
+}
+
+test "another name's count" {
+  mock sum(t) = "s"
+  mock fetch(url) {
+    if calls(sum) == 0 { return "before" }
+    return "after"
+  }
+  expect get("a") == "before"
+}
+""")
+    assert r["fails once, then answers"].passed, r["fails once, then answers"].message
+    assert r["another name's count"].passed, r["another name's count"].message

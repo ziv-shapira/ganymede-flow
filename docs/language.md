@@ -1085,18 +1085,22 @@ test "urgent tickets wait for approval" {
   all of them or none (E014). A block must end every path with `return` (E068). The answer must fit the
   declared return type: its shape is checked before the test runs (E012), its limits when it runs. A mock
   only computes: it cannot call an agent, tool, flow or person (E094). One mock answers every call: to vary
-  the answer, use `if` or `match` on the arguments.
+  the answer, use `if` or `match` on the arguments, or on `calls(NAME)` to answer by call number. In `NAME`'s
+  own mock, `calls(NAME)` counts the call being answered, so it is `1` on the first call, and it counts
+  across the whole test.
 - **A tool's mock can make the call fail** with `fail tool_error("...")`, as a real tool that raised, crashed
   or timed out would: `try` sees `failed` with kind `tool_error` and that message, and nothing catching it
   fails the test. Use it to test a flow's handling of timeouts, rate limits and errors without a network:
 
   ```
-  test "rate limited" {
+  test "rate limited, then answers the retry" {
     mock fetch(url) {
       if url == "slow" { fail tool_error("timed out") }
-      fail tool_error("429 rate limited")
+      if calls(fetch) == 1 { fail tool_error("429 rate limited") }
+      return "200 OK"
     }
-    expect get("slow") == "fallback"
+    expect get_with_retry("a") == "200 OK"
+    expect calls(fetch) == 2
   }
   ```
 
@@ -1114,7 +1118,8 @@ test "urgent tickets wait for approval" {
 - **`expect condition`** checks a `Bool` (E095 if it is not, or if it is outside a test). If it is false, the
   test fails there and says what each side of a comparison was.
 - **`calls(name)`** is how many times the test has called `name` so far: an agent, tool, flow, `human.approve`,
-  `human.review`, `human.ask`, `event.wait` or `time.sleep`. Outside a test it is E095.
+  `human.review`, `human.ask`, `event.wait` or `time.sleep`. It may be used in a mock too; in `name`'s own
+  mock it includes the call being answered. Outside a test it is E095.
 - **State** (`state ... per thread`) starts at its default in each test, and what the test writes is kept for
   that test only. `expect thread.NAME == ...` reads it.
 - **Budgets apply**: each mocked agent call counts as one call that costs nothing and takes no tokens, so a
