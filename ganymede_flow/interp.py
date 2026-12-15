@@ -19,7 +19,7 @@ from .budget import wait_seconds
 from .checker import WAITS
 from .stdlib import HELPERS
 from .effects import NO_EVENT
-from .errors import BudgetExceeded, ExpectFailed, FlowFail, RuntimeFlowError, Suspended, failure_of
+from .errors import BudgetExceeded, ExpectFailed, FlowFail, RuntimeFlowError, Suspended, ToolFailure, failure_of
 from .trace import Tracer
 from .typeops import EditType, ValidationError, variants_to_json
 from .values import Variant, short, to_jsonable
@@ -172,6 +172,8 @@ class Interpreter:
             v = self.conform(self.eval(s.value, scope), self.chk.type_set(flow.ret))
             self.check_limits(flow.ret, v, f"the value `{flow.name}` returns", s.pos)
             raise _Return(v)
+        elif isinstance(s, N.Fail) and s.tool_error:     # in a tool's mock: the tool failed
+            raise ToolFailure(self.eval(s.message.args[0], scope))
         elif isinstance(s, N.Fail):
             raise FlowFail(self.eval(s.message, scope))
         elif isinstance(s, N.Break):

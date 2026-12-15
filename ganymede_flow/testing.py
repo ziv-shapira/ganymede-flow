@@ -20,7 +20,7 @@ from .budget import BudgetMeter
 from .checker import MOCKABLE
 from .effects import NO_EVENT, LiveEffects, declined_message
 from .host import HostSettings, make_bridge
-from .errors import BudgetExceeded, ExpectFailed, FlowFail, GanymedeError, MockError
+from .errors import BudgetExceeded, ExpectFailed, FlowFail, GanymedeError, MockError, ToolFailure
 from .interp import Interpreter
 from .trace import Tracer
 from .typeops import EditType, ValidationError, variants_to_json
@@ -277,7 +277,17 @@ class _PyMockEffects(TestEffects):
         else:
             named = dict(zip([p.name for p in self.chk.callables[name].params], args))
         self._record(name, named)
-        got = self.tester._answer(name, named)
+        is_tool = isinstance(self.chk.callables.get(name), N.ToolDecl)
+        try:
+            got = self.tester._answer(name, named)
+        except ToolFailure:
+            if is_tool:
+                raise
+            raise MockError(f"the mock of `{name}` raised ToolFailure, which only a tool's mock may") from None
+        if isinstance(got, ToolFailure):
+            if not is_tool:
+                raise MockError(f"the mock of `{name}` gave ToolFailure, which only a tool's mock may")
+            raise got
         return _as_variant(got, name) if name in _PEOPLE else got
 
     def call_tool(self, tool, args: dict, held=None, holder: str = "flow") -> Any:

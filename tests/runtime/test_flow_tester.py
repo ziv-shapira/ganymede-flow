@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 import ganymede_flow  # noqa: E402
-from ganymede_flow import FlowFailed, FlowTester, GanymedeUsageError, MockError  # noqa: E402
+from ganymede_flow import FlowFailed, FlowTester, GanymedeUsageError, MockError, ToolFailure  # noqa: E402
 
 SRC = """
 type Ticket = { category: billing | bug, urgency: routine | urgent, summary: Text max 20 }
@@ -142,3 +142,42 @@ def test_mistakes_are_reported(app):
 def test_nothing_is_journaled(app):
     app.tester({"classify": ROUTINE, "draft_reply": "x"}).run("triage", "x")
     assert app.runs() == []
+
+
+def test_a_tool_mock_can_fail_with_tool_failure():
+    d = Path(tempfile.mkdtemp())
+    (d / "ganymede.toml").write_text('[project]\nname = "t"\n', encoding="utf-8")
+    (d / "main.gmd").write_text("""
+tool fetch(url: Text) -> Text needs [] = python "x:fetch"
+agent sum(t: Text) -> Text { "Sum up {t}" }
+
+flow get(url: Text) -> Text {
+  match try fetch(url) {
+    ok(v) => return v
+    failed(err) => { if err.kind == tool_error { return "retry: " + fetch(url) } else { return "other" } }
+  }
+}
+
+flow raw(url: Text) -> Text {
+  return fetch(url)
+}
+
+flow summed(t: Text) -> Text {
+  return sum(t)
+}
+""", encoding="utf-8")
+    with ganymede_flow.load(d) as app:
+        t = app.tester().mock("fetch", ToolFailure("429 rate limited"), "200 OK")    # fails, then succeeds
+        assert t.run("get", "u") == "retry: 200 OK"
+        assert len(t.calls("fetch")) == 2
+
+        def flaky(url):
+            raise ToolFailure("timed out: " + url)
+        with pytest.raises(FlowFailed) as e:
+            app.tester({"fetch": flaky}).run("raw", "u")
+        assert e.value.kind == "tool_error" and "timed out: u" in e.value.message
+
+        with pytest.raises(MockError, match="only a tool's mock"):
+            app.tester({"sum": ToolFailure("x")}).run("summed", "a")
+        with pytest.raises(MockError, match="only a tool's mock"):
+            app.tester({"sum": lambda t: (_ for _ in ()).throw(ToolFailure("x"))}).run("summed", "a")

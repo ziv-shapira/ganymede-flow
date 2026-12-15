@@ -23,7 +23,7 @@ with ganymede_flow.load("my-app") as app:
 **The public API is exactly the names in `ganymede_flow.__all__`**, with the members listed on this page:
 
 `load`, `run`, `Project`, `RunResult`, `TestResult`, `EvalResult`, `FlowTester`, `GanymedeError`,
-`GanymedeCheckError`, `GanymedeUsageError`, `RunFailed`, `FlowFailed`, `MockError`, `__version__`
+`GanymedeCheckError`, `GanymedeUsageError`, `RunFailed`, `FlowFailed`, `MockError`, `ToolFailure`, `__version__`
 
 Everything else is internal and can change in any release, including:
 - every submodule (`ganymede_flow.parser`, `.checker`, `.journal`, `.runner`, ...)
@@ -162,7 +162,7 @@ def test_urgent_tickets_are_approved_first(app):
 
 | Member | Returns | Meaning |
 |---|---|---|
-| `mock(name, *answers)` | `FlowTester` | Answer every call of agent or tool `name`, or of `human.approve`, `human.review`, `human.ask` or `event.wait`. With one answer, a callable is called with the call's arguments (an agent's or tool's by parameter name, a person's or event's by position: the value, the question, the event's name) and returns the answer; anything else answers every call. With several answers, each call takes the next, and one call too many is a `MockError`. Replaces an earlier mock of `name`. |
+| `mock(name, *answers)` | `FlowTester` | Answer every call of agent or tool `name`, or of `human.approve`, `human.review`, `human.ask` or `event.wait`. With one answer, a callable is called with the call's arguments (an agent's or tool's by parameter name, a person's or event's by position: the value, the question, the event's name) and returns the answer; anything else answers every call. With several answers, each call takes the next, and one call too many is a `MockError`. For a tool, an answer that is a `ToolFailure("...")`, or a callable that raises one, makes that call fail as a real tool that raised or timed out would: `try` sees `tool_error`. `mock("fetch", ToolFailure("429"), "ok")` fails the first call and answers the second. Replaces an earlier mock of `name`. |
 | `real(*names)` | `FlowTester` | Run these tools for real, sandboxed as in a run, instead of mocking them. |
 | `run(flow, *args, file=None, state=None, **kwargs)` | the result | Run `flow` with these arguments (by position or by name, as for `Project.run`) and return its result as plain Python data. `state={"profile": {...}}` gives [thread state](language.md#state) starting values (checked against their types); others start at their defaults. Raises `FlowFailed` if it fails, `MockError` if it calls something not mocked or a mock's answer does not fit, and `GanymedeUsageError` for an unknown flow or bad arguments. Budgets apply, each mocked agent call counting as one call that costs nothing. |
 | `state` | `dict` | The thread state after the last `run`, by name, as plain Python data: its starting values and what the flow wrote. A state holding neither is not listed. |
@@ -205,8 +205,9 @@ catches it all. Of its subclasses, these are public:
 | `GanymedeCheckError` | A `.gmd` file does not parse or check. `str()` shows the problems like `gmd check`. | `path`, `source`, `diagnostics` |
 | `GanymedeUsageError` | The call itself is wrong: an unknown flow, wrong arguments, no model access, a missing price. | |
 | `RunFailed` | `run()` or `RunResult.value()` on a run that did not finish. | `result` (the `RunResult`) |
-| `FlowFailed` | `FlowTester.run()` on a flow that failed: a `fail` nothing caught, or a mocked rejection. | `message`, `kind` (`flow_failed` or `declined`) |
-| `MockError` | `FlowTester.run()` on a flow that calls something not mocked, or gets an answer that does not fit; also a mock that names no agent or tool, or a flow. | |
+| `FlowFailed` | `FlowTester.run()` on a flow that failed: a `fail` nothing caught, or a mocked rejection. | `message`, `kind` (`flow_failed`, `declined`, or `tool_error` for a mocked tool failure nothing caught) |
+| `MockError` | `FlowTester.run()` on a flow that calls something not mocked, or gets an answer that does not fit; also a mock that names no agent or tool, or a flow, and a `ToolFailure` from the mock of anything but a tool. | |
+| `ToolFailure` | Not by ganymede-flow: a `FlowTester` mock of a tool gives or raises it to make that call fail (`try` sees `tool_error`). | `message` |
 
 Other subclasses can be raised, for example for an invalid `ganymede.toml` or a journal written by a newer
 version. Their class names are internal, so catch them as `GanymedeError`. `load()` also raises

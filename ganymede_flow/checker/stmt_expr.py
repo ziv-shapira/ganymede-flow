@@ -86,6 +86,8 @@ class StmtExprMixin:
             if t is not None and t != BOOL:
                 self.err("E095", f"`expect` needs a Bool, but this is {fmt_t(t)}", s.pos, 6,
                          help="compare it: `expect x == value`")
+        elif isinstance(s, N.Fail) and self.tool_failure(s, env):
+            pass
         elif isinstance(s, N.Fail):
             t = self.expr(s.message, env, TEXT)
             if t is not None and not self.fits(t, TEXT):
@@ -249,6 +251,29 @@ class StmtExprMixin:
         if isinstance(e, N.ParFor):
             return self.par_for(e, env, expected)
         return None
+
+    def tool_failure(self, s: N.Fail, env) -> bool:
+        """`fail tool_error("...")`: in the mock of a tool, the tool fails as a real one that raised or timed out
+        would (`try` sees `tool_error`); anywhere else it is E102. False: an ordinary `fail`."""
+        c = s.message
+        if not (isinstance(c, N.Call) and c.name == "tool_error" and c.name not in self.callables):
+            return False
+        m = self.in_mock
+        if m is None or not isinstance(self.callables.get(m.name), N.ToolDecl):
+            where = f"the mock of `{m.name}`, which is not a tool" if m is not None else "a flow or a test"
+            self.err("E102", f"`fail tool_error(...)` is only for the mock of a tool, not {where}", s.pos, 4,
+                     help='in a tool\'s mock, `fail tool_error("timed out")` makes the call fail; elsewhere, '
+                          '`fail "..."`')
+            return True
+        if len(c.args) != 1:
+            self.err("E102", "`tool_error` takes one Text message: `fail tool_error(\"429 rate limited\")`",
+                     c.pos, len(c.name))
+            return True
+        t = self.expr(c.args[0], env, TEXT)
+        if t is not None and not self.fits(t, TEXT):
+            self.err("E012", f"`tool_error` takes a Text message, but this is {fmt_t(t)}", c.args[0].pos, 1)
+        s.tool_error = True
+        return True
 
     def test_call(self, c: N.Call, env):
         """Calls that mean something special in tests: `calls(name)`, the payload variants a mock of a person or an
