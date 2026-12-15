@@ -1086,6 +1086,22 @@ test "urgent tickets wait for approval" {
   declared return type: its shape is checked before the test runs (E012), its limits when it runs. A mock
   only computes: it cannot call an agent, tool, flow or person (E094). One mock answers every call: to vary
   the answer, use `if` or `match` on the arguments.
+- **A tool's mock can make the call fail** with `fail tool_error("...")`, as a real tool that raised, crashed
+  or timed out would: `try` sees `failed` with kind `tool_error` and that message, and nothing catching it
+  fails the test. Use it to test a flow's handling of timeouts, rate limits and errors without a network:
+
+  ```
+  test "rate limited" {
+    mock fetch(url) {
+      if url == "slow" { fail tool_error("timed out") }
+      fail tool_error("429 rate limited")
+    }
+    expect get("slow") == "fallback"
+  }
+  ```
+
+  A plain `fail "..."` in a mock is a flow failure (`flow_failed`), as anywhere else. `fail tool_error(...)`
+  anywhere but the mock of a tool is E102.
 - **People and events are mocked the same way.** `mock human.approve(v)` gives `approved` or
   `rejected("why")` (a rejection fails the run as it would for real, so `try` can catch it).
   `mock human.review(v)` gives `approved`, `edited(value)` or `rejected("why")`. `mock human.ask(q)` gives the
@@ -1275,6 +1291,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E099 | `thread.NAME` where no `state NAME` is declared; a write to one field of a state (it is written whole); or a state's default that calls something or reads a state. |
 | E100 | A union that holds both a map and a record, at any depth: both are JSON objects. |
 | E101 | An `= mcp` tool whose target is not `"server:tool"`, or names a server `ganymede.toml` does not declare (`[mcp.NAME]`). |
+| E102 | `fail tool_error(...)` outside the mock of a tool (in a flow, a test's body, or the mock of an agent, person or event), or with other than one `Text` message. |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true, because of the types or a declared range (`priority > 5` with `priority: Int in 1..5`). |
 | W005 | A `match` arm that never runs: it comes after `_`, or names a variant an earlier arm matches. |
