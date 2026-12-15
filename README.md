@@ -1,4 +1,4 @@
-# ganymede-flow
+<h1><img src="https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/logo/logo.svg" alt="ganymede-flow" width="300"></h1>
 
 [![PyPI](https://img.shields.io/pypi/v/ganymede-flow-cli.svg)](https://pypi.org/project/ganymede-flow-cli/)
 [![Python versions](https://img.shields.io/pypi/pyversions/ganymede-flow.svg)](https://pypi.org/project/ganymede-flow/)
