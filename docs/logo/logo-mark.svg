@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="t">
+  <title id="t">ganymede-flow</title>
+  <defs>
+    <linearGradient id="moon" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5468e6"/><stop offset="1" stop-color="#26307f"/></linearGradient>
+    <clipPath id="disc"><circle cx="32" cy="31" r="17"/></clipPath>
+  </defs>
+  <g transform="translate(32 34) rotate(-18)" fill="none" stroke="#7c96ff" stroke-width="2.5" stroke-linecap="round">
+    <path d="M -29 0 A 29 9 0 0 1 29 0" opacity="0.45"/>
+  </g>
+  <circle cx="32" cy="31" r="17" fill="url(#moon)"/>
+  <line x1="32" y1="14" x2="32" y2="8" stroke="#7c96ff" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="32" cy="6.5" r="3" fill="#7c96ff"/>
+  <g clip-path="url(#disc)" fill="none" stroke="#fff" stroke-linecap="round" opacity="0.2">
+    <path d="M 14 21 C 22 16, 36 18, 50 12" stroke-width="2.5"/>
+  </g>
+  <rect x="23.5" y="24" width="5" height="9" rx="2.5" fill="#fff"/>
+  <rect x="35.5" y="24" width="5" height="9" rx="2.5" fill="#fff"/>
+  <g transform="translate(32 34) rotate(-18)">
+    <path d="M 29 0 A 29 9 0 0 1 -29 0" fill="none" stroke="#7c96ff" stroke-width="2.5" stroke-linecap="round"/>
+    <circle cx="-25.1" cy="4.5" r="3.4" fill="#fff" stroke="#7c96ff" stroke-width="2.4"/>
+    <circle cx="0" cy="9" r="4" fill="#7c96ff" stroke="#fff" stroke-width="1.8"/>
+    <circle cx="25.1" cy="4.5" r="3.4" fill="#fff" stroke="#7c96ff" stroke-width="2.4"/>
+  </g>
+</svg>
