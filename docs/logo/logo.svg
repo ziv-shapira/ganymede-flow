@@ -25,5 +25,8 @@
     <circle cx="0" cy="9" r="4" fill="#7c96ff" stroke="#fff" stroke-width="1.8"/>
     <circle cx="25.1" cy="4.5" r="3.4" fill="#fff" stroke="#7c96ff" stroke-width="2.4"/>
   </g>
-  <text x="74" y="41" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" font-weight="700" letter-spacing="-0.5" class="word">ganymede<tspan fill="#7c96ff" font-weight="600">-flow</tspan></text>
+  <path id="wave" d="M74,41 C119,33 163,48 207,39 S258,32 280,37" fill="none"/>
+  <text font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" font-weight="700" letter-spacing="-0.5" class="word"><textPath href="#wave">ganymede<tspan fill="#7c96ff" font-weight="600">-flow</tspan></textPath></text>
+  <path d="M207,47 C236,44 250,38 272,41" fill="none" stroke="#7c96ff" stroke-width="1.6" stroke-linecap="round" opacity=".55"/>
+  <circle cx="274.5" cy="41.5" r="2.4" fill="#7c96ff"/>
 </svg>
