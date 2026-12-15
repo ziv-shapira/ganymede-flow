@@ -22,6 +22,7 @@ Still language version 1 and journal format 5. The Python API adds `ToolFailure`
   flow handles timeouts, rate limits and outages without a network. With `FlowTester`, give or raise
   `ganymede_flow.ToolFailure("...")` from a tool's mock: `tester.mock("fetch", ToolFailure("429"), "ok")`
   fails the first call and answers the retry. A plain `fail "..."` in a mock still fails the flow as before.
+  `fail tool_error(...)` anywhere but a tool's mock, or without one `Text` message, is the new check error E102.
 - **A mock can answer by call number.** `calls(fetch)` in `fetch`'s own mock is the number of the call being
   answered, so `if calls(fetch) == 1 { fail tool_error("429") }` fails the first call and lets the retry
   through. It counts across the whole test.
