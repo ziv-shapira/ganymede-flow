@@ -5,6 +5,8 @@
 [![CI](https://github.com/ziv-shapira/ganymede-flow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ziv-shapira/ganymede-flow/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/ziv-shapira/ganymede-flow/blob/main/LICENSE)
 
+<a href="https://lounge.ai/@ziv-shapira"><img src="https://lounge.ai/api/badge/ziv-shapira" alt="Ziv Shapira on AI Lounge" height="28"></a>
+
 **Typed agent workflows you can put into production.**
 
 Write an LLM workflow in a small, checked language, and know before it runs what each agent returns, what the run
