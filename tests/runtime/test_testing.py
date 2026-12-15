@@ -619,3 +619,58 @@ def test_cli_several_scorers_repeat_and_baseline():
                        "--score", "polite", "--mock", d / "worse.json", "--baseline", d / "base.json",
                        "--journal", d / "j.db")
     assert code == 1 and "polite           1.000 → 0.000 (-1.000)" in out
+
+
+# ---------------------------------------------------------------- a mocked tool that fails
+TOOL_FAILS = """
+tool fetch(url: Text) -> Text needs [] = python "x:fetch"
+agent sum(t: Text) -> Text { "Sum up {t}" }
+
+flow get(url: Text) -> Text {
+  match try fetch(url) {
+    ok(v) => return v
+    failed(err) => { if err.kind == tool_error { return "tool_error: " + err.message } else { return "other" } }
+  }
+}
+
+flow get_raw(url: Text) -> Text {
+  return fetch(url)
+}
+"""
+
+
+def test_fail_tool_error_in_a_tool_mock_is_a_tool_error():
+    r = results(TOOL_FAILS + """
+test "rate limited" {
+  mock fetch(url) {
+    if url == "slow" { fail tool_error("timed out") }
+    fail tool_error("429 rate limited: " + url)
+  }
+  expect get("a") == "tool_error: 429 rate limited: a"
+  expect get("slow") == "tool_error: timed out"
+  expect calls(fetch) == 2
+}
+
+test "uncaught" {
+  mock fetch(url) { fail tool_error("503") }
+  expect get_raw("a") == "x"
+}
+
+test "plain fail stays a flow failure" {
+  mock fetch(url) { fail "nope" }
+  expect get("a") == "other"
+}
+""")
+    assert r["rate limited"].passed, r["rate limited"].message
+    assert not r["uncaught"].passed and "503" in r["uncaught"].message
+    assert r["plain fail stays a flow failure"].passed, r["plain fail stays a flow failure"].message
+
+
+def test_fail_tool_error_outside_a_tool_mock_is_e102():
+    assert codes(TOOL_FAILS + 'flow f() -> Text {\n  fail tool_error("x")\n}\n') == ["E102"]
+    assert "E102" in codes(TOOL_FAILS + 'test "t" {\n  mock sum(t) { fail tool_error("x") }\n'
+                                        '  mock fetch(u) = "a"\n  expect get("a") == "a"\n}\n')
+    assert "E102" in codes(TOOL_FAILS + 'test "t" {\n  mock fetch(u) { fail tool_error("a", "b") }\n'
+                                        '  expect get("a") == "a"\n}\n')
+    assert "E012" in codes(TOOL_FAILS + 'test "t" {\n  mock fetch(u) { fail tool_error(1) }\n'
+                                        '  expect get("a") == "a"\n}\n')
