@@ -11,7 +11,7 @@ The public Python API is exactly the names in __all__, documented in docs/python
 __version__ = "1.6.7"
 
 _API = ("load", "run", "Project", "RunResult", "GanymedeError", "GanymedeCheckError", "GanymedeUsageError",
-        "RunFailed", "TestResult", "EvalResult", "FlowTester", "FlowFailed", "MockError")
+        "RunFailed", "TestResult", "EvalResult", "FlowTester", "FlowFailed", "MockError", "ToolFailure")
 __all__ = ["__version__", *_API]
 
 

@@ -17,6 +17,16 @@ class FlowFail(GanymedeError):
         self.message, self.kind, self.catchable = message, kind, catchable
 
 
+class ToolFailure(FlowFail):
+    """A mocked tool call that fails as a real tool that raised or timed out would: `try` sees `tool_error`.
+
+    Raised by `fail tool_error("...")` in a tool's mock, and by a `FlowTester` mock of a tool, either raised from a
+    callable or given as one of its answers: `tester.mock("fetch", ToolFailure("429"), "ok")`."""
+
+    def __init__(self, message: str):
+        super().__init__(str(message), kind="tool_error")
+
+
 class RuntimeFlowError(GanymedeError):
     """The interpreter hit something the checker should have prevented, or an unsupported feature."""
 

@@ -480,6 +480,7 @@ class Return:
 class Fail:
     message: Any                       # an expression giving Text
     pos: Pos = NOPOS
+    tool_error: bool = False           # `fail tool_error("...")` in a tool's mock (set by the checker): the tool failed
 
 
 @dataclass

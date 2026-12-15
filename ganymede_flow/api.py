@@ -53,7 +53,7 @@ def _parse(source: str):
 from .project import Manifest, discover, journal_location, tool_base_dirs
 from .providers import MockProvider, build_provider
 from .testing import FlowFailed, FlowTester, TestResult  # noqa: F401  (public: ganymede_flow.TestResult, ...)
-from .errors import MockError  # noqa: F401  (public: ganymede_flow.MockError)
+from .errors import MockError, ToolFailure  # noqa: F401  (public: ganymede_flow.MockError, ganymede_flow.ToolFailure)
 from .evals import EvalResult  # noqa: F401  (public: ganymede_flow.EvalResult)
 from .runner import (RunOptions, StateError, awaiting, cancel_run, check_state_value, deliver_event, require_thread,
                      resume_run, start_run)

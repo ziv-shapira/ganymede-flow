@@ -40,6 +40,7 @@ Capability rules (all static, nothing is inferred):
         a state's default that is not a plain value (it calls something, or reads a state)
   E100  a union with both a map and a record in it, at any depth (both are JSON objects)
   E101  an `= mcp` tool whose target is not "server:tool", or names a server ganymede.toml does not declare
+  E102  `fail tool_error(...)` outside the mock of a tool, or without one Text message
   W008  a tool on an MCP server, which runs outside the sandbox (reported once per server)
   W007  a `mock` or `real` that nothing the test runs can reach
   W006  a tool needs a made-up kind (`db.write`) that ganymede.toml [capabilities] does not map to fs/net/shell
