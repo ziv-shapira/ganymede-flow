@@ -74,6 +74,15 @@ The tests also run from a plain checkout without installing anything (`pyproject
 on the path). CI runs them on Linux with Python 3.12, 3.13, 3.14 and 3.15, plus a Windows smoke job, so please
 keep code portable: use `pathlib`, and never assume `/` in paths or a POSIX shell.
 
+The Python 3.14 job also measures coverage: its run's summary page shows the total and a table by file, and the
+full HTML report is attached to the run as `coverage-html`. To see it locally:
+
+```sh
+pip install coverage
+python -m coverage run -m pytest
+python -m coverage report        # or: python -m coverage html, then open htmlcov/index.html
+```
+
 ## Repository layout
 
 ```
