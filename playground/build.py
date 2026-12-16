@@ -23,6 +23,8 @@ ROOT = HERE.parent
 PROJECTS = [
     ("Support triage", "support-triage", "Sorts a customer message into a typed ticket; urgent ones wait for a person.",
      "demo", "src/main.gmd", [], "I was charged twice this month!"),
+    ("Refund batch", "refund-batch", "Settles a night's refund tickets in parallel; refunds over $100 wait for a person.",
+     "examples/refund-batch", "src/batch.gmd", [], '[{"id": "T-101", "order": "A-2001", "message": "The teapot arrived in pieces."}]'),
     ("Refund desk", "refund-desk", "A support assistant that may refund orders, with a person approving each refund.",
      "examples/refund-desk", "src/desk.gmd", [], "Order A-1042 arrived broken"),
     ("Invoice intake", "invoice-intake", "Reads an invoice, checks its sums, then waits up to a week for the payment.",
@@ -35,12 +37,14 @@ PROJECTS = [
 
 # Why an example cannot be run in the browser, where it cannot: the page says so instead of failing.
 NO_RUN = {
+    "refund-batch": "Its flow looks orders up and pays refunds through tools, and tools don't run in the browser, so "
+                    "check, estimate and test it here, then run it on your machine with gmd run.",
     "pr-review": "Its flow calls git itself, and tools don't run in the browser, so check and test it here, then run "
                  "it on your machine with gmd run.",
 }
 
 # The flow the Run box picks, where it is not the file's first one.
-RUN_FLOW = {"research-brief": "brief"}
+RUN_FLOW = {"research-brief": "brief", "refund-batch": "refund_batch"}
 
 
 def build(out: Path) -> None:

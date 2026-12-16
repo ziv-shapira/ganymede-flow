@@ -345,7 +345,7 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("run", help="execute a flow (journaled, so it can be resumed)")
     r.add_argument("file")
     r.add_argument("flow", help="name of the flow to run")
-    r.add_argument("args", nargs="*", help="flow arguments in order (Text as-is, other types as JSON)")
+    r.add_argument("args", nargs="*", help="flow arguments in order (Text as-is, other types as JSON, or @FILE to read the JSON from a file)")
     r.add_argument("--mock", metavar="FILE", help="replay scripted agent responses instead of calling a model")
     r.add_argument("--yes", action="store_true", help="auto-approve human.approve steps")
     r.add_argument("--quiet", action="store_true", help="suppress the execution trace")

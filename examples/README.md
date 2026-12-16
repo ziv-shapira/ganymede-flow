@@ -7,6 +7,7 @@ needed), then read its `src/*.gmd` file, which is commented as a walkthrough.
 |---|---|---|
 | [pr-review](pr-review/) | Reviews a branch's changes file by file and drafts one review comment | `par for`, scoped `shell("git")`, `human.review` with a rewrite loop, typed findings |
 | [research-brief](research-brief/) | Researches a topic on Wikipedia and writes a one-page brief | `net` scoped to one host, `try` for partial failure, a model per job, prompt templates |
+| [refund-batch](refund-batch/) | Settles a night's refund tickets in parallel; refunds over $100 wait for a person | `par for` over 12 tickets, the worst case as a formula (`1 + 2·n`), the flow checking the model's decision, `try` turning every failure into an outcome, a non-idempotent payment tool |
 | [refund-desk](refund-desk/) | A support assistant that can refund orders, with a person approving each refund | tool `approval`, per-customer memory and `state`, capabilities you define, `human.ask` |
 | [invoice-intake](invoice-intake/) | Reads an invoice, checks its sums, waits a week for payment | `Document` input, `fs.read` scoped to a folder, `human.review` edits, `event.wait` |
 | [checkout](checkout/) | Sells a product with a Stripe BUY link and finishes when the payment's webhook arrives | `run.id()`, `event.wait` showing the link while it waits, a `signature = "stripe"` webhook, prices kept in code |

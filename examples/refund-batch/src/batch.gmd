@@ -1,0 +1,220 @@
+// A nightly refund batch: settle a night's refund tickets in parallel. A model reads each ticket against its
+// order and decides; the flow, not the model, checks the amount; refunds over $100 wait for a person; and one
+// ticket that goes wrong never sinks the batch.
+//
+//   gmd estimate src/batch.gmd          (the worst case, and how it grows with the number of tickets)
+//   gmd test                            (no API key needed)
+//   gmd run src/batch.gmd refund_batch "@tickets.json" --mock mock.json --yes      (@FILE: the JSON is in a file)
+
+type Ticket = {
+  id:      Text matching "^T-[0-9]+$",
+  order:   Text matching "^A-[0-9]+$" "The order the customer wants money back for.",
+  message: Text max 2000
+}
+
+type Order = {
+  id:          Text matching "^A-[0-9]+$",
+  item:        Text,
+  total_cents: Int in 0..10000000,
+  status:      paid | shipped | delivered | refunded
+}
+
+// What the model decides for one ticket. Its answer must fit this type, or it is asked again.
+type Decision = {
+  verdict:      refund | decline | ask_customer,
+  amount_cents: Int in 0..50000 "How much to refund, in cents; 0 unless the verdict is refund. At most $500.",
+  reason:       Text max 300 "One sentence, for the person who reads the report."
+}
+
+type Refund   = { ticket: Text, order: Text, cents: Int }
+type Approval = { ticket: Text, order: Text, cents: Int, reason: Text }   // what the person sees
+type Outcome = refund_paid(Refund) | not_refunded(Text) | for_a_person(Text) | refund_failed(Text)
+
+type Report = {
+  refunded:       [Text] max 50,
+  refunded_cents: Int,
+  declined:       [Text] max 50,
+  for_a_person:   [Text] max 50,
+  failed:         [Text] max 50,
+  note:           Text max 800
+}
+
+// `orders.read` and `payments.write` are kinds of authority this project makes up; ganymede.toml says which host
+// each may reach. A refund is not `idempotent`: after a crash in the middle of one, the run refuses to guess
+// whether the money went out, instead of paying twice.
+tool orders.lookup(order: Text "An order id, like A-2001") -> Order "Looks up an order."
+  needs [orders.read] idempotent = python "tools.payments:lookup"
+
+tool payments.refund(order: Text, amount_cents: Int in 1..50000) -> Text "Refunds part or all of an order."
+  needs [payments.write] = python "tools.payments:refund"
+
+agent assess(ticket: Ticket, order: Order) -> Decision
+  with { rounds: 2, max_tokens: 1000, system: "You settle refund requests for a small online shop. Refund delivered orders that arrived damaged or never arrived, up to the order's total. Decline requests that do not say what went wrong. Ask the customer when you cannot tell." }
+  { "The order:\n{order}\n\nThe customer's request ({ticket.id}):\n{ticket.message}" }
+
+agent summarize(report: Report) -> Text
+  with { max_tokens: 1000 }
+  { "Write three sentences for the support lead about tonight's refunds: what was paid, what was declined, and what needs a person.\n\n{report}" }
+
+// One ticket. Every way it can go wrong becomes an outcome, so the batch keeps going.
+flow settle(t: Ticket) -> Outcome
+  grants [orders.read, payments.write]
+{
+  match try orders.lookup(t.order) {
+    failed(e) => return for_a_person(t.id)
+    ok(order) => {
+      match try assess(t, order) {
+        failed(e) => return for_a_person(t.id)
+        ok(d) => {
+          match d.verdict {
+            decline      => return not_refunded(t.id)
+            ask_customer => return for_a_person(t.id)
+            refund       => {
+              // The model proposes; the flow checks. Nothing over the order's total is paid, whatever it says.
+              if d.amount_cents < 1 or d.amount_cents > order.total_cents or order.status != delivered {
+                return for_a_person(t.id)
+              }
+              if d.amount_cents > 10000 {
+                // Over $100: a person signs off. The run waits here, for days if need be, without holding a
+                // process, while the other tickets carry on.
+                match try human.approve({ ticket: t.id, order: order.id, cents: d.amount_cents, reason: d.reason }) {
+                  failed(e) => return not_refunded(t.id)
+                  ok(yes)   => {}
+                }
+              }
+              match try payments.refund(order.id, d.amount_cents) {
+                failed(e) => return refund_failed(t.id)
+                ok(receipt) => return refund_paid({ ticket: t.id, order: order.id, cents: d.amount_cents })
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+flow tally(r: Report, o: Outcome) -> Report {
+  match o {
+    refund_paid(x)   => return { r with refunded: list.append(r.refunded, x.ticket), refunded_cents: r.refunded_cents + x.cents }
+    not_refunded(id) => return { r with declined: list.append(r.declined, id) }
+    for_a_person(id) => return { r with for_a_person: list.append(r.for_a_person, id) }
+    refund_failed(id) => return { r with failed: list.append(r.failed, id) }
+  }
+}
+
+// `gmd estimate` shows this growing as 1 + 2·n calls for n tickets: two tries at each decision, and one summary.
+flow refund_batch(tickets: [Ticket]) -> Report
+  grants [orders.read, payments.write]
+  within { calls: 110, cost: $2.50, time: 30min }     // time waiting for a person does not count
+{
+  let outcomes = par for t in tickets max 50 { settle(t) }
+
+  let mut r: Report = { refunded: [], refunded_cents: 0, declined: [], for_a_person: [], failed: [], note: "" }
+  for o in outcomes max 50 {
+    r = tally(r, o)
+  }
+  return { r with note: summarize(r) }
+}
+
+// ---------------------------------------------------------------- tests (no model, no money)
+
+test "small refunds are paid, a large one waits for a person, and a decline is reported" {
+  mock orders.lookup(order) = { id: order, item: "Teapot", total_cents: 50000, status: delivered }
+  mock assess(ticket, order) {
+    if ticket.id == "T-1" { return { verdict: refund, amount_cents: 3400, reason: "Arrived broken." } }
+    if ticket.id == "T-2" { return { verdict: refund, amount_cents: 25000, reason: "Never arrived." } }
+    return { verdict: decline, amount_cents: 0, reason: "Says nothing went wrong." }
+  }
+  mock human.approve(v) = approved
+  mock payments.refund(order, amount_cents) = "ok"
+  mock summarize(report) = "Two refunds paid, one declined."
+
+  let r = refund_batch([{ id: "T-1", order: "A-1", message: "broken" },
+                        { id: "T-2", order: "A-2", message: "never came" },
+                        { id: "T-3", order: "A-3", message: "changed my mind" }])
+  expect r.refunded == ["T-1", "T-2"]
+  expect r.refunded_cents == 28400
+  expect r.declined == ["T-3"]
+  expect calls(human.approve) == 1
+  expect calls(payments.refund) == 2
+}
+
+test "a person turning down a large refund means it is not paid" {
+  mock orders.lookup(order) = { id: order, item: "Lamp", total_cents: 30000, status: delivered }
+  mock assess(ticket, order) = { verdict: refund, amount_cents: 20000, reason: "Broken." }
+  mock human.approve(v) = rejected("too much for a lamp")
+  mock payments.refund(order, amount_cents) = "ok"
+  mock summarize(report) = "-"
+
+  let r = refund_batch([{ id: "T-9", order: "A-9", message: "broken" }])
+  expect r.declined == ["T-9"]
+  expect calls(payments.refund) == 0
+}
+
+test "the flow refuses more than the order's total, whatever the model says" {
+  mock human.approve(v) = approved
+  mock orders.lookup(order) = { id: order, item: "Mug", total_cents: 1200, status: delivered }
+  mock assess(ticket, order) = { verdict: refund, amount_cents: 5000, reason: "Broken." }
+  mock payments.refund(order, amount_cents) = "ok"
+  mock summarize(report) = "-"
+
+  let r = refund_batch([{ id: "T-5", order: "A-5", message: "broken" }])
+  expect r.for_a_person == ["T-5"]
+  expect calls(payments.refund) == 0
+}
+
+test "an order that is not delivered goes to a person" {
+  mock human.approve(v) = approved
+  mock orders.lookup(order) = { id: order, item: "Rug", total_cents: 9000, status: shipped }
+  mock assess(ticket, order) = { verdict: refund, amount_cents: 9000, reason: "Not here yet." }
+  mock payments.refund(order, amount_cents) = "ok"
+  mock summarize(report) = "-"
+
+  expect refund_batch([{ id: "T-6", order: "A-6", message: "where is it" }]).for_a_person == ["T-6"]
+}
+
+test "a payment outage fails one refund, not the batch" {
+  mock human.approve(v) = approved
+  mock orders.lookup(order) = { id: order, item: "Vase", total_cents: 4000, status: delivered }
+  mock assess(ticket, order) = { verdict: refund, amount_cents: 4000, reason: "Broken." }
+  mock payments.refund(order, amount_cents) {
+    if calls(payments.refund) == 1 { fail tool_error("503 payments unavailable") }
+    return "ok"
+  }
+  mock summarize(report) = "-"
+
+  let r = refund_batch([{ id: "T-7", order: "A-7", message: "broken" },
+                        { id: "T-8", order: "A-8", message: "broken too" }])
+  expect list.len(r.failed) == 1
+  expect list.len(r.refunded) == 1
+}
+
+test "an unknown order and a model that never answers properly both go to a person" {
+  mock human.approve(v) = approved
+  mock payments.refund(order, amount_cents) = "ok"
+  mock orders.lookup(order) {
+    if order == "A-404" { fail tool_error("no order A-404") }
+    return { id: order, item: "Bowl", total_cents: 2000, status: delivered }
+  }
+  mock assess(ticket, order) {
+    fail "the answer did not fit Decision"
+  }
+  mock summarize(report) = "-"
+
+  let r = refund_batch([{ id: "T-10", order: "A-404", message: "broken" },
+                        { id: "T-11", order: "A-11", message: "broken" }])
+  expect r.for_a_person == ["T-10", "T-11"]
+}
+
+test "a customer who has to be asked is left for a person" {
+  mock human.approve(v) = approved
+  mock payments.refund(order, amount_cents) = "ok"
+  mock orders.lookup(order) = { id: order, item: "Cup", total_cents: 1500, status: delivered }
+  mock assess(ticket, order) = { verdict: ask_customer, amount_cents: 0, reason: "Which item?" }
+  mock summarize(report) = "One ticket needs the customer."
+
+  let r = refund_batch([{ id: "T-12", order: "A-12", message: "one of them broke" }])
+  expect r.for_a_person == ["T-12"]
+  expect r.note == "One ticket needs the customer."
+}

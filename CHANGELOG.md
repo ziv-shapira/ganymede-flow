@@ -22,6 +22,18 @@ Still language version 1 and journal format 5. The Python and HTTP APIs are unch
   growth, for example `calls 1 + 4·n + n·m` and `O(n·m)` with `n = len(tickets) ≤ 20, m = len(owners) ≤ 5`.
   The totals are unchanged: they are the formula at each loop's `max`. Flows that don't loop over a parameter
   print exactly what they did before.
+- **`gmd run` reads an argument's JSON from a file.** Write `"@tickets.json"` for any argument that isn't
+  `Text`. This works in every shell, including Windows PowerShell 5.1, which can't pass JSON as an argument.
+  A `Text` argument is still taken as typed, so `"@alice"` stays `@alice`.
+- **A new example, [refund-batch](examples/refund-batch/).** A night's refund tickets settled in parallel, with
+  refunds over $100 waiting for a person, every failure turned into an outcome, and a worst case of
+  `1 + 2·n` calls. Also in the [playground](https://ziv-shapira.github.io/ganymede-flow/#refund-batch).
+- **New README recordings.** Two clips of the refund-batch example replace the single-ticket one: `gmd check`
+  catching an unhandled verdict and a flow that could pay without permission, the worst case as a formula, and
+  seven tests; then a batch that waits for a person on two large refunds and resumes without paying anything twice.
+- **A comparison at a glance.** The README now shows what ganymede-flow, Pydantic AI, LangGraph, Temporal,
+  DBOS, Restate, Inngest and plain Python each do for you, drawn from [docs/comparison.md](docs/comparison.md),
+  which has the sources.
 
 ## 1.6.8 - 2026-12-15
 

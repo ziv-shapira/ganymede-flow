@@ -112,9 +112,10 @@ python playground/build.py
 python -m http.server -d playground/_site 8000
 ```
 
-When a change alters what `gmd check`, `estimate`, `run` or `resume` print for the demo project, run
-`python docs/demo/record.py demo` to record the README animation again. When it alters what `gmd generate` prints,
-or the spec and script in `docs/demo/generate/`, run `python docs/demo/record.py generate`. Both need no API key.
+When a change alters what `gmd check`, `estimate`, `test`, `run` or `resume` print for the refund-batch example,
+run `python docs/demo/record.py batch-check batch-run` to record the README animations again. When it alters what
+`gmd generate` prints, or the spec and script in `docs/demo/generate/`, run `python docs/demo/record.py generate`.
+None of them needs an API key.
 
 The engine never imports the CLI (`tests/meta/test_layering.py` enforces it), so `ganymede-flow` stays usable on its
 own as a library.

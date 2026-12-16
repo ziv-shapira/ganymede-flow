@@ -44,33 +44,44 @@ cd my-app
 gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
 ```
 
-## Watch a run wait for a person, then pick up where it left off
+## Know what a batch can do before it runs
 
-![gmd check finds nothing wrong, gmd estimate shows the worst case is within the budget, gmd run stops to wait for approval, and gmd resume --approve finishes the run, replaying the step it had already done](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/demo.svg)
+A night's refund requests go through one flow, the [refund-batch example](examples/refund-batch): look up each
+order, let a model assess it, pay small refunds, have a person sign off on anything over $100, and report.
 
-`gmd check` finds nothing wrong, `gmd estimate` shows the worst case fits the budget, `gmd run` stops at the
-approval, and `gmd resume --approve` finishes the run, replaying the step it had already done instead of paying
-for it again. The flow it runs is about this long:
+![gmd check finds two mistakes: a verdict the flow never handles, and a sub-flow that can pay although the batch was only allowed to read orders; after the fix, gmd check is clean, gmd estimate shows the worst case growing as 1 + 2n calls and within the budget, and gmd test passes seven tests that reach every match arm](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/batch-check.svg)
+
+`gmd check` catches a model verdict that nothing handles and a flow that could move money it was never allowed to
+touch. `gmd estimate` gives the worst case as a formula in the number of tickets, `1 + 2·n` calls and
+`$0.0180 + $0.0380·n`, and proves it fits the budget at the most tickets the batch accepts. `gmd test` runs seven
+bad nights (a payment outage, an unknown order, a person saying no) with no model and no money, and shows every
+`match` arm was reached.
+
+## Watch it wait for a person, then pick up where it left off
+
+![gmd run settles twelve tickets in parallel and stops with two refunds over $100 waiting for approval; gmd resume --approve replays every finished step from the journal, pays only the two approved refunds, and reports $670.00 refunded](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/batch-run.svg)
+
+The batch settles twelve tickets in parallel and stops with two large refunds waiting for a person, for days if
+need be, holding no process. `gmd resume --approve` replays the refunds already paid from the journal instead of
+paying them again, pays the two that were approved, and reports the night. The part that does the paying:
 
 ```
-type Ticket = { category: billing | bug | feature | other, urgency: routine | urgent, summary: Text }
-
-agent classify(message: Text) -> Ticket
-  { "Read this customer message, pick its category, say whether it is urgent, and summarize it.\n\n{message}" }
-
-agent draft_reply(ticket: Ticket, message: Text) -> Text
-  { "Write a short, friendly reply to the customer.\n\nTicket: {ticket}\n\nTheir message:\n{message}" }
-
-flow triage(message: Text) -> Text
-  within { calls: 10, time: 5min }     // hard limits: the run stops rather than exceed them
-{
-  let ticket = classify(message)
-  if ticket.urgency == urgent {
-    await human.approve(ticket)        // the run waits here until a person signs off
+if d.amount_cents < 1 or d.amount_cents > order.total_cents or order.status != delivered {
+  return for_a_person(t.id)                      // the model proposes; the flow checks
+}
+if d.amount_cents > 10000 {
+  match try human.approve({ ticket: t.id, order: order.id, cents: d.amount_cents, reason: d.reason }) {
+    failed(e) => return not_refunded(t.id)       // a person said no
+    ok(yes)   => {}
   }
-  return draft_reply(ticket, message)
+}
+match try payments.refund(order.id, d.amount_cents) {
+  failed(e)   => return refund_failed(t.id)      // one outage fails one refund, not the batch
+  ok(receipt) => return refund_paid({ ticket: t.id, order: order.id, cents: d.amount_cents })
 }
 ```
+
+Both recordings are real output with a recorded model, made by `python docs/demo/record.py batch-check batch-run`.
 
 ## Or describe it, and let `gmd generate` write it
 
@@ -88,6 +99,7 @@ opens with three things to try: run it, break it and watch the checker catch the
 | Open it | What it does |
 |---|---|
 | [Support triage](https://ziv-shapira.github.io/ganymede-flow/#support-triage) | Sorts a customer message into a typed ticket; urgent ones wait for a person. |
+| [Refund batch](https://ziv-shapira.github.io/ganymede-flow/#refund-batch) | Settles a night's refund tickets in parallel; refunds over $100 wait for a person. |
 | [Refund desk](https://ziv-shapira.github.io/ganymede-flow/#refund-desk) | A support assistant that may refund orders, with a person approving each refund. |
 | [Invoice intake](https://ziv-shapira.github.io/ganymede-flow/#invoice-intake) | Reads an invoice, checks its sums, then waits up to a week for the payment. |
 | [Research brief](https://ziv-shapira.github.io/ganymede-flow/#research-brief) | Plans the questions, researches each in parallel, and writes a one-page brief. |
@@ -118,6 +130,13 @@ are checked by the tool:
 It is for developers taking LLM automations from prototype to production, such as support triage, review bots,
 and research or reporting pipelines, where a wrong answer, a runaway bill or an unapproved action costs
 something real.
+
+![How ganymede-flow compares with Pydantic AI, LangGraph, Temporal, DBOS, Restate, Inngest and plain Python: it checks typed answers, handled outcomes, tool authority and the worst-case cost before a run; the others enforce some of these while it runs or leave them to your code, and they let you run any Python in a step, which ganymede-flow does not](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/comparison/matrix.svg)
+
+Other tools enforce some of these while a run is going, or leave them to your code. ganymede-flow also proves
+them before it starts. The last row is the trade: no arbitrary Python inside a flow, and a small ecosystem. The
+[comparison](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/comparison.md) has the sources and the
+detail behind every cell.
 
 ---
 
@@ -266,7 +285,7 @@ Rather answer a few questions than write anything? See [a project in a minute wi
 | `gmd estimate` | Show a flow's worst case before running it. |
 | `gmd test` | Run the `test` declarations of `.gmd` files, with mocked agents, tools and people (`-k NAME` picks some). |
 | `gmd eval` | Run a flow over a JSONL file of cases, score each result with one or more scorer flows (optionally over repeated runs), and compare with an earlier eval. |
-| `gmd run` / `gmd resume` | Start a run; continue one that paused or stopped (`--approve`, `--answer VALUE`, ...). `--stream` prints the run's [events](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/streaming.md), the model's text included, as JSON lines. |
+| `gmd run` / `gmd resume` | Start a run (an argument that isn't `Text` is JSON, or `"@FILE"` to read the JSON from a file); continue one that paused or stopped (`--approve`, `--answer VALUE`, ...). `--stream` prints the run's [events](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/streaming.md), the model's text included, as JSON lines. |
 | `gmd signal` / `gmd cancel` | Send an event to a run waiting in `event.wait`; cancel a run for good. |
 | `gmd runs` / `gmd show` | List runs; show one step by step. `gmd runs --summary` shows per flow how many runs failed and what they cost on average. |
 | `gmd threads` | List threads; show what one remembers (`show ID`); forget it (`clear ID`). |

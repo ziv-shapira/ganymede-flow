@@ -1,0 +1,151 @@
+{
+ "assess": [
+  {
+   "when": {
+    "ticket": {
+     "id": "T-101"
+    }
+   },
+   "answer": {
+    "verdict": "refund",
+    "amount_cents": 3400,
+    "reason": "Arrived broken in a crushed box."
+   }
+  },
+  {
+   "when": {
+    "ticket": {
+     "id": "T-102"
+    }
+   },
+   "answer": {
+    "verdict": "refund",
+    "amount_cents": 18900,
+    "reason": "Arrived shattered."
+   }
+  },
+  {
+   "when": {
+    "ticket": {
+     "id": "T-103"
+    }
+   },
+   "answer": {
+    "verdict": "decline",
+    "amount_cents": 0,
+    "reason": "Nothing went wrong with the order; a return, not a refund."
+   }
+  },
+  {
+   "when": {
+    "ticket": {
+     "id": "T-104"
+    }
+   },
+   "answer": {
+    "verdict": "refund",
+    "amount_cents": 2300,
+    "reason": "Two of four mugs cracked."
+   }
+  },
+  {
+   "when": {
+    "ticket": {
+     "id": "T-105"
+    }
+   },
+   "answer": {
+    "verdict": "refund",
+    "amount_cents": 24000,
+    "reason": "Arrived wet and torn."
+   }
+  },
+  {
+   "when": {
+    "ticket": {
+     "id": "T-106"
+    }
+   },
+   "answer": {
+    "verdict": "refund",
+    "amount_cents": 1800,
+    "reason": "Arrived broken."
+   }
+  },
+  {
+   "when": {
+    "ticket": {
+     "id": "T-107"
+    }
+   },
+   "answer": {
+    "verdict": "refund",
+    "amount_cents": 5200,
+    "reason": "Arrived cracked."
+   }
+  },
+  {
+   "when": {
+    "ticket": {
+     "id": "T-108"
+    }
+   },
+   "answer": {
+    "verdict": "refund",
+    "amount_cents": 6400,
+    "reason": "Never arrived."
+   }
+  },
+  {
+   "when": {
+    "ticket": {
+     "id": "T-109"
+    }
+   },
+   "answer": {
+    "verdict": "ask_customer",
+    "amount_cents": 0,
+    "reason": "Not clear which bowl or how it is damaged."
+   }
+  },
+  {
+   "when": {
+    "ticket": {
+     "id": "T-110"
+    }
+   },
+   "answer": {
+    "verdict": "refund",
+    "amount_cents": 3900,
+    "reason": "Arrived chipped."
+   }
+  },
+  {
+   "when": {
+    "ticket": {
+     "id": "T-111"
+    }
+   },
+   "answer": {
+    "verdict": "refund",
+    "amount_cents": 7500,
+    "reason": "Arrived broken."
+   }
+  },
+  {
+   "when": {
+    "ticket": {
+     "id": "T-112"
+    }
+   },
+   "answer": {
+    "verdict": "refund",
+    "amount_cents": 2000,
+    "reason": "Arrived broken."
+   }
+  }
+ ],
+ "summarize": [
+  "Eight refunds came to $670.00, two of them over $100 and signed off by a person. One request was declined because nothing was wrong with the order. Three tickets need a person: an order that has not been delivered yet, a customer who did not say which bowl broke, and an order number we could not find."
+ ]
+}
