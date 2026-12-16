@@ -13,6 +13,21 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## unreleased
+
+Still language version 1 (a new form of budget; every program that checked before means the same) and journal
+format 5. The Python and HTTP APIs are unchanged.
+
+- **A flow's budget can grow with its input.** Write `within { calls: 1 + 2 * len(tickets), cost: $0.02 + $0.04 *
+  len(tickets) }` on a flow that walks a list, instead of a budget sized for the largest batch. The run works out
+  the limit from the actual list lengths before its first call. `gmd check` compares it with the worst case's
+  formula and, when they can cross, says where: `calls 1 + 2·len(tickets) > 9 + len(tickets) when len(tickets) >
+  8` (B001). A formula anywhere else, or of the wrong shape, is the new error E103.
+- **Prompt injection, written down.** [docs/security.md](docs/security.md#prompt-injection) now says what holds
+  when a model reads hidden instructions (typed answers, each agent's authority, checks and approvals in flow
+  code, budgets), how to keep the agent that reads untrusted text apart from the writes, and where an instruction
+  can wait for a later turn: an agent's tool rounds, `memory`, `memory per thread` and thread state.
+
 ## 1.6.9 - 2026-12-16
 
 Still language version 1 and journal format 5. The Python and HTTP APIs are unchanged.
