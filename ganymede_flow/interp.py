@@ -103,7 +103,9 @@ class Interpreter:
             scope.define(k, v)
         result = None
         try:
-            with self.fx.budget_scope(f"flow `{flow.name}`", flow.budget):
+            # a budget that grows with input size (`2 + 3 * len(tickets)`) becomes a number here, before any call
+            sizes = {k: len(v) for k, v in args.items() if isinstance(v, (list, tuple))}
+            with self.fx.budget_scope(f"flow `{flow.name}`", flow.budget, sizes=sizes):
                 self.exec_block(flow.body, scope)
         except _Return as r:
             result = r.value

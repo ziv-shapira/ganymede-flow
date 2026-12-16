@@ -28,15 +28,23 @@ Growth with input size
     (`min(2 + 3·n, 10)`). A cap that cannot be carried through a multiplication by a size is dropped, which
     keeps the bound sound but looser. No recursion (E066) and a `max` on every loop (E020) are why the
     worst case is always such a polynomial.
+
+Budgets that grow with input size
+    A flow's own budget may be a formula in the same sizes (`calls: 2 + 3 * len(tickets)`). It is checked
+    against the symbolic worst case term by term: when no coefficient of the estimate is above the budget's,
+    the flow fits for every input. Otherwise every size up to its loop's `max` is tried (a longer list fails
+    the run before its loop starts) and B001 names the sizes where the worst case is over the budget. A
+    sub-flow's formula budget does not cap the caller's estimate, which stays an upper bound.
 """
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass, field, replace
 from typing import Optional
 
 from . import nodes as N
 from .agentsettings import settings_of
-from .budget import Limits, Price, fmt_cost, fmt_time, parse_budget, worst_cost_micro
+from .budget import Limits, Price, fmt_cost, fmt_time, formula_sizes, parse_budget, worst_cost_micro
 from .checker import Checker
 from .diagnostics import Diagnostic
 from .effects import MODEL_ALIASES, resolve_model
@@ -390,15 +398,20 @@ class Estimator:
             return total + self.flow(decl, cap=True, _stack=stack, sizes=passed)
         return total                                  # human.approve and unknown names
 
+    def in_sizes(self, f: N.FlowDecl) -> "Growth":
+        """The flow's worst case (not capped by its own budget) in its list parameters' sizes."""
+        sym = Estimator(self.chk, self.cfg, self.prices, self.models, self.override, symbolic=True)
+        e = sym.flow(f, cap=False)
+        order = [p.name for p in f.params]
+        return Growth(e, {k: sym.size_max[k] for k in sorted(sym.size_max, key=order.index)})
+
     def growth(self, f: N.FlowDecl) -> Optional["Growth"]:
         """The flow's worst case as a function of its list parameters' sizes, or None if it does not grow
         with them."""
-        sym = Estimator(self.chk, self.cfg, self.prices, self.models, self.override, symbolic=True)
-        e = sym.flow(f, cap=False)
-        if not any(isinstance(x, Poly) for x in (e.calls, e.tin, e.tout, e.cost)):
+        g = self.in_sizes(f)
+        if not any(isinstance(x, Poly) for x in (g.est.calls, g.est.tin, g.est.tout, g.est.cost)):
             return None
-        order = [p.name for p in f.params]
-        return Growth(e, {k: sym.size_max[k] for k in sorted(sym.size_max, key=order.index)})
+        return g
 
     def waves(self, total: Est, n: int, slowest: Optional[int] = None) -> Est:
         """`n` branches run `max_parallel` at a time: the time is that many rounds of the slowest branch."""
@@ -470,10 +483,11 @@ class Growth:
     left as the number at each loop's `max`, since parallel rounds do not grow smoothly)."""
     est: Est
     size_max: dict                    # parameter -> the largest `max` of a loop walking it, in parameter order
+    spelled: bool = False             # write `len(tickets)` rather than `n` (where no legend is shown)
 
     @property
     def letters(self) -> dict:
-        return {name: (SIZE_LETTERS[i] if i < len(SIZE_LETTERS) else f"len({name})")
+        return {name: (SIZE_LETTERS[i] if i < len(SIZE_LETTERS) and not self.spelled else f"len({name})")
                 for i, name in enumerate(self.size_max)}
 
     def mono(self, m: tuple) -> str:
@@ -502,6 +516,97 @@ class Growth:
 
     def legend(self) -> str:
         return ", ".join(f"{self.letters[name]} = len({name}) ≤ {most}" for name, most in self.size_max.items())
+
+
+# ---------------------------------------------------------------- budgets that grow with input size
+FIT_SEARCH_LIMIT = 100_000            # sizes tried at most; past it a budget is judged by its terms alone
+
+
+def _fits_by_terms(x, terms: dict) -> bool:
+    """Every coefficient of the estimate is at most the budget's: then it fits for every size, since both have
+    non-negative coefficients. A cap on the estimate (a budget inside the flow) at most the budget's constant
+    term fits too."""
+    if all(c <= terms.get(m, 0) for m, c in _terms(x).items()):
+        return True
+    return _cap(x) is not None and _cap(x) <= terms.get((), 0)
+
+
+@dataclass
+class BudgetFit:
+    """How a worst case compares with a budget formula: `where` is None when it fits."""
+    shown: "Growth"                   # spells both formulas
+    got: str
+    limit: str
+    where: Optional[str] = None       # the sizes where the worst case is over the budget
+    every_size: bool = True           # fits term by term, so for any size; else only up to each loop's `max`
+
+
+def budget_fit(f: N.FlowDecl, g: "Growth", x, terms: dict, fmt=str, spelled: bool = True) -> BudgetFit:
+    """Compare one dimension of the symbolic worst case `x` (an int or a Poly) with a budget formula `terms`
+    ({monomial: coefficient}). A size the estimate does not grow with is tried at 0, where the budget is
+    smallest; one it grows with is tried from 0 up to its loop's `max`. `spelled=False`: write the sizes with
+    the letters of `g`'s legend (`n`) where it has them all."""
+    order = [p.name for p in f.params]
+    names = sorted({n for m in [*_terms(x), *terms] for n in m}, key=lambda n: order.index(n) if n in order else 0)
+    if not spelled and g.size_max and set(names) <= set(g.size_max):
+        shown = Growth(g.est, g.size_max)
+    else:
+        shown = Growth(g.est, {n: g.size_max.get(n, 0) for n in names}, spelled=True)
+    fit = BudgetFit(shown, shown.formula(x, fmt), shown.formula(Poly(terms) if any(terms) else terms.get((), 0), fmt))
+    if _fits_by_terms(x, terms):
+        return fit
+    fit.every_size = False
+    walked = [n for n in names if n in g.size_max]
+    count = 1
+    for n in walked:
+        count *= g.size_max[n] + 1
+    if count > FIT_SEARCH_LIMIT:
+        fit.where = "for large inputs"
+        return fit
+    over = []
+    for point in itertools.product(*(range(g.size_max[n] + 1) for n in walked)):
+        at = {n: 0 for n in names}
+        at.update(zip(walked, point))
+        got = x.at(at) if isinstance(x, Poly) else x
+        if got > sum(c * _prod(at[v] for v in m) for m, c in terms.items()):
+            over.append(point)
+    if not over:
+        return fit                    # over the budget only past the `max`, where the run fails first
+    if len(walked) == 1:
+        name, most, ns = walked[0], g.size_max[walked[0]], [p[0] for p in over]
+        if ns == list(range(ns[0], most + 1)):
+            fit.where = f"when len({name}) > {ns[0] - 1}" if ns[0] else f"whatever len({name}) is"
+        elif ns == list(range(0, ns[-1] + 1)):
+            fit.where = f"when len({name}) < {ns[-1] + 1}"
+        else:
+            fit.where = f"when len({name}) = {ns[0]}"
+    elif walked:
+        first = min(over, key=lambda p: (sum(p), p))
+        fit.where = "when " + " and ".join(f"len({n}) = {v}" for n, v in zip(walked, first))
+    else:
+        fit.where = "when the lists are empty" if len(names) > 1 else f"when {names[0]} is empty"
+    return fit
+
+
+def _prod(xs) -> int:
+    out = 1
+    for x in xs:
+        out *= x
+    return out
+
+
+def formula_fits(est: "Estimator", f: N.FlowDecl, spelled: bool = True) -> list:
+    """(dimension, BudgetFit) for each key of the flow's budget written as a formula in input sizes."""
+    scaled = formula_sizes(f.budget)
+    if not scaled:
+        return []
+    g = est.in_sizes(f)
+    out = []
+    for dim, x, fmt in (("calls", g.est.calls, str), ("tokens", g.est.tokens, "{:,}".format),
+                        ("cost", g.est.cost, fmt_cost)):
+        if dim in scaled and x is not None:
+            out.append((dim, budget_fit(f, g, x, scaled[dim], fmt, spelled)))
+    return out
 
 
 # ---------------------------------------------------------------- budgets present / prices missing
@@ -559,6 +664,9 @@ def budget_diagnostics(chk: Checker, est: Estimator) -> list:
             problems.append(f"cost {fmt_cost(e.cost)} > {fmt_cost(lim.cost)}")
         if lim.time_ms is not None and e.ms > lim.time_ms:
             problems.append(f"time {fmt_time(e.ms)} > {fmt_time(lim.time_ms)}")
+        for dim, fit in formula_fits(est, d):
+            if fit.where:
+                problems.append(f"{dim} {fit.got} > {fit.limit} {fit.where}")
         if problems:
             top = [f"{'  ' * dep}{lab}: {x.calls} call(s), {fmt_cost(x.cost)}"
                    for dep, lab, x in (ln for ln in lines if ln is not None and ln[0] == 0)][:6]
@@ -611,11 +719,20 @@ def format_estimate(chk: Checker, est: Estimator, f: N.FlowDecl) -> str:
         lim, errors = parse_budget(f.budget)
         declared = ", ".join(f"{k}: {v}" for k, v in f.budget.items())
         out.append(f"\n  declared: within {{ {declared} }}")
+        fits = dict(formula_fits(est, f, spelled=grows is None))     # the legend above names the letters
         for dim, got, limit, fmt in (("calls", total.calls, lim.calls, str), ("tokens", total.tokens, lim.tokens, "{:,}".format),
                                      ("cost", total.cost, lim.cost, fmt_cost), ("time", total.ms, lim.time_ms, fmt_time)):
-            if limit is None:
+            fit = fits.get(dim)
+            if fit is not None:
+                if fit.where:
+                    out.append(f"    ⚠ {dim}: worst case {fit.got} exceeds the limit {fit.limit} {fit.where}")
+                else:
+                    out.append(f"    ✓ {dim}: worst case {fit.got} is within the limit {fit.limit} "
+                               + ("for every input" if fit.every_size else "for every input up to each loop's `max`"))
                 continue
-            if got is None:
+            if limit is None and dim not in formula_sizes(f.budget):
+                continue
+            if got is None:                         # also a formula `cost` with no price to compare
                 out.append(f"    ? {dim}: unknown (no price configured for the model)")
             elif got > limit:
                 out.append(f"    ⚠ {dim}: worst case {fmt(got) if dim != 'calls' else got} exceeds the limit "

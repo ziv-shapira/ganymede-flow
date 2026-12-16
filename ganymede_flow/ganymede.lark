@@ -78,7 +78,11 @@ flow_decl: "flow" NAME "(" params ")" "->" union_type ESCAPED_STRING? (grants_cl
 grants_clause: "grants" cap_spec
 
 budget: "{" budget_item ("," budget_item)* "}"
-budget_item: NAME ":" (QUANTITY | NUMBER)
+budget_item: NAME ":" budget_value
+// A flow's own budget may grow with its list parameters: `calls: 2 + 3 * len(tickets)` (see budget.formula_terms)
+budget_value: budget_term ("+" budget_term)*
+budget_term: budget_factor ("*" budget_factor)*
+budget_factor: QUANTITY | NUMBER | NAME "(" NAME ")"
 
 // ---------- statements ----------
 block: "{" stmt* "}"

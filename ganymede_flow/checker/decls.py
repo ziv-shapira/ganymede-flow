@@ -226,7 +226,7 @@ class DeclsMixin:
 
     def check_flow(self, f: N.FlowDecl):
         self.check_sig(f)
-        self.check_budget(f.budget, f.pos)
+        self.check_budget(f.budget, f.pos, f)
         self.flow = f
         self.grants = self.resolve(f.grants)
         self.ret = self.type_set(f.ret)

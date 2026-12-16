@@ -156,7 +156,13 @@ def _split_doc(children: list) -> tuple:
 
 
 def _budget(t: Tree) -> dict:
-    return {str(i.children[0]): str(i.children[1]) for i in t.children}
+    """Each value stays text: `"$0.50"`, or a formula in its own spelling, `"2 + 3 * len(tickets)"`."""
+    def factor(f: Tree) -> str:
+        toks = [str(x) for x in f.children]
+        return toks[0] if len(toks) == 1 else f"{toks[0]}({toks[1]})"
+    return {str(i.children[0]): " + ".join(" * ".join(factor(f) for f in term.children)
+                                           for term in i.children[1].children)
+            for i in t.children}
 
 
 def _cap(t: Tree) -> N.Cap:

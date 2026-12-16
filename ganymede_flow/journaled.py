@@ -108,8 +108,8 @@ class JournaledEffects(Effects):
         finally:
             self._tl.ctx, self._tl.cur = old_ctx, old_cur
 
-    def budget_scope(self, label: str, budget):
-        return self.inner.budget_scope(label, budget)
+    def budget_scope(self, label: str, budget, sizes=None):
+        return self.inner.budget_scope(label, budget, sizes)
 
     # ------------------------------------------------------------------ helpers
     def _flow(self) -> str:
