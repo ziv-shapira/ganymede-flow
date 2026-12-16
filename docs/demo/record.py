@@ -1,9 +1,10 @@
 """Record the README's terminal animations from real `gmd` output.
 
-    python docs/demo/record.py             # both
-    python docs/demo/record.py demo        # docs/demo/demo.svg: check, estimate, run, resume
+    python docs/demo/record.py             # all of them
     python docs/demo/record.py generate    # docs/demo/generate.svg: `gmd generate` from a spec
     python docs/demo/record.py plugin      # docs/demo/plugin.svg: the Claude Code plugin, install to a run
+    python docs/demo/record.py batch-check # docs/demo/batch-check.svg: the refund batch, checked before it runs
+    python docs/demo/record.py batch-run   # docs/demo/batch-run.svg: the refund batch waits for a person, then resumes
 
 Each recording copies its project to a temporary folder, runs each command there with scripted model answers
 (no API key needed), and writes an SVG that types each command and shows what it printed. The animation uses
@@ -12,6 +13,10 @@ SMIL, which GitHub and browsers play in an <img>. Run it again when the output c
 The `plugin` recording also shows a conversation with Claude Code (`Chat` scenes), abridged from a real session
 of the guided skill in plugins/ganymede-flow. Claude's answers there are the spec and the plan in
 docs/demo/plugin/, so they stay in step with what `gmd generate` is given; every `gmd` line is still real output.
+
+The `batch-*` recordings run examples/refund-batch. `batch-check` first makes two mistakes in its copy (an `Edit`
+that is not shown), lets `gmd check` find them, and then shows the fix as an `Edit` that is. `gmd` is always this
+checkout's, whatever else is installed.
 """
 from __future__ import annotations
 
@@ -43,6 +48,7 @@ class Recording:
     # each scene: the command shown, the arguments it runs with, lines to keep, how long to show the result, and
     # the folder (inside the copy) it runs in
     scenes: list
+    cols: int = 98            # characters per line before a line is cut with …
 
 
 @dataclass
@@ -52,6 +58,45 @@ class Chat:
     said: str
     answer: list
     hold: float
+
+
+@dataclass
+class Edit:
+    """A change to a file of the copy, made between commands: each (old, new) replaces text that occurs once. Shown
+    (after `✎ `) as `note` and the lines removed and added, unless `shown` is False."""
+    note: str
+    file: str
+    changes: list
+    hold: float = 2.5
+    shown: bool = True
+
+    def apply(self, project: Path) -> list[str]:
+        path = project / self.file
+        text = path.read_text(encoding="utf-8")
+        diff = [self.file]
+        for old, new in self.changes:
+            if text.count(old) != 1:
+                raise SystemExit(f"edit of {self.file}: the text to replace occurs {text.count(old)} times: {old!r}")
+            text = text.replace(old, new)
+            diff += ["- " + l for l in old.splitlines() if l not in new.splitlines()]
+            diff += ["+ " + l for l in new.splitlines() if l not in old.splitlines()]
+        path.write_text(text, encoding="utf-8")
+        return [tidy(l) for l in diff]
+
+
+def pick(*patterns: str):
+    """Keep only the lines that match one of these regular expressions."""
+    return lambda lines: [l for l in lines if any(re.search(p, l) for p in patterns)]
+
+
+# The two mistakes `batch-check` makes before `gmd check` runs, and the fix it then shows.
+BATCH_MISTAKES = [("            ask_customer => return for_a_person(t.id)\n", ""),
+                  ("flow refund_batch(tickets: [Ticket]) -> Report\n  grants [orders.read, payments.write]",
+                   "flow refund_batch(tickets: [Ticket]) -> Report\n  grants [orders.read]")]
+BATCH_FIX = [("          match d.verdict {\n            decline      => return not_refunded(t.id)\n",
+              "          match d.verdict {\n            decline      => return not_refunded(t.id)\n"
+              "            ask_customer => return for_a_person(t.id)\n"),
+             ("  grants [orders.read]\n  within", "  grants [orders.read, payments.write]\n  within")]
 
 
 def chat_lines(answer: list, source: Path) -> list[str]:
@@ -71,16 +116,6 @@ def chat_lines(answer: list, source: Path) -> list[str]:
 
 
 RECORDINGS = {
-    "demo": Recording(
-        "demo.svg", ROOT / "demo",
-        "ganymede-flow: check a flow, see its worst case, run it until it waits for approval, and resume it",
-        "gmd check, estimate, run and resume in a terminal",
-        [("gmd check", ["check"], None, 2.6, "."),
-         ("gmd estimate src/main.gmd", ["estimate", "src/main.gmd"], 10, 3.6, "."),
-         ('gmd run src/main.gmd triage "I was charged twice!" --mock mock.json',
-          ["run", "src/main.gmd", "triage", "I was charged twice!", "--mock", "mock.json"], None, 4.0, "."),
-         ("gmd resume {run} --approve --mock mock.json",
-          ["resume", "{run}", "--approve", "--mock", "mock.json"], None, 5.0, ".")]),
     "generate": Recording(
         "generate.svg", HERE / "generate",
         "ganymede-flow: generate a project from a spec, then check, test and run it",
@@ -115,21 +150,56 @@ RECORDINGS = {
          ('gmd run src/main.gmd answer "You charged me twice for March!" --mock mock.json --yes',
           ["run", "src/main.gmd", "answer", "You charged me twice for March!", "--mock", "mock.json", "--yes"],
           None, 4.5, "support-desk")]),
+    "batch-check": Recording(
+        "batch-check.svg", ROOT / "examples" / "refund-batch",
+        "ganymede-flow: a refund batch checked before it runs: two mistakes caught, the worst case as a formula, "
+        "and tests for the bad nights",
+        "gmd check finds an unhandled case and a sub-flow that could pay without being allowed to; after the fix, "
+        "gmd check is clean, gmd estimate shows the worst case growing as 1 + 2n calls within the budget, and gmd "
+        "test passes seven tests reaching every match arm",
+        [Edit("make two mistakes", "src/batch.gmd", BATCH_MISTAKES, shown=False),
+         ("gmd check", ["check"], None, 6.5, "."),
+         Edit("fix: handle ask_customer, and let the batch pay", "src/batch.gmd", BATCH_FIX, 3.5),
+         ("gmd check", ["check"], None, 1.8, "."),
+         ("gmd estimate src/batch.gmd refund_batch", ["estimate", "src/batch.gmd", "refund_batch"],
+          pick(r"^flow |statement|settle|return|─|total|grows|^\s+(calls|tokens|cost|growth) |declared|[✓⚠] "),
+          7.0, "."),
+         ("gmd test", ["test"], None, 4.0, ".")], cols=106),
+    "batch-run": Recording(
+        "batch-run.svg", ROOT / "examples" / "refund-batch",
+        "ganymede-flow: a night's refund batch runs in parallel, waits for a person on the large refunds, and "
+        "resumes without paying anything twice",
+        "gmd run settles 12 refund tickets in parallel and suspends with two refunds over $100 waiting for "
+        "approval; gmd resume --approve replays the finished steps from the journal, pays the two approved refunds, "
+        "and reports $670.00 refunded",
+        [('gmd run src/batch.gmd refund_batch "@tickets.json" --mock mock.json',
+          ["run", "src/batch.gmd", "refund_batch", "@tickets.json", "--mock", "mock.json"], -15, 6.0, "."),
+         ("gmd resume {run} --approve --mock mock.json", ["resume", "{run}", "--approve", "--mock", "mock.json"],
+          pick(r"resuming", r"par for", r"payments\.refund", r"human\.approve", r"^✓", r'^\s+"refunded_cents"'),
+          8.0, ".")], cols=106),
 }
 
 
 def record(rec: Recording) -> list[tuple[str, str, list[str], float]]:
     """Each scene as (prompt, what is typed, the lines shown, how long they stay)."""
+    global COLS
+    COLS = rec.cols
     shown = []
     with tempfile.TemporaryDirectory() as tmp:
         project = Path(tmp) / "work"
         shutil.copytree(rec.source, project, ignore=shutil.ignore_patterns(".ganymede", "node_modules"))
-        env = {**os.environ, "NO_COLOR": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+        env = {**os.environ, "NO_COLOR": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
+               "PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "cli"), os.environ.get("PYTHONPATH", "")])}
         env.pop("ANTHROPIC_API_KEY", None)
         run_id = ""
         for scene in rec.scenes:
             if isinstance(scene, Chat):
                 shown.append(("> ", scene.said, chat_lines(scene.answer, rec.source), scene.hold))
+                continue
+            if isinstance(scene, Edit):
+                diff = scene.apply(project)
+                if scene.shown:
+                    shown.append(("✎ ", scene.note, diff, scene.hold))
                 continue
             command, args, keep, hold, where, *start = scene
             args = [a.replace("{run}", run_id) for a in args]
@@ -147,7 +217,11 @@ def record(rec: Recording) -> list[tuple[str, str, list[str], float]]:
                 lines = lines[next(i for i, l in enumerate(lines) if l.startswith(start[0])):]
             while lines and not lines[-1].strip():
                 lines.pop()
-            shown.append(("$ ", command.replace("{run}", run_id), lines[:keep] if keep else lines, hold))
+            if callable(keep):
+                lines = keep(lines)
+            elif keep:
+                lines = lines[:keep] if keep > 0 else lines[keep:]
+            shown.append(("$ ", command.replace("{run}", run_id), lines, hold))
     return shown
 
 
@@ -188,13 +262,15 @@ def drop_prompt(lines: list[str]) -> list[str]:
 
 def tidy(line: str) -> str:
     line = line.replace(sys.executable + " -m ganymede_flow_cli", "gmd").replace("python -m ganymede_flow_cli", "gmd")
-    if line.startswith("── "):                  # a file heading: the same on every platform
+    if line.startswith("── ") or line.lstrip().startswith("--> "):     # a file name: the same on every platform
         line = line.replace("\\", "/")
     return line if len(line) <= COLS else line[: COLS - 1] + "…"
 
 
-def colour(line: str) -> str:
+def colour(line: str, prompt: str = "$ ") -> str:
     s = line.lstrip()
+    if prompt == "✎ ":                             # an edit: removed and added lines
+        return "err" if line.startswith("- ") else "ok" if line.startswith("+ ") else "dim"
     if s.startswith("✓"):
         return "ok"
     if s.startswith(("⏸", "Approval requested", "Approve?")):
@@ -230,7 +306,7 @@ def svg(scenes: list[tuple[str, str, list[str], float]], title: str, label: str)
             if not line.strip():
                 continue
             at = shown_at + n * LINE_S
-            kind = colour(line) or ("say" if prompt == "> " else "")
+            kind = colour(line, prompt) or ("say" if prompt == "> " else "")
             cls = f' class="{kind}"' if kind else ""
             g.append(f'<text x="{PAD_X}" y="{y0 + (n + 1) * LINE_H}" opacity="0"{cls} xml:space="preserve">'
                      f'{show(at, end)}{html.escape(line)}</text>')
