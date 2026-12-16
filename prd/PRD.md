@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Living document — source of truth for *what* ganymede-flow is and *why* |
-| **Current release** | 1.6.8 (2026-12-15) |
+| **Current release** | 1.6.9 (2026-12-16) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
 | **Last updated** | 2026-12-15 |
 
@@ -221,7 +221,7 @@ the tool*, not left to discipline:
 | R-BUD-3 | A breach ends the run unless caught by `on_exceed` of that budget or an outer block that opened it. | Shipped 0.8.0 |
 | R-BUD-4 | Costs use only prices configured in `ganymede.toml`; prices are never guessed. | Shipped 0.8.0 |
 | R-BUD-5 | `gmd estimate` shows the worst case in calls, tokens, time and cost before running. | Shipped 0.8.0 |
-| R-BUD-6 | For a flow whose `for` or `par for` walks one of its own list parameters (also through a flow it passes the list to), `gmd estimate` also shows calls, tokens and cost as polynomials in the lengths of those lists (`n = len(tickets) ≤ 20`), with the highest-order growth (`O(n·m)`). Each is an upper bound: a branch takes the larger coefficient of each term, and a budget inside the flow caps the formula (`min(n, 10)`). A list built in the flow, returned by a model or tool, or bound again by `let` keeps its `max`. Time stays the number at each `max`. A flow that does not grow prints as before; the totals and `Project.estimate()` do not change. Step 1 of P-14. | Built |
+| R-BUD-6 | For a flow whose `for` or `par for` walks one of its own list parameters (also through a flow it passes the list to), `gmd estimate` also shows calls, tokens and cost as polynomials in the lengths of those lists (`n = len(tickets) ≤ 20`), with the highest-order growth (`O(n·m)`). Each is an upper bound: a branch takes the larger coefficient of each term, and a budget inside the flow caps the formula (`min(n, 10)`). A list built in the flow, returned by a model or tool, or bound again by `let` keeps its `max`. Time stays the number at each `max`. A flow that does not grow prints as before; the totals and `Project.estimate()` do not change. Step 1 of P-14. | Shipped 1.6.9 |
 
 ### 5.6 Durable runs and journal — spec: [journal.md](../docs/journal.md)
 
@@ -418,7 +418,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~OpenTelemetry traces~~ | Shipped 0.15.0 | Moved to §5 (R-RUN-18); see the decisions below. |
 | ~~A journal in PostgreSQL~~ | Shipped 0.15.0 | Moved to §5 (R-RUN-16, R-CLI-12, R-PY-13); see the decisions below. No journal format change. |
 | P-13 Earning guarantees: a flow maturity score, quests and challenges | Proposed | See the sketch below. No language or journal change. |
-| P-14 Worst case as a function of input size | Step 1 Built; step 2 Proposed | Step 1 (the symbolic estimate) is R-BUD-6. Step 2 (budgets that scale with the input) needs new syntax. See the sketch below. No journal change. |
+| P-14 Worst case as a function of input size | Step 1 Shipped 1.6.9; step 2 Proposed | Step 1 (the symbolic estimate) is R-BUD-6. Step 2 (budgets that scale with the input) needs new syntax. See the sketch below. No journal change. |
 
 ### Proposal sketches
 
@@ -1199,3 +1199,4 @@ Taken while building:
 | 2026-12-15 | Released 1.6.8: failing tool mocks (`fail tool_error(...)`, `ToolFailure`) and `calls(NAME)` in mocks, in R-LANG-27 and R-PY-10, marked Shipped 1.6.8; current release updated. |
 | 2026-12-16 | Added the P-14 sketch (the worst case as a function of input size, and budgets that scale with the input) to §9 as Proposed. Four open questions. |
 | 2026-12-16 | Built step 1 of P-14 (the worst case as a formula in input sizes in `gmd estimate`): R-BUD-6 added as Built. Time is left as a number at each `max`. |
+| 2026-12-16 | Released 1.6.9: R-BUD-6 (the worst case as a formula in input sizes) marked Shipped 1.6.9; current release updated. |
