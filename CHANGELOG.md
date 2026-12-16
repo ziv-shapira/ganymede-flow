@@ -28,6 +28,9 @@ Still language version 1 and journal format 5. The Python and HTTP APIs are unch
 - **A new example, [refund-batch](examples/refund-batch/).** A night's refund tickets settled in parallel, with
   refunds over $100 waiting for a person, every failure turned into an outcome, and a worst case of
   `1 + 2·n` calls. Also in the [playground](https://ziv-shapira.github.io/ganymede-flow/#refund-batch).
+- **A comparison at a glance.** The README now shows what ganymede-flow, Pydantic AI, LangGraph, Temporal,
+  DBOS, Restate, Inngest and plain Python each do for you, drawn from [docs/comparison.md](docs/comparison.md),
+  which has the sources.
 
 ## 1.6.8 - 2026-12-15
 

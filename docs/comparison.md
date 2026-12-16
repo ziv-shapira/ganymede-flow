@@ -11,6 +11,11 @@ can it cost at worst" and "did I handle every outcome", and it matters little wh
 
 ## At a glance
 
+![The comparison matrix: what each tool does for you, checked up front, built in, partly, or not built in](comparison/matrix.svg)
+
+The picture is drawn from this page by [comparison/matrix.py](comparison/matrix.py); the tables below have the
+detail and the sources.
+
 | You want to... | ganymede-flow | Plain Python (Pydantic, Instructor) | Pydantic AI | LangGraph | Temporal |
 | --- | --- | --- | --- | --- | --- |
 | Get typed answers from a model | Declared in the flow's types; a bad answer is retried, then fails the step | Yes, validated when the code runs | `output_type`; a failed validation goes back to the model and is retried (once by default) | State is typed in code; validation happens when the graph runs | Depends on the SDK language you write in |

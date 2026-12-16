@@ -1,0 +1,170 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1094" height="658" viewBox="0 0 1094 658" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="title desc">
+<title id="title">How ganymede-flow compares</title>
+<desc id="desc">Typed answers from the model. ganymede-flow: checked up front (checked in the flow); Pydantic AI: built in (output_type, retried); LangGraph: partly (typed state); Temporal: not built in (your SDK&#x27;s types); DBOS · Restate · Inngest: partly (Restate: final answer); Plain Python: built in (Pydantic, Instructor). Every outcome handled. ganymede-flow: checked up front (a missed case is E013); Pydantic AI: not built in (your type checker); LangGraph: not built in; Temporal: not built in; DBOS · Restate · Inngest: not built in; Plain Python: not built in (your type checker). Limits on what tools touch. ganymede-flow: checked up front (proved, then enforced); Pydantic AI: not built in (tool approval only); LangGraph: not built in; Temporal: not built in; DBOS · Restate · Inngest: not built in (guardrails you write); Plain Python: not built in. A hard cap on spend. ganymede-flow: built in (no call starts past it); Pydantic AI: built in (UsageLimits); LangGraph: not built in; Temporal: not built in (not for models); DBOS · Restate · Inngest: not built in (rate limits only); Plain Python: not built in. Worst case before a run. ganymede-flow: checked up front (gmd estimate, formula); Pydantic AI: not built in (none in its docs); LangGraph: not built in (none in its docs); Temporal: not built in (not for models); DBOS · Restate · Inngest: not built in (none in their docs); Plain Python: not built in. Wait days for a person. ganymede-flow: built in (holds no process); Pydantic AI: partly (you store and restart); LangGraph: built in (interrupt()); Temporal: built in (signals); DBOS · Restate · Inngest: built in (waits for events); Plain Python: not built in. Survive a crash. ganymede-flow: built in (journal replay); Pydantic AI: partly (with a durable engine); LangGraph: built in (checkpoints); Temporal: built in (its core feature); DBOS · Restate · Inngest: built in (their core feature); Plain Python: not built in. Free code, big ecosystem. ganymede-flow: not built in (by design: use tools); Pydantic AI: built in; LangGraph: built in; Temporal: built in; DBOS · Restate · Inngest: built in; Plain Python: built in (whatever you import).</desc>
+<rect width="1094" height="658" rx="12" fill="#ffffff" stroke="#e7e7e7"/>
+<rect x="234" y="84" width="132" height="490" rx="8" fill="#f2f7fe"/>
+<text x="24" y="36" font-size="20" font-weight="700" fill="#191919" text-anchor="start">How ganymede-flow compares</text>
+<text x="24" y="58" font-size="12.5" font-weight="normal" fill="#666666" text-anchor="start">What each tool does for you. From docs/comparison.md, which has the sources: checked against each project&#x27;s own docs on 2026-12-10 by ganymede-flow&#x27;s author.</text>
+<text x="300.0" y="106" font-size="14" font-weight="700" fill="#191919" text-anchor="middle">ganymede-flow</text>
+<text x="440.0" y="106" font-size="14" font-weight="600" fill="#191919" text-anchor="middle">Pydantic AI</text>
+<text x="580.0" y="106" font-size="14" font-weight="600" fill="#191919" text-anchor="middle">LangGraph</text>
+<text x="720.0" y="106" font-size="14" font-weight="600" fill="#191919" text-anchor="middle">Temporal</text>
+<text x="860.0" y="106" font-size="12" font-weight="600" fill="#191919" text-anchor="middle">DBOS · Restate · Inngest</text>
+<text x="1000.0" y="106" font-size="14" font-weight="600" fill="#191919" text-anchor="middle">Plain Python</text>
+<line x1="24" y1="124" x2="1070" y2="124" stroke="#e7e7e7"/>
+<text x="24" y="156" font-size="14" font-weight="600" fill="#191919" text-anchor="start">Typed answers from the model</text>
+<rect x="238.0" y="132" width="124" height="22" rx="4" fill="#0e3d7e"/>
+<text x="300.0" y="147" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Checked up front</text>
+<text x="300.0" y="171" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">checked in the flow</text>
+<rect x="378.0" y="132" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="440.0" y="147" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<text x="440.0" y="171" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">output_type, retried</text>
+<rect x="518.0" y="132" width="124" height="22" rx="4" fill="#84b9f3"/>
+<text x="580.0" y="147" font-size="12.5" font-weight="600" fill="#0b0b0b" text-anchor="middle">Partly</text>
+<text x="580.0" y="171" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">typed state</text>
+<rect x="658.5" y="132.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="720.0" y="147" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<text x="720.0" y="171" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">your SDK&#x27;s types</text>
+<rect x="798.0" y="132" width="124" height="22" rx="4" fill="#84b9f3"/>
+<text x="860.0" y="147" font-size="12.5" font-weight="600" fill="#0b0b0b" text-anchor="middle">Partly</text>
+<text x="860.0" y="171" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">Restate: final answer</text>
+<rect x="938.0" y="132" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="1000.0" y="147" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<text x="1000.0" y="171" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">Pydantic, Instructor</text>
+<line x1="24" y1="180" x2="1070" y2="180" stroke="#e7e7e7"/>
+<text x="24" y="212" font-size="14" font-weight="600" fill="#191919" text-anchor="start">Every outcome handled</text>
+<rect x="238.0" y="188" width="124" height="22" rx="4" fill="#0e3d7e"/>
+<text x="300.0" y="203" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Checked up front</text>
+<text x="300.0" y="227" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">a missed case is E013</text>
+<rect x="378.5" y="188.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="440.0" y="203" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<text x="440.0" y="227" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">your type checker</text>
+<rect x="518.5" y="188.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="580.0" y="203" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<rect x="658.5" y="188.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="720.0" y="203" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<rect x="798.5" y="188.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="860.0" y="203" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<rect x="938.5" y="188.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="1000.0" y="203" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<text x="1000.0" y="227" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">your type checker</text>
+<line x1="24" y1="236" x2="1070" y2="236" stroke="#e7e7e7"/>
+<text x="24" y="268" font-size="14" font-weight="600" fill="#191919" text-anchor="start">Limits on what tools touch</text>
+<rect x="238.0" y="244" width="124" height="22" rx="4" fill="#0e3d7e"/>
+<text x="300.0" y="259" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Checked up front</text>
+<text x="300.0" y="283" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">proved, then enforced</text>
+<rect x="378.5" y="244.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="440.0" y="259" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<text x="440.0" y="283" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">tool approval only</text>
+<rect x="518.5" y="244.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="580.0" y="259" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<rect x="658.5" y="244.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="720.0" y="259" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<rect x="798.5" y="244.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="860.0" y="259" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<text x="860.0" y="283" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">guardrails you write</text>
+<rect x="938.5" y="244.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="1000.0" y="259" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<line x1="24" y1="292" x2="1070" y2="292" stroke="#e7e7e7"/>
+<text x="24" y="324" font-size="14" font-weight="600" fill="#191919" text-anchor="start">A hard cap on spend</text>
+<rect x="238.0" y="300" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="300.0" y="315" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<text x="300.0" y="339" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">no call starts past it</text>
+<rect x="378.0" y="300" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="440.0" y="315" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<text x="440.0" y="339" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">UsageLimits</text>
+<rect x="518.5" y="300.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="580.0" y="315" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<rect x="658.5" y="300.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="720.0" y="315" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<text x="720.0" y="339" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">not for models</text>
+<rect x="798.5" y="300.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="860.0" y="315" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<text x="860.0" y="339" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">rate limits only</text>
+<rect x="938.5" y="300.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="1000.0" y="315" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<line x1="24" y1="348" x2="1070" y2="348" stroke="#e7e7e7"/>
+<text x="24" y="380" font-size="14" font-weight="600" fill="#191919" text-anchor="start">Worst case before a run</text>
+<rect x="238.0" y="356" width="124" height="22" rx="4" fill="#0e3d7e"/>
+<text x="300.0" y="371" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Checked up front</text>
+<text x="300.0" y="395" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">gmd estimate, formula</text>
+<rect x="378.5" y="356.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="440.0" y="371" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<text x="440.0" y="395" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">none in its docs</text>
+<rect x="518.5" y="356.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="580.0" y="371" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<text x="580.0" y="395" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">none in its docs</text>
+<rect x="658.5" y="356.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="720.0" y="371" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<text x="720.0" y="395" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">not for models</text>
+<rect x="798.5" y="356.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="860.0" y="371" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<text x="860.0" y="395" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">none in their docs</text>
+<rect x="938.5" y="356.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="1000.0" y="371" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<line x1="24" y1="404" x2="1070" y2="404" stroke="#e7e7e7"/>
+<text x="24" y="436" font-size="14" font-weight="600" fill="#191919" text-anchor="start">Wait days for a person</text>
+<rect x="238.0" y="412" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="300.0" y="427" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<text x="300.0" y="451" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">holds no process</text>
+<rect x="378.0" y="412" width="124" height="22" rx="4" fill="#84b9f3"/>
+<text x="440.0" y="427" font-size="12.5" font-weight="600" fill="#0b0b0b" text-anchor="middle">Partly</text>
+<text x="440.0" y="451" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">you store and restart</text>
+<rect x="518.0" y="412" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="580.0" y="427" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<text x="580.0" y="451" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">interrupt()</text>
+<rect x="658.0" y="412" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="720.0" y="427" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<text x="720.0" y="451" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">signals</text>
+<rect x="798.0" y="412" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="860.0" y="427" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<text x="860.0" y="451" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">waits for events</text>
+<rect x="938.5" y="412.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="1000.0" y="427" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<line x1="24" y1="460" x2="1070" y2="460" stroke="#e7e7e7"/>
+<text x="24" y="492" font-size="14" font-weight="600" fill="#191919" text-anchor="start">Survive a crash</text>
+<rect x="238.0" y="468" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="300.0" y="483" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<text x="300.0" y="507" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">journal replay</text>
+<rect x="378.0" y="468" width="124" height="22" rx="4" fill="#84b9f3"/>
+<text x="440.0" y="483" font-size="12.5" font-weight="600" fill="#0b0b0b" text-anchor="middle">Partly</text>
+<text x="440.0" y="507" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">with a durable engine</text>
+<rect x="518.0" y="468" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="580.0" y="483" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<text x="580.0" y="507" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">checkpoints</text>
+<rect x="658.0" y="468" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="720.0" y="483" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<text x="720.0" y="507" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">its core feature</text>
+<rect x="798.0" y="468" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="860.0" y="483" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<text x="860.0" y="507" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">their core feature</text>
+<rect x="938.5" y="468.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="1000.0" y="483" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<line x1="24" y1="516" x2="1070" y2="516" stroke="#e7e7e7"/>
+<text x="24" y="548" font-size="14" font-weight="600" fill="#191919" text-anchor="start">Free code, big ecosystem</text>
+<rect x="238.5" y="524.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="300.0" y="539" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<text x="300.0" y="563" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">by design: use tools</text>
+<rect x="378.0" y="524" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="440.0" y="539" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<rect x="518.0" y="524" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="580.0" y="539" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<rect x="658.0" y="524" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="720.0" y="539" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<rect x="798.0" y="524" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="860.0" y="539" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<rect x="938.0" y="524" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="1000.0" y="539" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<text x="1000.0" y="563" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">whatever you import</text>
+<line x1="24" y1="572" x2="1070" y2="572" stroke="#c2c2c2"/>
+<text x="24" y="613" font-size="12" font-weight="600" fill="#666666" text-anchor="start">Levels:</text>
+<rect x="80.0" y="598" width="124" height="22" rx="4" fill="#0e3d7e"/>
+<text x="142.0" y="613" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Checked up front</text>
+<rect x="216.0" y="598" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="278.0" y="613" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<rect x="352.0" y="598" width="124" height="22" rx="4" fill="#84b9f3"/>
+<text x="414.0" y="613" font-size="12.5" font-weight="600" fill="#0b0b0b" text-anchor="middle">Partly</text>
+<rect x="488.5" y="598.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
+<text x="550.0" y="613" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<text x="24" y="642" font-size="12" font-weight="normal" fill="#666666" text-anchor="start">“Checked up front”: gmd check or gmd estimate proves it before anything runs. “Not built in”: you write it, or it is out of scope; the notes say which.</text>
+</svg>

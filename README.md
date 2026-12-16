@@ -120,6 +120,13 @@ It is for developers taking LLM automations from prototype to production, such a
 and research or reporting pipelines, where a wrong answer, a runaway bill or an unapproved action costs
 something real.
 
+![How ganymede-flow compares with Pydantic AI, LangGraph, Temporal, DBOS, Restate, Inngest and plain Python: it checks typed answers, handled outcomes, tool authority and the worst-case cost before a run; the others enforce some of these while it runs or leave them to your code, and they let you run any Python in a step, which ganymede-flow does not](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/comparison/matrix.svg)
+
+Other tools enforce some of these while a run is going, or leave them to your code. ganymede-flow also proves
+them before it starts. The last row is the trade: no arbitrary Python inside a flow, and a small ecosystem. The
+[comparison](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/comparison.md) has the sources and the
+detail behind every cell.
+
 ---
 
 The rest of this page is the detail: what the language can do, how it compares, installing, the commands,
