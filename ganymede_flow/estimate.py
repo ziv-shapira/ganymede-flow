@@ -19,6 +19,15 @@ How statements combine
     with { ... }      an agent's own max_tokens, rounds and retries replace those of [run]
     agent tools       an agent that may call agents or flows (`tools [...]`) may call the dearest of them
                       `tools_per_round` times in each of its model calls
+
+Growth with input size
+    With `symbolic=True`, a `for` or `par for` that walks one of the flow's own list parameters counts its
+    length (`n = len(tickets)`) instead of its `max`, so calls, tokens and cost come out as polynomials in the
+    input sizes (`Poly`). Every operation above keeps an upper bound on polynomials with non-negative
+    coefficients: a branch takes the larger coefficient of each term, and a budget caps the polynomial
+    (`min(2 + 3·n, 10)`). A cap that cannot be carried through a multiplication by a size is dropped, which
+    keeps the bound sound but looser. No recursion (E066) and a `max` on every loop (E020) are why the
+    worst case is always such a polynomial.
 """
 from __future__ import annotations
 
@@ -57,8 +66,105 @@ class EstimateConfig:
                 f"{self.tool_seconds}s per tool call")
 
 
+class Poly:
+    """A worst case that grows with input sizes: a polynomial with non-negative integer coefficients in the
+    lengths of a flow's list parameters, at most `cap` when a budget caps it. A constant is kept as a plain
+    int (see `_norm`), so a Poly always has a size in it."""
+    __slots__ = ("terms", "cap")
+
+    def __init__(self, terms: dict, cap: Optional[int] = None):
+        self.terms = {k: v for k, v in terms.items() if v}      # (size, size, ...) sorted -> coefficient
+        self.cap = cap
+
+    @staticmethod
+    def size(name: str) -> "Poly":
+        return Poly({(name,): 1})
+
+    def at(self, values: dict) -> int:
+        total = 0
+        for mono, c in self.terms.items():
+            term = c
+            for v in mono:
+                term *= values[v]
+            total += term
+        return total if self.cap is None else min(total, self.cap)
+
+    def degree(self) -> int:
+        return max(len(m) for m in self.terms)
+
+    def __eq__(self, o):
+        return isinstance(o, Poly) and self.terms == o.terms and self.cap == o.cap
+
+    def __hash__(self):
+        return hash((tuple(sorted(self.terms.items())), self.cap))
+
+    def __repr__(self):
+        return f"Poly({self.terms!r}, cap={self.cap!r})"
+
+    __add__ = __radd__ = lambda self, o: _add(self, o)
+    __mul__ = __rmul__ = lambda self, o: _mul(self, o)
+
+
+def _terms(x) -> dict:
+    return x.terms if isinstance(x, Poly) else {(): x}
+
+
+def _cap(x) -> Optional[int]:
+    """The most `x` can be whatever the sizes: an int is its own cap; a Poly has one only if a budget capped it."""
+    return x if not isinstance(x, Poly) else x.cap
+
+
+def _norm(terms: dict, cap: Optional[int] = None):
+    terms = {k: v for k, v in terms.items() if v}
+    if all(k == () for k in terms):
+        c = terms.get((), 0)
+        return c if cap is None else min(c, cap)
+    return Poly(terms, cap)
+
+
+def _add(a, b):
+    if not isinstance(a, Poly) and not isinstance(b, Poly):
+        return a + b
+    ta, tb = _terms(a), _terms(b)
+    ca, cb = _cap(a), _cap(b)
+    return _norm({k: ta.get(k, 0) + tb.get(k, 0) for k in {*ta, *tb}},
+                 None if ca is None or cb is None else ca + cb)
+
+
+def _max(a, b):
+    """An upper bound of both: the larger coefficient of each term (the same as `max` on plain numbers)."""
+    if not isinstance(a, Poly) and not isinstance(b, Poly):
+        return max(a, b)
+    ta, tb = _terms(a), _terms(b)
+    ca, cb = _cap(a), _cap(b)
+    return _norm({k: max(ta.get(k, 0), tb.get(k, 0)) for k in {*ta, *tb}},
+                 None if ca is None or cb is None else max(ca, cb))
+
+
+def _mul(a, b):
+    if not isinstance(a, Poly) and not isinstance(b, Poly):
+        return a * b
+    if not isinstance(b, Poly):
+        a, b = b, a                                   # now `b` is a Poly
+    if not isinstance(a, Poly) and b.cap is not None:
+        return _norm({k: v * a for k, v in b.terms.items()}, b.cap * a)
+    out: dict = {}
+    for ma, va in _terms(a).items():
+        for mb, vb in b.terms.items():
+            mono = tuple(sorted(ma + mb))
+            out[mono] = out.get(mono, 0) + va * vb
+    return _norm(out)                                 # min(a, A) * n <= a * n: dropping the cap stays an upper bound
+
+
+def _min(a, limit: int):
+    if not isinstance(a, Poly):
+        return min(a, limit)
+    return _norm(a.terms, limit if a.cap is None else min(a.cap, limit))
+
+
 @dataclass(frozen=True)
 class Est:
+    # each is an int, or a Poly when the estimate is symbolic in input sizes (see `Estimator(symbolic=True)`)
     calls: int = 0
     tin: int = 0
     tout: int = 0
@@ -67,40 +173,44 @@ class Est:
 
     @property
     def tokens(self) -> int:
-        return self.tin + self.tout
+        return _add(self.tin, self.tout)
 
     def __add__(self, o: "Est") -> "Est":
-        return Est(self.calls + o.calls, self.tin + o.tin, self.tout + o.tout, _sum(self.cost, o.cost), self.ms + o.ms)
+        return Est(_add(self.calls, o.calls), _add(self.tin, o.tin), _add(self.tout, o.tout),
+                   _sum(self.cost, o.cost), _add(self.ms, o.ms))
 
     def alt(self, o: "Est") -> "Est":
-        return Est(max(self.calls, o.calls), max(self.tin, o.tin), max(self.tout, o.tout),
-                   None if self.cost is None or o.cost is None else max(self.cost, o.cost), max(self.ms, o.ms))
+        return Est(_max(self.calls, o.calls), _max(self.tin, o.tin), _max(self.tout, o.tout),
+                   None if self.cost is None or o.cost is None else _max(self.cost, o.cost), _max(self.ms, o.ms))
 
-    def times(self, n: int) -> "Est":
-        return Est(self.calls * n, self.tin * n, self.tout * n, None if self.cost is None else self.cost * n,
-                   self.ms * n)
+    def times(self, n) -> "Est":
+        return Est(_mul(self.calls, n), _mul(self.tin, n), _mul(self.tout, n),
+                   None if self.cost is None else _mul(self.cost, n), _mul(self.ms, n))
 
     def par(self, o: "Est") -> "Est":
-        return Est(self.calls + o.calls, self.tin + o.tin, self.tout + o.tout, _sum(self.cost, o.cost),
-                   max(self.ms, o.ms))
+        return Est(_add(self.calls, o.calls), _add(self.tin, o.tin), _add(self.tout, o.tout),
+                   _sum(self.cost, o.cost), _max(self.ms, o.ms))
 
     def capped(self, lim: Limits) -> "Est":
         """A budget is a hard cap, so nothing inside it can cost more than the budget allows."""
         e = self
         if lim.calls is not None:
-            e = replace(e, calls=min(e.calls, lim.calls))
-        if lim.tokens is not None and e.tokens > lim.tokens:
-            tin = lim.tokens * e.tin // e.tokens
-            e = replace(e, tin=tin, tout=lim.tokens - tin)
+            e = replace(e, calls=_min(e.calls, lim.calls))
+        if lim.tokens is not None:
+            if isinstance(e.tin, Poly) or isinstance(e.tout, Poly):
+                e = replace(e, tin=_min(e.tin, lim.tokens), tout=_min(e.tout, lim.tokens))
+            elif e.tokens > lim.tokens:
+                tin = lim.tokens * e.tin // e.tokens
+                e = replace(e, tin=tin, tout=lim.tokens - tin)
         if lim.cost is not None:
-            e = replace(e, cost=lim.cost if e.cost is None else min(e.cost, lim.cost))
+            e = replace(e, cost=lim.cost if e.cost is None else _min(e.cost, lim.cost))
         if lim.time_ms is not None:
-            e = replace(e, ms=min(e.ms, lim.time_ms))
+            e = replace(e, ms=_min(e.ms, lim.time_ms))
         return e
 
 
 def _sum(a, b):
-    return None if a is None or b is None else a + b
+    return None if a is None or b is None else _add(a, b)
 
 
 ZERO = Est()
@@ -108,8 +218,11 @@ ZERO = Est()
 
 class Estimator:
     def __init__(self, chk: Checker, cfg: Optional[EstimateConfig] = None, prices: Optional[dict] = None,
-                 models: Optional[dict] = None, model_override: Optional[str] = None):
+                 models: Optional[dict] = None, model_override: Optional[str] = None, symbolic: bool = False):
         self.chk, self.cfg = chk, cfg or EstimateConfig()
+        self.symbolic = symbolic
+        self._sizes: dict = {}                    # symbolic: a list parameter in scope -> the size it stands for
+        self.size_max: dict = {}                  # symbolic: a size -> the largest `max` of a loop walking it
         self.prices = prices or {}
         self.models = {**MODEL_ALIASES, **(models or {})}
         self.override = model_override
@@ -131,7 +244,7 @@ class Estimator:
             if isinstance(d, N.AgentDecl):
                 callees = callees.alt(self.agent(d, _stack + (a.name,)))
             elif isinstance(d, N.FlowDecl):
-                callees = callees.alt(self.flow(d, cap=True, _stack=_stack + (a.name,)))
+                callees = callees.alt(self.flow(d, cap=True, _stack=_stack + (a.name,), sizes={}))
         if callees != ZERO:
             est = est + callees.times(est.calls * self.cfg.tools_per_round)
         return est.capped(parse_budget(a.budget)[0]) if a.budget else est
@@ -162,13 +275,33 @@ class Estimator:
         return Est(calls, tin, tout, worst_cost_micro(price, tin, tout) if price else None, ms)
 
     # ---------------------------------------------------------------- flows and statements
-    def flow(self, f: N.FlowDecl, cap: bool = True, lines: Optional[list] = None, _stack: tuple = ()) -> Est:
+    def flow(self, f: N.FlowDecl, cap: bool = True, lines: Optional[list] = None, _stack: tuple = (),
+             sizes: Optional[dict] = None) -> Est:
+        """`sizes` (symbolic only): which of the flow's parameters stand for which size. The flow being
+        estimated gets one size per parameter; a sub-flow gets those of the arguments it is called with."""
         if f.name in _stack:                      # the checker rejects recursion (E066); never loop here
             return ZERO
-        est = self.block(f.body, lines, 0, _stack + (f.name,))
+        outer = self._sizes
+        if self.symbolic:
+            if sizes is None:
+                sizes = {p.name: p.name for p in f.params}
+            rebound = _rebound(f.body)            # a `let` that reuses the name no longer means the parameter
+            self._sizes = {k: v for k, v in sizes.items() if k not in rebound}
+        try:
+            est = self.block(f.body, lines, 0, _stack + (f.name,))
+        finally:
+            self._sizes = outer
         if cap and f.budget:
             est = est.capped(parse_budget(f.budget)[0])
         return est
+
+    def count(self, items, most: int):
+        """How many times a loop over `items` runs: its `max`, or (symbolic) the size of a list parameter."""
+        if self.symbolic and type(items) is N.Ident and items.name in self._sizes:
+            size = self._sizes[items.name]
+            self.size_max[size] = max(self.size_max.get(size, 0), most)
+            return Poly.size(size)
+        return most
 
     def block(self, stmts, lines, depth, stack) -> Est:
         total = ZERO
@@ -206,7 +339,7 @@ class Estimator:
         if isinstance(s, N.Loop):
             return sub(s.body).times(s.max)
         if isinstance(s, N.For):                      # at most `max` items, or the run fails before any
-            return self.expr(s.items, stack) + sub(s.body).times(s.max)
+            return self.expr(s.items, stack) + sub(s.body).times(self.count(s.items, s.max))
         if isinstance(s, N.Par):
             total = ZERO
             for let in s.lets:
@@ -228,7 +361,8 @@ class Estimator:
             return self.expr(e.call, stack)
         if isinstance(e, N.ParFor):                         # at most `max` items, or the run fails before any
             body = self.expr(e.body, stack)
-            return self.expr(e.items, stack) + self.waves(body.times(e.max), e.max, body.ms)
+            n = self.count(e.items, e.max)
+            return self.expr(e.items, stack) + self.waves(body.times(n), e.max, body.ms)
         if isinstance(e, (N.ListLit, N.MapLit, N.Index, N.Field, N.RecordLit)):
             parts = (e.items if isinstance(e, (N.ListLit, N.MapLit)) else
                      [e.target, e.index] if isinstance(e, N.Index) else
@@ -249,8 +383,22 @@ class Estimator:
         if isinstance(decl, N.ToolDecl):
             return total + Est(ms=self.cfg.tool_seconds * 1000)
         if isinstance(decl, N.FlowDecl):
-            return total + self.flow(decl, cap=True, _stack=stack)
+            passed = None
+            if self.symbolic:                         # a list parameter passed on keeps its size
+                passed = {p.name: self._sizes[a.name] for p, a in zip(decl.params, e.args)
+                          if type(a) is N.Ident and a.name in self._sizes}
+            return total + self.flow(decl, cap=True, _stack=stack, sizes=passed)
         return total                                  # human.approve and unknown names
+
+    def growth(self, f: N.FlowDecl) -> Optional["Growth"]:
+        """The flow's worst case as a function of its list parameters' sizes, or None if it does not grow
+        with them."""
+        sym = Estimator(self.chk, self.cfg, self.prices, self.models, self.override, symbolic=True)
+        e = sym.flow(f, cap=False)
+        if not any(isinstance(x, Poly) for x in (e.calls, e.tin, e.tout, e.cost)):
+            return None
+        order = [p.name for p in f.params]
+        return Growth(e, {k: sym.size_max[k] for k in sorted(sym.size_max, key=order.index)})
 
     def waves(self, total: Est, n: int, slowest: Optional[int] = None) -> Est:
         """`n` branches run `max_parallel` at a time: the time is that many rounds of the slowest branch."""
@@ -289,6 +437,71 @@ class Estimator:
         if isinstance(s, N.Within):
             return "within {…}   (capped by its budget)"
         return type(s).__name__.lower()
+
+
+def _rebound(body) -> set:
+    """Names a flow's body binds again (`let`, assignment, a loop's item, a `match` arm's binding)."""
+    out: set = set()
+
+    def walk(x):
+        if isinstance(x, list):
+            for y in x:
+                walk(y)
+            return
+        if not hasattr(x, "__dataclass_fields__"):
+            return
+        if isinstance(x, (N.Let, N.Assign, N.For, N.ParFor)):
+            out.add(x.name)
+        elif isinstance(x, N.Arm) and x.binding:
+            out.add(x.binding)
+        for name in x.__dataclass_fields__:
+            walk(getattr(x, name))
+    walk(body)
+    return out
+
+
+SIZE_LETTERS = "nmkpqrs"
+SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+
+
+@dataclass
+class Growth:
+    """A flow's worst case as polynomials in the sizes of its list parameters (calls, tokens, cost; time is
+    left as the number at each loop's `max`, since parallel rounds do not grow smoothly)."""
+    est: Est
+    size_max: dict                    # parameter -> the largest `max` of a loop walking it, in parameter order
+
+    @property
+    def letters(self) -> dict:
+        return {name: (SIZE_LETTERS[i] if i < len(SIZE_LETTERS) else f"len({name})")
+                for i, name in enumerate(self.size_max)}
+
+    def mono(self, m: tuple) -> str:
+        parts = []
+        for name in sorted(set(m), key=list(self.size_max).index):
+            k = m.count(name)
+            parts.append(self.letters[name] + (str(k).translate(SUPERSCRIPT) if k > 1 else ""))
+        return "·".join(parts)
+
+    def formula(self, x, fmt=str) -> str:
+        if x is None:
+            return "n/a"
+        if not isinstance(x, Poly):
+            return fmt(x)
+        order = sorted(x.terms, key=lambda m: (len(m), m))
+        text = " + ".join(fmt(c) if not m else (self.mono(m) if c == 1 and fmt is str else f"{fmt(c)}·{self.mono(m)}")
+                          for m, c in ((m, x.terms[m]) for m in order))
+        if x.cap is not None and Poly(x.terms).at(self.size_max) > x.cap:
+            text = f"min({text}, {fmt(x.cap)})"
+        return text
+
+    def big_o(self) -> str:
+        top = [m for m in self.est.calls.terms if len(m) == self.est.calls.degree()] \
+            if isinstance(self.est.calls, Poly) else []
+        return "O(" + (" + ".join(sorted(self.mono(m) for m in top)) or "1") + ")"
+
+    def legend(self) -> str:
+        return ", ".join(f"{self.letters[name]} = len({name}) ≤ {most}" for name, most in self.size_max.items())
 
 
 # ---------------------------------------------------------------- budgets present / prices missing
@@ -386,6 +599,14 @@ def format_estimate(chk: Checker, est: Estimator, f: N.FlowDecl) -> str:
         out.append("  " + _row("  " * dep + lab, e, width))
     out.append("  " + "─" * (width + 47))
     out.append("  " + _row("total", total, width))
+    grows = est.growth(f)
+    if grows is not None:
+        g = grows.est
+        out.append(f"\n  grows with input size ({grows.legend()}):")
+        out.append(f"    calls   {grows.formula(g.calls)}")
+        out.append(f"    tokens  {grows.formula(g.tokens, '{:,}'.format)}")
+        out.append(f"    cost    {grows.formula(g.cost, fmt_cost)}")
+        out.append(f"    growth  {grows.big_o()}")
     if f.budget:
         lim, errors = parse_budget(f.budget)
         declared = ", ".join(f"{k}: {v}" for k, v in f.budget.items())

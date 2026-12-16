@@ -1204,6 +1204,12 @@ A made-up kind with no entry is checked only before the run (W006).
   budget or of any budget opened inside it, never of an enclosing one.
 - `gmd check` warns when a flow's worst case can exceed its budget (B001). `gmd estimate` shows the full
   breakdown.
+- **Growth with input size**: when a flow's `for` or `par for` walks one of its own list parameters (directly,
+  or in a flow it passes the list to), `gmd estimate` also shows calls, tokens and cost as a formula in the
+  list's length, and the growth: `calls 1 + 4·n + n·m` and `O(n·m)` with `n = len(tickets) ≤ 20, m =
+  len(owners) ≤ 5`. The numbers above it are this formula at each loop's `max`, or less where a budget inside
+  the flow caps them (`min(n, 10)`). A list the flow builds or gets from a model, or a parameter a `let`
+  binds again, keeps its `max`. Time is shown only at the `max`, since parallel items run in rounds.
 
 ## Run-time behaviour
 

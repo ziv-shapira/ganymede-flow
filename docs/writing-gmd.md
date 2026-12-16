@@ -38,8 +38,9 @@ its syntax. It is not Python, TypeScript or YAML.
    error, run it again: later errors are often the same mistake.
 4. **`gmd test`.** Write at least one `test` per flow, mocking every agent, tool and person it can reach (E093
    lists what is missing).
-5. **`gmd estimate`** shows the worst case in calls, tokens, time and cost. `gmd check` also warns (B001) when a
-   flow's worst case can exceed its own `within`.
+5. **`gmd estimate`** shows the worst case in calls, tokens, time and cost, and, for a flow that loops over a list
+   parameter, how it grows with that list's length (`calls 1 + 2·n`, `O(n)`). `gmd check` also warns (B001)
+   when a flow's worst case can exceed its own `within`.
 6. **`gmd run FILE FLOW ARGS --mock mock.json --yes`** replays a recorded model script with no API key.
 
 Check one file with `gmd check src/main.gmd`, or the whole project with `gmd check`. The exit code is 1 if there is
