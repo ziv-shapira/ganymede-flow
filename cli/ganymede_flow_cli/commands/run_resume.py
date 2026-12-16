@@ -25,6 +25,11 @@ def _coerce_args(flow: N.FlowDecl, raw: list, tenv: TypeEnv) -> dict:
         if tenv.is_text(p.type):
             out[p.name] = s
             continue
+        if s.startswith("@"):                     # `@tickets.json`: the JSON is in a file (JSON never starts with @)
+            try:
+                s = Path(s[1:]).read_text(encoding="utf-8-sig")
+            except OSError as e:
+                raise SystemExit(f"argument `{p.name}`: cannot read {s[1:]}: {e.strerror or e}")
         try:
             out[p.name] = tenv.validate(p.type, json.loads(s))
         except (ValueError, ValidationError) as e:

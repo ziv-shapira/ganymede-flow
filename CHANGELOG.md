@@ -22,6 +22,12 @@ Still language version 1 and journal format 5. The Python and HTTP APIs are unch
   growth, for example `calls 1 + 4·n + n·m` and `O(n·m)` with `n = len(tickets) ≤ 20, m = len(owners) ≤ 5`.
   The totals are unchanged: they are the formula at each loop's `max`. Flows that don't loop over a parameter
   print exactly what they did before.
+- **`gmd run` reads an argument's JSON from a file.** Write `"@tickets.json"` for any argument that isn't
+  `Text`. This works in every shell, including Windows PowerShell 5.1, which can't pass JSON as an argument.
+  A `Text` argument is still taken as typed, so `"@alice"` stays `@alice`.
+- **A new example, [refund-batch](examples/refund-batch/).** A night's refund tickets settled in parallel, with
+  refunds over $100 waiting for a person, every failure turned into an outcome, and a worst case of
+  `1 + 2·n` calls. Also in the [playground](https://ziv-shapira.github.io/ganymede-flow/#refund-batch).
 
 ## 1.6.8 - 2026-12-15
 

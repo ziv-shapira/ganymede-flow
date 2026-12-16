@@ -88,6 +88,7 @@ opens with three things to try: run it, break it and watch the checker catch the
 | Open it | What it does |
 |---|---|
 | [Support triage](https://ziv-shapira.github.io/ganymede-flow/#support-triage) | Sorts a customer message into a typed ticket; urgent ones wait for a person. |
+| [Refund batch](https://ziv-shapira.github.io/ganymede-flow/#refund-batch) | Settles a night's refund tickets in parallel; refunds over $100 wait for a person. |
 | [Refund desk](https://ziv-shapira.github.io/ganymede-flow/#refund-desk) | A support assistant that may refund orders, with a person approving each refund. |
 | [Invoice intake](https://ziv-shapira.github.io/ganymede-flow/#invoice-intake) | Reads an invoice, checks its sums, then waits up to a week for the payment. |
 | [Research brief](https://ziv-shapira.github.io/ganymede-flow/#research-brief) | Plans the questions, researches each in parallel, and writes a one-page brief. |
@@ -266,7 +267,7 @@ Rather answer a few questions than write anything? See [a project in a minute wi
 | `gmd estimate` | Show a flow's worst case before running it. |
 | `gmd test` | Run the `test` declarations of `.gmd` files, with mocked agents, tools and people (`-k NAME` picks some). |
 | `gmd eval` | Run a flow over a JSONL file of cases, score each result with one or more scorer flows (optionally over repeated runs), and compare with an earlier eval. |
-| `gmd run` / `gmd resume` | Start a run; continue one that paused or stopped (`--approve`, `--answer VALUE`, ...). `--stream` prints the run's [events](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/streaming.md), the model's text included, as JSON lines. |
+| `gmd run` / `gmd resume` | Start a run (an argument that isn't `Text` is JSON, or `"@FILE"` to read the JSON from a file); continue one that paused or stopped (`--approve`, `--answer VALUE`, ...). `--stream` prints the run's [events](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/streaming.md), the model's text included, as JSON lines. |
 | `gmd signal` / `gmd cancel` | Send an event to a run waiting in `event.wait`; cancel a run for good. |
 | `gmd runs` / `gmd show` | List runs; show one step by step. `gmd runs --summary` shows per flow how many runs failed and what they cost on average. |
 | `gmd threads` | List threads; show what one remembers (`show ID`); forget it (`clear ID`). |

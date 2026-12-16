@@ -1,0 +1,25 @@
+[project]
+name = "refund-batch"
+language = "1"
+
+[run]
+journal = ".ganymede/journal.db"
+max_parallel = 8             # settle eight tickets at a time
+
+[models]
+default = "claude-sonnet-5-5"
+
+# A `cost` budget needs a price for every model it may call. These are Anthropic's list prices in USD per
+# million tokens, as of 2026-11; check the current ones before you rely on the budget.
+[prices."claude-sonnet-5-5"]
+input = 2.0
+output = 10.0
+
+[host]
+paths = ["."]                # tools are found as tools/payments.py
+
+# The kinds of authority batch.gmd makes up, as network access. The pretend tools in tools/payments.py keep their
+# orders in memory and reach no host; real ones would reach only these.
+[capabilities]
+"orders.read" = ['net("orders.internal")']
+"payments.write" = ['net("payments.internal")']
