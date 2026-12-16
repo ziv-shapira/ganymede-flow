@@ -74,6 +74,19 @@ The tests also run from a plain checkout without installing anything (`pyproject
 on the path). CI runs them on Linux with Python 3.12, 3.13, 3.14 and 3.15, plus a Windows smoke job, so please
 keep code portable: use `pathlib`, and never assume `/` in paths or a POSIX shell.
 
+After every CI run, the **Test Results** workflow puts the results on the commit and its pull request: a
+"Test Results" check with how many tests passed, failed and were skipped in every CI job, each failure marked on
+its line, and the change since the last commit (on a pull request, also as a comment). The Python 3.14 job also
+measures coverage: a "Coverage" check and the run's summary page show the total and a table by file, and the
+full HTML report is attached to the run as `coverage-html`. Code that runs in tool workers and stdio MCP servers
+counts too: each of those processes records its own coverage, and pytest-cov combines it all into one report. To
+see it locally:
+
+```sh
+pip install pytest-cov
+python -m pytest --cov --cov-report=term      # or --cov-report=html, then open htmlcov/index.html
+```
+
 ## Repository layout
 
 ```

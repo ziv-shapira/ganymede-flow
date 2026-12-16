@@ -49,3 +49,16 @@ ganymede_flow = ["*.lark"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = [".", "cli"]     # run the tests from a checkout without installing anything
+
+# `python -m pytest --cov`: CI does this on one job and shows the table in the run's summary. Tool workers and stdio
+# MCP servers run in processes of their own; `patch` starts coverage in those too, each writes a `.coverage.*` file
+# of its own, and pytest-cov combines them all into the one report at the end.
+[tool.coverage.run]
+source = ["ganymede_flow", "ganymede_flow_cli"]
+branch = true
+parallel = true
+patch = ["subprocess", "_exit"]         # `_exit`: a retiring worker leaves with os._exit, which skips atexit
+
+[tool.coverage.report]
+skip_empty = true
+sort = "cover"

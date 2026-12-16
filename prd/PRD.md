@@ -203,7 +203,7 @@ the tool*, not left to discipline:
 | ID | Requirement | Status |
 |---|---|---|
 | R-TOOL-1 | Tools are ordinary Python (`python "module:function"`) or TypeScript (`ts "file:function"`, Node ≥ 22.6) functions. | Shipped 0.8.0 |
-| R-TOOL-2 | Each tool runs in its own worker process with a clean environment; only `[host] env` variables pass through. | Shipped 0.8.0 |
+| R-TOOL-2 | Each tool runs in its own worker process with a clean environment; only `[host] env` variables pass through (plus coverage.py's `COVERAGE_PROCESS_*`, set only while the test suite measures coverage). | Shipped 0.8.0 |
 | R-TOOL-3 | At run time each call is limited to (declared needs ∩ caller's authority); `fs.*` scopes are checked against the actual `path` argument. Enforced kinds: `fs.*`, `net`, `shell`. | Shipped 0.8.0 |
 | R-TOOL-4 | `idempotent` tools may be re-run on resume after an interrupted call; others require explicit `--rerun`. | Shipped 0.8.0 |
 | R-TOOL-5 | `ganymede.toml` `[capabilities]` maps a capability kind a project makes up (`db.write`) to `fs`/`net`/`shell` grants, or `[]` for none. When a tool declares the kind and its caller holds it, the call gets exactly those grants, enforced like any other; the caller's other grants never widen them. Bad entries are manifest errors. | Shipped 0.12.0 |
@@ -1123,7 +1123,8 @@ Taken while building:
 | 2026-12-14 | Released 1.6.5: R-CLI-16 (`match` arm coverage in `gmd test`) marked Shipped 1.6.5; current release updated. |
 | 2026-12-14 | Released 1.6.6: no requirement changes; current release updated. |
 | 2026-12-14 | Built `run.id()` so a run can be found again by an outside system's callback (the first step towards taking payments in a flow): R-LANG-38 added as Built. |
-| 2026-12-14 | Built Stripe-signed webhooks, so a checkout's callback reaches its run with no relay: R-SRV-19 added as Built. |
+| 2026-12-14 | Built Stripe-signed webhooks, so a checkout's callback reaches its run with no relay: R-SRV-19 added as Built. |
+
 | 2026-12-14 | Built shown values on event waits, so a run can hand out its BUY link while it waits for the payment: R-LANG-39 added as Built. |
 | 2026-12-14 | Added the `checkout` example (a Stripe BUY link using R-LANG-38, R-LANG-39 and R-SRV-19) to R-TRY-1's gallery. |
 | 2026-12-15 | Released 1.6.7: R-LANG-38 (`run.id()`), R-LANG-39 (a value shown while waiting for an event), R-SRV-19 (Stripe-signed hooks) and the `checkout` example in R-TRY-1 marked Shipped 1.6.7; current release updated. |

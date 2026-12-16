@@ -427,3 +427,219 @@ def test_a_missing_header_variable_is_reported(web):
     with ganymede_flow.load(d, mock={}) as a:
         r = a.run("f", "x")
     assert r.status == "error" and "GMD_MCP_UNSET is not set" in r.message
+
+
+# ---------------------------------------------------------------- transport edge cases (from a mutation-score run)
+from types import SimpleNamespace  # noqa: E402
+
+from ganymede_flow.mcp import HttpClient, McpClient, StdioClient  # noqa: E402
+
+
+def _cfg(**kw):
+    base = dict(name="srv", url="", headers={}, timeout=None, command=None, env=(), cwd=None)
+    return SimpleNamespace(**{**base, **kw})
+
+
+class _Script(BaseHTTPRequestHandler):
+    """Answers each POST with whatever `reply(msg)` returns: (code, body, content type)."""
+    reply = None
+    posted: list = []
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        msg = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"null")
+        _Script.posted.append(msg)
+        code, body, ctype = _Script.reply(msg)
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+@pytest.fixture
+def scripted():
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _Script)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    _Script.posted = []
+
+    def client(reply, max_bytes=1_000_000, timeout=5.0):
+        _Script.reply = staticmethod(reply)
+        c = HttpClient(_cfg(url=f"http://127.0.0.1:{srv.server_address[1]}/mcp"), timeout, max_bytes)
+        c.headers = {}
+        return c
+    yield client
+    srv.shutdown()
+    srv.server_close()
+
+
+def _json(body) -> tuple:
+    return 200, json.dumps(body).encode(), "application/json"
+
+
+def _ok(msg, result=None):
+    return {"jsonrpc": "2.0", "id": msg["id"], "result": result or {"ok": True}}
+
+
+@pytest.mark.parametrize("code, kind", [(401, "startup"), (403, "startup"), (500, "tool"), (404, "tool")])
+def test_an_http_error_is_a_startup_error_only_when_access_is_refused(scripted, code, kind):
+    c = scripted(lambda m: (code, b"nope", "text/plain"))
+    with pytest.raises(HostError, match=f"answered HTTP {code}: nope") as e:
+        c.request("tools/list")
+    assert e.value.kind == kind
+
+
+def test_a_server_that_cannot_be_reached_is_a_crash():
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()                                                   # nothing listens there now
+    c = HttpClient(_cfg(url=f"http://127.0.0.1:{port}/mcp"), 5.0, 1000)
+    c.headers = {}
+    with pytest.raises(HostError, match="could not reach") as e:
+        c.request("tools/list")
+    assert e.value.kind == "crash"
+
+
+def test_a_server_that_answers_too_slowly_is_a_timeout(scripted):
+    import time
+    c = scripted(lambda m: (time.sleep(1.5), _json(_ok(m)))[1], timeout=0.3)
+    with pytest.raises(HostError) as e:
+        c.request("tools/list")
+    assert e.value.kind == "timeout"
+
+
+def test_a_json_answer_of_exactly_the_limit_is_accepted(scripted):
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"pad": ""}}).encode()
+    limit = len(body) + 10
+    pad = "x" * (limit - len(body))
+    c = scripted(lambda m: (200, json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": {"pad": pad}}).encode(),
+                            "application/json"), max_bytes=limit)
+    assert c.request("tools/list") == {"pad": pad}
+    c = scripted(lambda m: (200, json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": {"pad": pad + "x"}})
+                            .encode(), "application/json"), max_bytes=limit)
+    with pytest.raises(HostError, match=f"more than {limit:,} bytes"):
+        c.request("tools/list")
+
+
+def test_an_answer_that_is_not_json_is_a_protocol_error(scripted):
+    c = scripted(lambda m: (200, b"<html>hello</html>", "application/json"))
+    with pytest.raises(HostError, match="did not answer with JSON") as e:
+        c.request("tools/list")
+    assert e.value.kind == "protocol"
+
+
+def test_our_answer_is_picked_out_of_a_batch(scripted):
+    c = scripted(lambda m: _json([{"jsonrpc": "2.0", "id": m["id"] + 100, "result": {"who": "other"}},
+                                  "junk", _ok(m, {"who": "us"})]))
+    assert c.request("tools/list") == {"who": "us"}
+
+
+def _sse(*msgs, sep=" ") -> tuple:
+    body = "".join(f"data:{sep}{json.dumps(m)}\n\n" for m in msgs).encode()
+    return 200, body, "text/event-stream"
+
+
+def test_an_event_stream_without_our_answer_is_a_protocol_error(scripted):
+    c = scripted(lambda m: _sse({"jsonrpc": "2.0", "method": "notifications/progress"}))
+    with pytest.raises(HostError, match="sent no answer to `tools/list`") as e:
+        c.request("tools/list")
+    assert e.value.kind == "protocol"
+
+
+def test_data_lines_without_a_space_are_read(scripted):
+    c = scripted(lambda m: _sse(_ok(m, {"tight": 1}), sep=""))
+    assert c.request("tools/list") == {"tight": 1}
+
+
+def test_an_event_stream_over_the_limit_is_refused(scripted):
+    c = scripted(lambda m: _sse({"jsonrpc": "2.0", "method": "notifications/progress",
+                                 "params": {"pad": "x" * 500}}, _ok(m)), max_bytes=200)
+    with pytest.raises(HostError, match="more than 200 bytes"):
+        c.request("tools/list")
+
+
+def test_a_ping_inside_an_event_stream_is_answered_and_a_note_is_not(scripted):
+    def reply(m):
+        if "method" not in m:
+            return 202, b"", "application/json"                 # our answer to the server's ping
+        return _sse({"jsonrpc": "2.0", "method": "notifications/progress"},
+                    {"jsonrpc": "2.0", "id": "srv-1", "method": "ping"}, _ok(m))
+    c = scripted(reply)
+    assert c.request("tools/list") == {"ok": True}
+    answers = [m for m in _Script.posted if "method" not in m]
+    assert answers == [{"jsonrpc": "2.0", "id": "srv-1", "result": {}}]
+
+
+class _Pages(McpClient):
+    def __init__(self, pages):
+        super().__init__(_cfg(), 5.0, 1000)
+        self.pages, self.asked = pages, []
+
+    def _send(self, msg, timeout):
+        self.asked.append((msg.get("params") or {}).get("cursor"))
+        return {"id": msg["id"], "result": self.pages(len(self.asked))}
+
+
+def test_tools_are_listed_across_pages():
+    c = _Pages(lambda n: {"tools": [{"name": f"t{n}"}], "nextCursor": f"c{n}" if n < 3 else None})
+    assert [t["name"] for t in c.tools()] == ["t1", "t2", "t3"]
+    assert c.asked == [None, "c1", "c2"]
+
+
+def test_listing_tools_stops_after_100_pages():
+    c = _Pages(lambda n: {"tools": [], "nextCursor": "again"})
+    assert c.tools() == [] and len(c.asked) == 100
+
+
+def test_a_request_with_no_answer_is_a_protocol_error():
+    class Silent(McpClient):
+        def _send(self, msg, timeout):
+            return None
+    with pytest.raises(HostError, match="sent no answer to `tools/list`") as e:
+        Silent(_cfg(), 5.0, 1000).request("tools/list")
+    assert e.value.kind == "protocol"
+
+
+def test_the_stderr_tail_is_the_last_six_lines():
+    c = StdioClient(_cfg(command=["x"]), 5.0, 1000)
+    assert c.tail() == "(no output)"
+    c.err.extend(str(i) for i in range(10))
+    assert c.tail() == "4 | 5 | 6 | 7 | 8 | 9"
+
+
+EXITING_SERVER = r'''
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    if msg.get("method") == "initialize":
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {}}) + "\n")
+        sys.stdout.flush()
+    elif msg.get("method") == "tools/call":
+        print("giving up", file=sys.stderr, flush=True)
+        sys.exit(3)
+'''
+
+
+def test_a_stdio_server_that_exits_mid_call_is_a_crash():
+    d = Path(tempfile.mkdtemp())
+    (d / "exits.py").write_text(EXITING_SERVER, encoding="utf-8")
+    c = StdioClient(_cfg(command=[sys.executable, "-u", str(d / "exits.py")]), 10.0, 1000)
+    c.start()
+    try:
+        with pytest.raises(HostError, match="exited") as e:
+            c.call("anything", {})
+        assert e.value.kind == "crash"
+    finally:
+        c.kill()
+
+
+def test_a_hub_with_no_servers_says_none_are_declared():
+    t = N.ToolDecl("t", [], [N.Variant("Text")], N.CapSpec([]), host_lang="mcp", host_target="gone:t")
+    with pytest.raises(HostError, match=r"\(declared: none\)"):
+        McpHub({}).call(t, {})
+    with pytest.raises(HostError, match=r"\(declared: a, b\)"):
+        McpHub({"b": None, "a": None}).call(t, {})

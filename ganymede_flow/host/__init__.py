@@ -57,8 +57,13 @@ class HostSettings:
     mcp: dict = field(default_factory=dict)   # ganymede.toml [mcp.NAME] -> McpServerConfig
 
 
+# Set only while the test suite measures coverage (coverage.py's `patch = ["subprocess"]`): passed through so a
+# worker's code is measured too. Neither holds a secret, and outside coverage neither is set.
+_COVERAGE_ENV = ("COVERAGE_PROCESS_CONFIG", "COVERAGE_PROCESS_START")
+
+
 def worker_env(allow=()) -> dict:
-    env = {k: os.environ[k] for k in (*_BASE_ENV, *allow) if k in os.environ}
+    env = {k: os.environ[k] for k in (*_BASE_ENV, *_COVERAGE_ENV, *allow) if k in os.environ}
     env["PYTHONIOENCODING"] = "utf-8"
     return env
 
