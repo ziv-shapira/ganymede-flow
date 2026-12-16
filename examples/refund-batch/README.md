@@ -8,8 +8,10 @@ batch.
 What it shows:
 
 - **A worst case you can see grow.** `gmd estimate` gives the totals for 50 tickets, and the formula for any
-  number: `calls 1 + 2·n`, `cost $0.0180 + $0.0380·n`, `O(n)`. The batch's budget,
-  `within { calls: 110, cost: $2.50, time: 30min }`, is checked against that worst case before anything runs.
+  number: `calls 1 + 2·n`, `cost $0.0180 + $0.0380·n`, `O(n)`. The batch's budget grows with the batch too,
+  `within { calls: 1 + 2 * len(tickets), cost: $0.02 + $0.04 * len(tickets), time: 30min }`, so 12 tickets may
+  spend at most 25 calls and $0.50. `gmd check` compares the two formulas term by term before anything runs,
+  so the worst case fits the budget for any number of tickets.
 - **Parallel work that survives failures.** `par for t in tickets max 50 { settle(t) }` settles eight tickets at
   a time. Every way one can fail (an unknown order, an answer that never fits `Decision`, a person saying no, a
   payment outage) becomes an `Outcome`, and `match` makes sure each one is handled.
