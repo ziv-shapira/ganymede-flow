@@ -538,7 +538,8 @@ flow triage(message: Text) -> Text
 ```
 
 - `grants CAPS` is the authority the flow hands to what it calls. With no `grants`, the flow holds none.
-- `within { ... }` is a budget for the whole flow, including sub-flows.
+- `within { ... }` is a budget for the whole flow, including sub-flows. Its `calls`, `tokens` and `cost` may
+  grow with the flow's list parameters: `within { calls: 1 + 2 * len(tickets) }` (see [Budgets](#budgets)).
 - A flow may call agents, tools and other flows, but not itself, directly or indirectly, also through an
   agent's `tools` (E066).
 - A text after the return type describes the flow to a model that may call it (see [`tool`](#tool)).
@@ -1198,12 +1199,32 @@ A made-up kind with no entry is checked only before the run (W006).
 | `tokens` | `60000`, `60k`, `1.5m` | Input plus output tokens. |
 
 - An unknown key is E060; a malformed value is E064.
+- **Budgets that grow with the input.** A flow's own `calls`, `tokens` and `cost` may be a formula in the
+  lengths of its list parameters, so a batch flow need not be given the budget of its largest batch:
+
+  ```
+  flow settle_all(tickets: [Ticket]) -> Report
+    within { calls: 1 + 2 * len(tickets), cost: $0.02 + $0.04 * len(tickets) }
+  ```
+
+  Each term is a number, `len(PARAM)`, or a number times one or more `len(PARAM)`, joined by `+`
+  (`list.len(PARAM)` works too). The number is in the key's unit, and `cost` writes its dollars on every term.
+  When the run starts, the lengths of the arguments turn the formula into a number, before any call, and that
+  number is enforced like any other limit. Anything else is E103: `len` of something that is not one of the
+  flow's own list parameters (an optional list `[T]?` has no length), any other function, two numbers
+  multiplied, `time` as a formula, or a formula in an agent's or a `within` block's budget. A malformed number
+  in a formula is E064. This is an addition to language 1: budgets written as numbers mean what they did.
 - **Enforcement**: no model call starts if its worst case (estimated input plus the full output allowance)
   could push an enclosing budget past a limit. Actual usage is recorded after each call.
 - **Breaches**: without `on_exceed`, a breach ends the run. A block's `on_exceed` catches a breach of its own
   budget or of any budget opened inside it, never of an enclosing one.
 - `gmd check` warns when a flow's worst case can exceed its budget (B001). `gmd estimate` shows the full
-  breakdown.
+  breakdown. For a budget that grows with the input, the worst case's formula (see below) is compared with
+  the budget's term by term: when no coefficient of the worst case is larger than the budget's, the flow fits
+  for every input. Otherwise B001 names where they cross, for example `calls 1 + 2·len(tickets) > 9 +
+  len(tickets) when len(tickets) > 8`. Lengths are tried from 0 up to the `max` of the loop that walks the
+  list, since a longer list fails the run before that loop starts: a budget that only falls behind past the
+  `max` is no warning.
 - **Growth with input size**: when a flow's `for` or `par for` walks one of its own list parameters (directly,
   or in a flow it passes the list to), `gmd estimate` also shows calls, tokens and cost as a formula in the
   list's length, and the growth: `calls 1 + 4·n + n·m` and `O(n·m)` with `n = len(tickets) ≤ 20, m =
@@ -1303,6 +1324,7 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | E100 | A union that holds both a map and a record, at any depth: both are JSON objects. |
 | E101 | An `= mcp` tool whose target is not `"server:tool"`, or names a server `ganymede.toml` does not declare (`[mcp.NAME]`). |
 | E102 | `fail tool_error(...)` outside the mock of a tool (in a flow, a test's body, or the mock of an agent, person or event), or with other than one `Text` message. |
+| E103 | A budget written as a formula of the wrong shape: `len` of something other than the flow's own list parameter, a function other than `len`, two numbers multiplied in one term, `time` as a formula, or a formula in an agent's or a `within` block's budget (see [Budgets](#budgets)). |
 | W001 | An agent declares a capability none of its tools need. |
 | W004 | A comparison that can never be true, because of the types or a declared range (`priority > 5` with `priority: Int in 1..5`). |
 | W005 | A `match` arm that never runs: it comes after `_`, or names a variant an earlier arm matches. |
