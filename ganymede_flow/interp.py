@@ -103,8 +103,14 @@ class Interpreter:
             scope.define(k, v)
         result = None
         try:
-            # a budget that grows with input size (`2 + 3 * len(tickets)`) becomes a number here, before any call
-            sizes = {k: len(v) for k, v in args.items() if isinstance(v, (list, tuple))}
+            # a budget that grows with input size (`2 + 3 * len(tickets)`) becomes a number here, before any call.
+            # A length counts at most the parameter's `max` (E103 requires one), however long the list it was
+            # given: the caller of a flow can never raise its budget past what `gmd check` compared.
+            sizes = {}
+            for p in flow.params:
+                most, v = N.list_max(p.type), args.get(p.name)
+                if most is not None and isinstance(v, (list, tuple)):
+                    sizes[p.name] = min(len(v), most)
             with self.fx.budget_scope(f"flow `{flow.name}`", flow.budget, sizes=sizes):
                 self.exec_block(flow.body, scope)
         except _Return as r:

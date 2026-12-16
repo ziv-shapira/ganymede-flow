@@ -41,7 +41,8 @@ its syntax. It is not Python, TypeScript or YAML.
 5. **`gmd estimate`** shows the worst case in calls, tokens, time and cost, and, for a flow that loops over a list
    parameter, how it grows with that list's length (`calls 1 + 2·n`, `O(n)`). `gmd check` also warns (B001)
    when a flow's worst case can exceed its own `within`. A flow that walks a list can say its budget the same
-   way, `within { calls: 1 + 2 * len(tickets) }`, so it does not need the budget of its largest input.
+   way, `within { calls: 1 + 2 * len(tickets) }` with `tickets: [Ticket] max 50`, so it does not need the
+   budget of its largest input.
 6. **`gmd run FILE FLOW ARGS --mock mock.json --yes`** replays a recorded model script with no API key.
 
 Check one file with `gmd check src/main.gmd`, or the whole project with `gmd check`. The exit code is 1 if there is
@@ -112,7 +113,7 @@ Each of these is reported by the checker. The code is what to look up in the
 | A flow or agent that can call itself, even through `tools` | E066 | No recursion; restructure |
 | A record literal that matches no declared type | E074 | Give exactly the fields of one record type; add `let x: T` if two match |
 | `human.ask("...")` with no type for the answer | E089 | `let n: Int in 1..9 = human.ask("How many?")` |
-| A budget formula on an agent or block, over a local list, or for `time` (`within { calls: 2 * len(xs) }`) | E103 | Only a flow's own `calls`, `tokens` and `cost` may use `len(PARAM)` of its list parameters; write a number elsewhere |
+| A budget formula on an agent or block, over a local list or one with no `max`, or for `time` (`within { calls: 2 * len(xs) }`) | E103 | Only a flow's own `calls`, `tokens` and `cost` may use `len(PARAM)` of its list parameters, declared `xs: [T] max N`; write a number elsewhere |
 | A duration (`5min`) anywhere but a wait or a `within` | E090 | Durations are only for `time.sleep` and `event.wait`; budgets take `time: 5min` |
 | Calling an agent or tool in a test without a `mock` | E093 | Mock every agent, tool, `human.*` and `event.wait` the test can reach |
 
@@ -142,7 +143,7 @@ Other points that are easy to miss:
 | Repeat with a bound | `loop max N { ... }`, `for x in xs max N { ... }` |
 | Run in parallel | `par { let a = f(x)  let b = g(x) }`, `par for x in xs max N { f(x) }` |
 | Limit spend | `within { cost: $0.50, time: 5min, calls: 20, tokens: 60k }` on an agent, flow or block; `on_exceed { ... }` on a block |
-| Limit spend per item | `within { calls: 1 + 2 * len(tickets), cost: $0.02 + $0.04 * len(tickets) }` on a flow, over its own list parameters |
+| Limit spend per item | `within { calls: 1 + 2 * len(tickets), cost: $0.02 + $0.04 * len(tickets) }` on a flow, over its own list parameters, each with a `max` (`tickets: [Ticket] max 50`) |
 | Ask a person | `await human.approve(v)`, `await human.review(v)`, `human.ask("q")` |
 | Wait for something | `event.wait("name", 48h)` (declare `event name: T`), `time.sleep(1h)` |
 | Recover from a failure | `match try f(x) { ok(v) => ..., failed(e) => ... }` |

@@ -38,7 +38,7 @@ agent is able to do. The protections below limit what that is.
   does not call.
 - **Budgets cap the spend.** A hijacked agent cannot make more calls, or spend more, than the enclosing
   `within` allows, and a budget that [grows with the input](language.md#budgets) keeps that cap near what the
-  input needs.
+  input needs. Sending a longer list cannot raise it: a length counts at most the parameter's `max`.
 
 **How to structure a flow that reads untrusted text.** Keep reading and writing apart, as the
 [refund-batch example](../examples/refund-batch/) does (abridged):

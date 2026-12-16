@@ -83,3 +83,9 @@ class CapabilitiesMixin:
                 self.err("E103", f"`len({name})` in flow `{flow.name}`'s budget: `{name}` is not a list",
                          pos, len(key), help="a budget may use the length of a list parameter, like `[Ticket]`; "
                                              "an optional list (`[Ticket]?`) has no length when it is `none`")
+            elif N.list_max(p.type) is None:
+                # without a `max`, whoever calls the flow could raise its budget as far as they like
+                self.err("E103", f"`len({name})` in flow `{flow.name}`'s budget: `{name}` has no `max`, so a "
+                                 f"longer list would raise the budget without limit", pos, len(key),
+                         help=f"say how long it may be on the parameter, like `{name}: "
+                              f"{p.type[0].name} max 50`; the budget never counts more items than that")

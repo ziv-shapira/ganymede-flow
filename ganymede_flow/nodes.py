@@ -40,6 +40,15 @@ def is_list(name: str) -> bool:
     return name.startswith("[") and name.endswith("]") and not is_map(name)
 
 
+def list_max(variants: list) -> Optional[int]:
+    """The most items a parameter written `[T] max N` may hold, or None if its declared type does not say (it is
+    not a list written with `max` right there, or may also be something else, such as `none`)."""
+    if not variants or not all(is_list(v.name) and v.limits is not None and v.limits.max is not None
+                               for v in variants):
+        return None
+    return max(v.limits.max for v in variants)
+
+
 def map_parts(name: str) -> list:
     """The value types of a map type name: "[Text: Int | none]" -> ["Int", "none"]."""
     return [] if name == EMPTY_MAP else list_parts("[" + name[len("[Text:"):-1] + "]")

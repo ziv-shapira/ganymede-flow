@@ -91,8 +91,8 @@ def pick(*patterns: str):
 
 # The two mistakes `batch-check` makes before `gmd check` runs, and the fix it then shows.
 BATCH_MISTAKES = [("            ask_customer => return for_a_person(t.id)\n", ""),
-                  ("flow refund_batch(tickets: [Ticket]) -> Report\n  grants [orders.read, payments.write]",
-                   "flow refund_batch(tickets: [Ticket]) -> Report\n  grants [orders.read]")]
+                  ("flow refund_batch(tickets: [Ticket] max 50) -> Report\n  grants [orders.read, payments.write]",
+                   "flow refund_batch(tickets: [Ticket] max 50) -> Report\n  grants [orders.read]")]
 BATCH_FIX = [("          match d.verdict {\n            decline      => return not_refunded(t.id)\n",
               "          match d.verdict {\n            decline      => return not_refunded(t.id)\n"
               "            ask_customer => return for_a_person(t.id)\n"),

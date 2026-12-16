@@ -222,7 +222,7 @@ the tool*, not left to discipline:
 | R-BUD-4 | Costs use only prices configured in `ganymede.toml`; prices are never guessed. | Shipped 0.8.0 |
 | R-BUD-5 | `gmd estimate` shows the worst case in calls, tokens, time and cost before running. | Shipped 0.8.0 |
 | R-BUD-6 | For a flow whose `for` or `par for` walks one of its own list parameters (also through a flow it passes the list to), `gmd estimate` also shows calls, tokens and cost as polynomials in the lengths of those lists (`n = len(tickets) ≤ 20`), with the highest-order growth (`O(n·m)`). Each is an upper bound: a branch takes the larger coefficient of each term, and a budget inside the flow caps the formula (`min(n, 10)`). A list built in the flow, returned by a model or tool, or bound again by `let` keeps its `max`. Time stays the number at each `max`. A flow that does not grow prints as before; the totals and `Project.estimate()` do not change. Step 1 of P-14. | Shipped 1.6.9 |
-| R-BUD-7 | A flow's own `within` may give `calls`, `tokens` and `cost` as a formula in the lengths of its list parameters: terms joined by `+`, each a number in the key's unit, `len(PARAM)` (or `list.len`), or a number times one or more `len(PARAM)` (`calls: 1 + 2 * len(tickets)`, `cost: $0.02 + $0.04 * len(tickets)`). When the flow starts, its arguments' lengths make each formula a number before any call, enforced as R-BUD-2. `gmd check` and `gmd estimate` compare the formula with R-BUD-6's worst case term by term: no larger coefficient means it fits for every input; otherwise lengths from 0 to each loop's `max` are tried and B001 names where the worst case is over (`when len(tickets) > 8`); a crossing only past the `max` is no warning, since a longer list fails the run first. `len` of anything but the flow's own (non-optional) list parameter, another function, two numbers multiplied, `time` as a formula, or a formula in an agent's or block's budget is E103. An addition within language 1; budgets written as numbers do not change. A sub-flow's formula budget does not cap its caller's estimate. Step 2 of P-14. | Built |
+| R-BUD-7 | A flow's own `within` may give `calls`, `tokens` and `cost` as a formula in the lengths of its list parameters: terms joined by `+`, each a number in the key's unit, `len(PARAM)` (or `list.len`), or a number times one or more `len(PARAM)` (`calls: 1 + 2 * len(tickets)`, `cost: $0.02 + $0.04 * len(tickets)`). When the flow starts, its arguments' lengths make each formula a number before any call, enforced as R-BUD-2. `gmd check` and `gmd estimate` compare the formula with R-BUD-6's worst case term by term: no larger coefficient means it fits for every input; otherwise lengths from 0 to each loop's `max` are tried and B001 names where the worst case is over (`when len(tickets) > 8`); a crossing only past the `max` is no warning, since a longer list fails the run first. A list in a formula must have a `max` on the parameter (`[Ticket] max 50`), and a length counts at most that at run time, so a caller cannot raise the budget by sending a longer list. `len` of anything but the flow's own (non-optional) list parameter with a `max`, another function, two numbers multiplied, `time` as a formula, or a formula in an agent's or block's budget is E103. An addition within language 1; budgets written as numbers do not change. A sub-flow's formula budget does not cap its caller's estimate. Step 2 of P-14. | Built |
 
 ### 5.6 Durable runs and journal — spec: [journal.md](../docs/journal.md)
 
@@ -534,7 +534,7 @@ built):
 **2. Budgets that scale with the input (built as R-BUD-7).** A flow's `within` may use `len(PARAM)` of a list parameter:
 
 ```
-flow triage_all(tickets: [Ticket]) -> Report
+flow triage_all(tickets: [Ticket] max 20) -> Report
   within { calls: 2 + 3 * len(tickets), cost: $0.01 + $0.02 * len(tickets) }
 ```
 
@@ -547,8 +547,10 @@ flow triage_all(tickets: [Ticket]) -> Report
   (placeholder errors for anything else, such as `len` of a local list or in an agent's or block's budget).
 
 As built: the errors are E103; a term may multiply several lengths (`len(a) * len(b)`, for nested walks);
-`time` stays a duration, since the estimate does not give time as a formula; and B001 only reports a crossing
-at lengths up to each loop's `max`, because a longer list fails the run before that loop starts.
+`time` stays a duration, since the estimate does not give time as a formula; B001 only reports a crossing
+at lengths up to each loop's `max`, because a longer list fails the run before that loop starts; and a list in
+a formula needs a `max` on its parameter, which caps the length counted, since otherwise whoever starts the run
+could raise its budget by sending a longer list.
 
 **Guarantees kept.** Every bound stays an upper bound computed before any call, and run-time enforcement does not
 change. Nothing is sent anywhere, and the journal does not change.
@@ -1211,3 +1213,4 @@ Taken while building:
 | 2026-12-16 | Changed R-TRY-3: the README's why section ends with a comparison matrix drawn from comparison.md; Shipped 1.6.9 with the rest of that release. |
 | 2026-12-16 | Changed R-TRY-3: the README's recordings of check, estimate, run and resume now show the refund-batch example in two clips, replacing the single-ticket demo; Shipped 1.6.9. |
 | 2026-12-16 | Built step 2 of P-14 (budgets that grow with the input, `within { calls: 1 + 2 * len(tickets) }`): R-BUD-7 added as Built, E103 added, open question 3 answered (an addition within language 1). |
+| 2026-12-16 | Changed R-BUD-7 before release: a list in a budget formula needs a `max` on its parameter (E103), and a length counts at most that at run time, so a caller cannot raise a flow's budget with a longer list. |

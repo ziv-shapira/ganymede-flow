@@ -105,8 +105,9 @@ flow tally(r: Report, o: Outcome) -> Report {
 
 // `gmd estimate` shows this growing as 1 + 2·n calls for n tickets: two tries at each decision, and one summary.
 // The budget grows the same way, so a quiet night is held to a quiet night's spend; `gmd check` proves the worst
-// case fits it for any number of tickets. Time waiting for a person does not count.
-flow refund_batch(tickets: [Ticket]) -> Report
+// case fits it for any number of tickets. `max 50` is what keeps a caller from raising it: the budget never counts
+// more tickets than that. Time waiting for a person does not count.
+flow refund_batch(tickets: [Ticket] max 50) -> Report
   grants [orders.read, payments.write]
   within { calls: 1 + 2 * len(tickets), cost: $0.02 + $0.04 * len(tickets), time: 30min }
 {

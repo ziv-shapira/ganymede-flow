@@ -31,7 +31,7 @@ TWO_PER_TICKET = ('{\n  for t in tickets max 20 { let a = one(t)\n  let b = one(
                   '  return one({title: "done"}) }')          # calls: 1 + 2·n
 
 
-def program(budget, body=TWO_PER_TICKET, params="tickets: [Ticket], name: Text"):
+def program(budget, body=TWO_PER_TICKET, params="tickets: [Ticket] max 20, name: Text"):
     return AGENTS + f"flow f({params}) -> Text within {{ {budget} }} {body}"
 
 
@@ -81,13 +81,15 @@ def test_a_formula_has_a_number_only_once_the_sizes_are_known():
     ("calls: len(tickets) * len(tickets)", None),
     ("calls: len(nope)", "E103"),                            # not a parameter
     ("calls: len(name)", "E103"),                            # not a list
+    ("calls: len(owners)", "E103"),                          # a list with no `max`: the caller could raise it
     ("calls: size(tickets)", "E103"),                        # only `len`
     ("calls: 2 * 3 * len(tickets)", "E103"),                 # two numbers in one term
     ("time: 2s * len(tickets)", "E103"),                     # time stays a duration
     ("cost: 2 * len(tickets)", "E064"),                      # a malformed number in a formula
 ])
 def test_the_checker_accepts_a_formula_only_in_its_shape(budget, code):
-    found = [c for c in codes(program(budget)) if c.startswith("E")]
+    found = [c for c in codes(program(budget, params="tickets: [Ticket] max 20, name: Text, owners: [Text]"))
+             if c.startswith("E")]
     assert found == ([code] if code else [])
 
 
@@ -156,17 +158,18 @@ def test_a_flow_that_does_not_grow_is_compared_with_the_budget_at_empty_lists():
 
 def test_two_sizes_name_the_first_point_over_the_budget():
     body = ('{\n  for t in tickets max 5 { for o in owners max 4 { let s = one(t) } }\n  return "x" }')
-    src = AGENTS + f"flow f(tickets: [Ticket], owners: [Text]) -> Text within {{ calls: 3 * len(tickets) }} {body}"
+    src = AGENTS + (f"flow f(tickets: [Ticket] max 5, owners: [Text] max 4) -> Text within "
+                    f"{{ calls: 3 * len(tickets) }} {body}")
     found = diags(src)[1]
     assert any(d.code == "B001" and "when len(tickets) = 1 and len(owners) = 4" in d.message for d in found)
-    src = AGENTS + (f"flow f(tickets: [Ticket], owners: [Text]) -> Text within "
+    src = AGENTS + (f"flow f(tickets: [Ticket] max 5, owners: [Text] max 4) -> Text within "
                     f"{{ calls: len(tickets) * len(owners) }} {body}")
     assert diags(src)[1] == []
 
 
 # ---------------------------------------------------------------- at run time
-def run(budget, n):
-    decls = parse(program(budget, params="tickets: [Ticket]")).decls
+def run(budget, n, params="tickets: [Ticket] max 20"):
+    decls = parse(program(budget, params=params)).decls
     tickets = [{"title": f"t{i}"} for i in range(n)]
     return run_flow(decls, {"one": ["ok"] * (2 * n + 1)}, flow_name="f", args={"tickets": tickets})
 
@@ -178,3 +181,21 @@ def test_the_limit_is_computed_from_the_argument_lengths_before_the_first_call()
     assert out.status == "failed" and "calls" in out.message and len(labels(prov)) == 6
     out, prov, _, _ = run("calls: 2 * len(tickets)", 0)            # 0 allowed: not even the first
     assert out.status == "failed" and labels(prov) == []
+
+
+ONE_PER_TICKET = '{\n  for t in tickets max 10 { let a = one(t) }\n  return "x" }'
+
+
+def test_a_longer_list_than_the_parameters_max_cannot_raise_the_budget():
+    # called past whatever checked the arguments: the length still counts at most the parameter's `max`
+    decls = parse(program("calls: len(tickets)", body=ONE_PER_TICKET, params="tickets: [Ticket] max 2")).decls
+    tickets = [{"title": f"t{i}"} for i in range(3)]
+    out, prov, _, _ = run_flow(decls, {"one": ["ok"] * 3}, flow_name="f", args={"tickets": tickets})
+    assert out.status == "failed" and "calls" in out.message and len(labels(prov)) == 2
+
+
+def test_a_parameter_max_below_the_loops_is_where_the_check_says_it_crosses():
+    src = program("calls: len(tickets)", body=ONE_PER_TICKET, params="tickets: [Ticket] max 2")
+    found = diags(src)[1]
+    assert any(d.code == "B001" and "when len(tickets) > 2" in d.message for d in found)
+    assert diags(program("calls: len(tickets)", body=ONE_PER_TICKET, params="tickets: [Ticket] max 10"))[1] == []

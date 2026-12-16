@@ -33,7 +33,8 @@ Budgets that grow with input size
     A flow's own budget may be a formula in the same sizes (`calls: 2 + 3 * len(tickets)`). It is checked
     against the symbolic worst case term by term: when no coefficient of the estimate is above the budget's,
     the flow fits for every input. Otherwise every size up to its loop's `max` is tried (a longer list fails
-    the run before its loop starts) and B001 names the sizes where the worst case is over the budget. A
+    the run before its loop starts), with the budget counting no more items than the parameter's own `max`,
+    as the run does, and B001 names the sizes where the worst case is over the budget. A
     sub-flow's formula budget does not cap the caller's estimate, which stays an upper bound.
 """
 from __future__ import annotations
@@ -553,28 +554,32 @@ def budget_fit(f: N.FlowDecl, g: "Growth", x, terms: dict, fmt=str, spelled: boo
     else:
         shown = Growth(g.est, {n: g.size_max.get(n, 0) for n in names}, spelled=True)
     fit = BudgetFit(shown, shown.formula(x, fmt), shown.formula(Poly(terms) if any(terms) else terms.get((), 0), fmt))
-    if _fits_by_terms(x, terms):
+    typed = {p.name: N.list_max(p.type) for p in f.params}       # the run counts at most this many (interp)
+    clipped = any(typed.get(n) is not None and typed[n] < g.size_max.get(n, 0) for m in terms for n in m)
+    if not clipped and _fits_by_terms(x, terms):     # a `max` below the loop's would hold the budget back
         return fit
     fit.every_size = False
     walked = [n for n in names if n in g.size_max]
+    most = {n: g.size_max[n] for n in walked}
     count = 1
     for n in walked:
-        count *= g.size_max[n] + 1
+        count *= most[n] + 1
     if count > FIT_SEARCH_LIMIT:
         fit.where = "for large inputs"
         return fit
     over = []
-    for point in itertools.product(*(range(g.size_max[n] + 1) for n in walked)):
+    for point in itertools.product(*(range(most[n] + 1) for n in walked)):
         at = {n: 0 for n in names}
         at.update(zip(walked, point))
         got = x.at(at) if isinstance(x, Poly) else x
-        if got > sum(c * _prod(at[v] for v in m) for m, c in terms.items()):
+        counted = {n: v if typed.get(n) is None else min(v, typed[n]) for n, v in at.items()}
+        if got > sum(c * _prod(counted[v] for v in m) for m, c in terms.items()):
             over.append(point)
     if not over:
         return fit                    # over the budget only past the `max`, where the run fails first
     if len(walked) == 1:
-        name, most, ns = walked[0], g.size_max[walked[0]], [p[0] for p in over]
-        if ns == list(range(ns[0], most + 1)):
+        name, top, ns = walked[0], most[walked[0]], [p[0] for p in over]
+        if ns == list(range(ns[0], top + 1)):
             fit.where = f"when len({name}) > {ns[0] - 1}" if ns[0] else f"whatever len({name}) is"
         elif ns == list(range(0, ns[-1] + 1)):
             fit.where = f"when len({name}) < {ns[-1] + 1}"
