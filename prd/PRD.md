@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Living document — source of truth for *what* ganymede-flow is and *why* |
-| **Current release** | 1.7.0 (2026-12-16) |
+| **Current release** | 1.7.2 (2026-12-16) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
 | **Last updated** | 2026-12-15 |
 
@@ -222,7 +222,7 @@ the tool*, not left to discipline:
 | R-BUD-4 | Costs use only prices configured in `ganymede.toml`; prices are never guessed. | Shipped 0.8.0 |
 | R-BUD-5 | `gmd estimate` shows the worst case in calls, tokens, time and cost before running. | Shipped 0.8.0 |
 | R-BUD-6 | For a flow whose `for` or `par for` walks one of its own list parameters (also through a flow it passes the list to), `gmd estimate` also shows calls, tokens and cost as polynomials in the lengths of those lists (`n = len(tickets) ≤ 20`), with the highest-order growth (`O(n·m)`). Each is an upper bound: a branch takes the larger coefficient of each term, and a budget inside the flow caps the formula (`min(n, 10)`). A list built in the flow, returned by a model or tool, or bound again by `let` keeps its `max`. Time stays the number at each `max`. A flow that does not grow prints as before; the totals and `Project.estimate()` do not change. Step 1 of P-14. | Shipped 1.6.9 |
-| R-BUD-7 | A flow's own `within` may give `calls`, `tokens` and `cost` as a formula in the lengths of its list parameters: terms joined by `+`, each a number in the key's unit, `len(PARAM)` (or `list.len`), or a number times one or more `len(PARAM)` (`calls: 1 + 2 * len(tickets)`, `cost: $0.02 + $0.04 * len(tickets)`). When the flow starts, its arguments' lengths make each formula a number before any call, enforced as R-BUD-2. `gmd check` and `gmd estimate` compare the formula with R-BUD-6's worst case term by term: no larger coefficient means it fits for every input; otherwise lengths from 0 to each loop's `max` are tried and B001 names where the worst case is over (`when len(tickets) > 8`); a crossing only past the `max` is no warning, since a longer list fails the run first. A list in a formula must have a `max` on the parameter (`[Ticket] max 50`), and a length counts at most that at run time, so a caller cannot raise the budget by sending a longer list. `len` of anything but the flow's own (non-optional) list parameter with a `max`, another function, two numbers multiplied, `time` as a formula, or a formula in an agent's or block's budget is E103. An addition within language 1; budgets written as numbers do not change. A sub-flow's formula budget does not cap its caller's estimate. Step 2 of P-14. | Shipped 1.7.0 |
+| R-BUD-7 | A flow's own `within` may give `calls`, `tokens` and `cost` as a formula in the lengths of its list parameters: terms joined by `+`, each a number in the key's unit, `len(PARAM)` (or `list.len`), or a number times one or more `len(PARAM)` (`calls: 1 + 2 * len(tickets)`, `cost: $0.02 + $0.04 * len(tickets)`). When the flow starts, its arguments' lengths make each formula a number before any call, enforced as R-BUD-2. `gmd check` and `gmd estimate` compare the formula with R-BUD-6's worst case term by term: no larger coefficient means it fits for every input; otherwise lengths from 0 to each loop's `max` are tried and B001 names where the worst case is over (`when len(tickets) > 8`); a crossing only past the `max` is no warning, since a longer list fails the run first. A list in a formula must have a `max` on the parameter (`[Ticket] max 50`), and a length counts at most that at run time, so a caller cannot raise the budget by sending a longer list. `len` of anything but the flow's own (non-optional) list parameter with a `max`, another function, two numbers multiplied, `time` as a formula, or a formula in an agent's or block's budget is E103. An addition within language 1; budgets written as numbers do not change. A sub-flow's formula budget does not cap its caller's estimate. Step 2 of P-14. | Shipped 1.7.1 |
 
 ### 5.6 Durable runs and journal — spec: [journal.md](../docs/journal.md)
 
@@ -420,7 +420,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~OpenTelemetry traces~~ | Shipped 0.15.0 | Moved to §5 (R-RUN-18); see the decisions below. |
 | ~~A journal in PostgreSQL~~ | Shipped 0.15.0 | Moved to §5 (R-RUN-16, R-CLI-12, R-PY-13); see the decisions below. No journal format change. |
 | P-13 Earning guarantees: a flow maturity score, quests and challenges | Proposed | See the sketch below. No language or journal change. |
-| P-14 Worst case as a function of input size | Step 1 Shipped 1.6.9; step 2 Shipped 1.7.0 | Step 1 (the symbolic estimate) is R-BUD-6. Step 2 (budgets that scale with the input) is R-BUD-7. See the sketch below. No journal change. |
+| P-14 Worst case as a function of input size | Step 1 Shipped 1.6.9; step 2 Shipped 1.7.1 | Step 1 (the symbolic estimate) is R-BUD-6. Step 2 (budgets that scale with the input) is R-BUD-7. See the sketch below. No journal change. |
 
 ### Proposal sketches
 
@@ -1215,3 +1215,5 @@ Taken while building:
 | 2026-12-16 | Built step 2 of P-14 (budgets that grow with the input, `within { calls: 1 + 2 * len(tickets) }`): R-BUD-7 added as Built, E103 added, open question 3 answered (an addition within language 1). |
 | 2026-12-16 | Changed R-BUD-7 before release: a list in a budget formula needs a `max` on its parameter (E103), and a length counts at most that at run time, so a caller cannot raise a flow's budget with a longer list. |
 | 2026-12-16 | Released 1.7.0: R-BUD-7 (budgets that grow with the input) marked Shipped 1.7.0, and P-14 step 2 with it; current release updated. |
+| 2026-12-16 | Released 1.7.1: 1.7.0 was tagged but never published, so R-BUD-7 and P-14 step 2 are marked Shipped 1.7.1; current release updated. |
+| 2026-12-16 | Released 1.7.2: the same code as 1.7.1, released from `main` (1.7.1 was published from a branch); current release updated. No requirement changes. |
