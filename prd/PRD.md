@@ -221,6 +221,7 @@ the tool*, not left to discipline:
 | R-BUD-3 | A breach ends the run unless caught by `on_exceed` of that budget or an outer block that opened it. | Shipped 0.8.0 |
 | R-BUD-4 | Costs use only prices configured in `ganymede.toml`; prices are never guessed. | Shipped 0.8.0 |
 | R-BUD-5 | `gmd estimate` shows the worst case in calls, tokens, time and cost before running. | Shipped 0.8.0 |
+| R-BUD-6 | For a flow whose `for` or `par for` walks one of its own list parameters (also through a flow it passes the list to), `gmd estimate` also shows calls, tokens and cost as polynomials in the lengths of those lists (`n = len(tickets) ≤ 20`), with the highest-order growth (`O(n·m)`). Each is an upper bound: a branch takes the larger coefficient of each term, and a budget inside the flow caps the formula (`min(n, 10)`). A list built in the flow, returned by a model or tool, or bound again by `let` keeps its `max`. Time stays the number at each `max`. A flow that does not grow prints as before; the totals and `Project.estimate()` do not change. Step 1 of P-14. | Built |
 
 ### 5.6 Durable runs and journal — spec: [journal.md](../docs/journal.md)
 
@@ -417,6 +418,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~OpenTelemetry traces~~ | Shipped 0.15.0 | Moved to §5 (R-RUN-18); see the decisions below. |
 | ~~A journal in PostgreSQL~~ | Shipped 0.15.0 | Moved to §5 (R-RUN-16, R-CLI-12, R-PY-13); see the decisions below. No journal format change. |
 | P-13 Earning guarantees: a flow maturity score, quests and challenges | Proposed | See the sketch below. No language or journal change. |
+| P-14 Worst case as a function of input size | Step 1 Built; step 2 Proposed | Step 1 (the symbolic estimate) is R-BUD-6. Step 2 (budgets that scale with the input) needs new syntax. See the sketch below. No journal change. |
 
 ### Proposal sketches
 
@@ -489,6 +491,71 @@ Out of scope: a visual builder (NG2), accounts, and points or levels per user.
 4. What N and X make "Proven in use" mean something, and should a project set them in `ganymede.toml`?
 5. Does "Signed off" need a way to say that a side effect is safe without a person (a read-only or idempotent
    tool), so the rung does not push people to add approvals that only slow a run down?
+
+### P-14: Worst case as a function of input size (sketch)
+
+**Problem.** `gmd estimate` gives one number per dimension, the worst case at every loop's `max`: "at most 62
+calls, $0.37". That answers "what is the most this run can spend?" but not "how does it grow with my input?",
+which is what someone sizing a batch asks (twice the tickets: twice the cost, or four times?). A reader used to
+complexity analysis asked for exactly this. A flow's budget is a fixed number too, so a flow that is cheap per
+item needs a budget sized for its largest input, and B001 can only say yes or no at the cap.
+
+**Why a bound exists.** Every `loop`, `for` and `par for` has a literal `max` (E020) and nothing may call itself
+(E066), so a flow's calls form a graph with no cycles and a capped count on every repeat. The worst case is
+therefore a polynomial in the lengths of the flow's list inputs, never anything worse, and it can be computed
+from the flow's structure alone.
+
+**1. A symbolic estimate (no language change; built as R-BUD-6).** `gmd estimate` keeps the length of each list parameter that
+a `for` or `par for` walks as a variable and reports the bound as a formula, below the totals at the cap (as
+built):
+
+```
+  total                         62   ...   $0.3700   ...
+
+  grows with input size (n = len(tickets) ≤ 20):
+    calls   2 + 3·n
+    tokens  16,192 + 24,288·n
+    cost    $0.0040 + $0.0183·n
+    growth  O(n)
+```
+
+- Nested walks over two inputs give `n*m`; a `loop max N` stays a constant `N`.
+- A list a model or tool returns, or one built inside the flow, has no length known before the run: its `max` is
+  used, as today.
+- `par for` time is counted in rounds of `max_parallel`, as today: `ceil(n / max_parallel)` rounds.
+- The estimator's operations stay sound on polynomials with non-negative coefficients: statements in sequence
+  add, a loop multiplies, and the two arms of a branch take the larger coefficient of each term (an upper bound
+  of both).
+- The fixed numbers shown today stay, so scripts and `Project.estimate()` keep working; the formula is added
+  beside them.
+
+**2. Budgets that scale with the input.** A flow's `within` may use `len(PARAM)` of a list parameter:
+
+```
+flow triage_all(tickets: [Ticket]) -> Report
+  within { calls: 2 + 3 * len(tickets), cost: $0.01 + $0.02 * len(tickets) }
+```
+
+- `gmd check` compares the two formulas. When every coefficient of the estimate is at most the budget's, the flow
+  fits for every input; otherwise B001 names where they cross: `flow triage_all can exceed its budget when
+  len(tickets) > 12`.
+- At run time the lengths are known when the flow starts, so the budget becomes a fixed number and is enforced
+  as R-BUD-2 does now. Nothing changes for budgets written as numbers.
+- Only a flow's own budget may use `len`, and only of its own list parameters, with `+` and `*` by a literal
+  (placeholder errors for anything else, such as `len` of a local list or in an agent's or block's budget).
+
+**Guarantees kept.** Every bound stays an upper bound computed before any call, and run-time enforcement does not
+change. Nothing is sent anywhere, and the journal does not change.
+
+**Out of scope.** Token growth with the length of text inputs (the per-call token assumptions in `[estimate]` stay
+as they are), and `O(...)` in budgets: it hides the constants, and the constants are the dollars.
+
+**Open questions.**
+
+1. Show `growth O(...)` at all, or only the formula? The formula says more; the label is what a reader looks for.
+2. Should `gmd estimate --at tickets=50` print the numbers for a given input size (refused above the `max`)?
+3. Does step 2 need a new language version, or is a budget that uses `len` an addition within language 1?
+4. Do text inputs need a size variable too (`len(message)` in tokens), or is the fixed assumption good enough?
 
 ### Decisions taken for imports, media, streaming, traces and PostgreSQL (now R-LANG-35, R-LANG-36, R-CHK-25, R-AGT-15, R-AGT-16, R-RUN-16 to R-RUN-18, R-CLI-12, R-SRV-15, R-PY-13)
 
@@ -1130,3 +1197,5 @@ Taken while building:
 | 2026-12-15 | Released 1.6.7: R-LANG-38 (`run.id()`), R-LANG-39 (a value shown while waiting for an event), R-SRV-19 (Stripe-signed hooks) and the `checkout` example in R-TRY-1 marked Shipped 1.6.7; current release updated. |
 | 2026-12-15 | Built failing tool mocks (`fail tool_error(...)` in a tool's mock, `ToolFailure` for `FlowTester`), so tests can cover timeouts and rate limits, and documented `calls(NAME)` in a mock for answers by call number (fail, then succeed on retry): R-LANG-27 and R-PY-10 extended, E102 added. Recording and replaying real tool responses stays out of scope: it can be done outside ganymede-flow. |
 | 2026-12-15 | Released 1.6.8: failing tool mocks (`fail tool_error(...)`, `ToolFailure`) and `calls(NAME)` in mocks, in R-LANG-27 and R-PY-10, marked Shipped 1.6.8; current release updated. |
+| 2026-12-16 | Added the P-14 sketch (the worst case as a function of input size, and budgets that scale with the input) to §9 as Proposed. Four open questions. |
+| 2026-12-16 | Built step 1 of P-14 (the worst case as a formula in input sizes in `gmd estimate`): R-BUD-6 added as Built. Time is left as a number at each `max`. |
