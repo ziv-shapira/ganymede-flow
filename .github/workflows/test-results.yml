@@ -1,0 +1,62 @@
+name: Test Results
+# Runs after every CI run and shows its results on the commit and its pull request, the way Jenkins shows a build's
+# test report: a "Test Results" check with the number of tests passed, failed and skipped in every CI job, each
+# failure as an annotation, the change since the last commit, and the same as a comment on the pull request; and a
+# "Coverage" check with the total and the table by file.
+#
+# Why a workflow of its own: a pull request from a fork runs CI with a read-only token, so CI only uploads the JUnit
+# XML and the coverage summary, and this workflow, which runs in this repository with the rights to write checks
+# and comments, publishes them. It never checks out or runs the pull request's code: it only reads those files.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  publish:
+    name: publish the test results and coverage
+    runs-on: ubuntu-latest
+    if: github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure'
+    permissions:
+      checks: write                       # the "Test Results" and "Coverage" checks
+      pull-requests: write                # the comment on the pull request
+      actions: read                       # to download the CI run's artifacts
+    steps:
+      - name: Download the CI run's test results, coverage and event
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          pattern: "{Test Results*,Coverage,Event File}"
+          path: artifacts
+
+      - name: Publish the test results
+        uses: EnricoMi/publish-unit-test-result-action@v2
+        with:
+          commit: ${{ github.event.workflow_run.head_sha }}
+          event_file: artifacts/Event File/event.json
+          event_name: ${{ github.event.workflow_run.event }}
+          files: "artifacts/Test Results*/**/*.xml"
+          # one check per kind of run, so a push and its pull request do not overwrite each other
+          check_name: Test Results (${{ github.event.workflow_run.event }})
+          comment_title: Test Results
+          comment_mode: ${{ github.event.workflow_run.event == 'pull_request' && 'always' || 'off' }}
+
+      - name: Publish the coverage
+        if: hashFiles('artifacts/Coverage/total.txt') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # The files come from the CI run (perhaps a fork's): the total is kept to digits and a dot, and both go to
+          # the API as JSON strings built by jq, never through the shell.
+          total=$(head -c 16 artifacts/Coverage/total.txt | tr -cd '0-9.')
+          [ -n "$total" ] || { echo "no coverage total"; exit 0; }
+          jq -n --arg sha "$SHA" --arg title "${total}% of lines and branches covered" \
+                --rawfile summary artifacts/Coverage/summary.md \
+             '{name: "Coverage", head_sha: $sha, status: "completed", conclusion: "neutral",
+               output: {title: $title, summary: ($summary | .[0:60000])}}' \
+            | gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" --input - > /dev/null
+          echo "Coverage: ${total}%"

@@ -17,3 +17,5 @@ node_modules/
 .coverage.*
 htmlcov/
 coverage-html/
+coverage/
+test-results/

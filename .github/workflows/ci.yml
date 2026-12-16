@@ -50,9 +50,11 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[encrypt,tinydb]" -e cli pytest pytest-cov
 
+      # Every test job writes JUnit XML to test-results/; the "Test Results" workflow (test-results.yml) turns them
+      # into one check with the counts, the failures and the change since the last commit, as Jenkins would.
       - name: Run the tests
         if: matrix.python != '3.14'
-        run: python -m pytest -ra
+        run: python -m pytest -ra --junit-xml=test-results/junit.xml -o junit_suite_name="linux-py${{ matrix.python }}"
 
       # One job measures coverage (the Python most users run), so the others stay as fast as before. Tool workers
       # and stdio MCP servers are measured in their own processes too (see [tool.coverage.run] in pyproject.toml),
@@ -60,23 +62,38 @@ jobs:
       # report is attached to the run, and coverage never fails the job.
       - name: Run the tests with coverage
         if: matrix.python == '3.14'
-        run: python -m pytest -ra --cov --cov-report=
+        run: >-
+          python -m pytest -ra --junit-xml=test-results/junit.xml -o junit_suite_name="linux-py${{ matrix.python }}"
+          --cov --cov-report=
 
+      # The same summary goes on this job's page and, through test-results.yml, on a "Coverage" check of the commit.
       - name: Add the coverage report to the run summary
         if: always() && matrix.python == '3.14' && hashFiles('.coverage') != ''
         run: |
+          mkdir -p coverage
+          python -m coverage report --format=total > coverage/total.txt
+          python -m coverage xml -o coverage/coverage.xml
           {
             echo "## Coverage (Python ${{ matrix.python }}, Linux)"
             echo
-            python -m coverage report --format=total | sed 's/^/**Total: /; s/$/%** of lines and branches/'
+            echo "**Total: $(cat coverage/total.txt)%** of lines and branches"
             echo
             echo "<details><summary>By file</summary>"
             echo
             python -m coverage report --format=markdown
             echo
             echo "</details>"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } > coverage/summary.md
+          cat coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
           python -m coverage html -d coverage-html --title "ganymede-flow coverage"
+
+      - name: Upload the coverage summary
+        if: always() && matrix.python == '3.14' && hashFiles('coverage/total.txt') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: Coverage
+          path: coverage/
+          retention-days: 14
 
       - name: Upload the HTML coverage report
         if: always() && matrix.python == '3.14' && hashFiles('coverage-html/index.html') != ''
@@ -84,6 +101,14 @@ jobs:
         with:
           name: coverage-html
           path: coverage-html/
+          retention-days: 14
+
+      - name: Upload the test results
+        if: (!cancelled())
+        uses: actions/upload-artifact@v7
+        with:
+          name: Test Results (Linux, Python ${{ matrix.python }})
+          path: test-results/*.xml
           retention-days: 14
 
   # One Windows job instead of a full matrix: the tool sandbox (worker processes, clean environments,
@@ -112,7 +137,15 @@ jobs:
           python -m pip install -e ".[encrypt,tinydb]" -e cli pytest
 
       - name: Run the tests
-        run: python -m pytest -ra
+        run: python -m pytest -ra --junit-xml=test-results/junit.xml -o junit_suite_name=windows-py3.15
+
+      - name: Upload the test results
+        if: (!cancelled())
+        uses: actions/upload-artifact@v7
+        with:
+          name: Test Results (Windows, Python 3.15)
+          path: test-results/*.xml
+          retention-days: 14
 
       - name: Run gmd end to end
         shell: bash                       # stops at the first failing command (pwsh only checks the last one)
@@ -175,7 +208,17 @@ jobs:
           python -m pip install -e ".[encrypt,postgres]" -e cli pytest
 
       - name: Run the PostgreSQL journal tests
-        run: python -m pytest -ra tests/journal/test_journal_postgres.py
+        run: >-
+          python -m pytest -ra tests/journal/test_journal_postgres.py
+          --junit-xml=test-results/junit.xml -o junit_suite_name=postgres-py3.15
+
+      - name: Upload the test results
+        if: (!cancelled())
+        uses: actions/upload-artifact@v7
+        with:
+          name: Test Results (PostgreSQL, Python 3.15)
+          path: test-results/*.xml
+          retention-days: 14
 
       - name: Run gmd end to end on a PostgreSQL journal
         env:
@@ -189,6 +232,19 @@ jobs:
           gmd runs | tee runs.txt
           grep -q done runs.txt
           test ! -e .ganymede/journal.db                # nothing was written to the default file
+
+  # test-results.yml runs after this workflow with the rights to write checks and comments, which a pull request
+  # from a fork does not give this one; it needs the event that started this run to find the pull request.
+  event-file:
+    name: save the event for the test report
+    runs-on: ubuntu-latest
+    steps:
+      - name: Upload the event file
+        uses: actions/upload-artifact@v7
+        with:
+          name: Event File
+          path: ${{ github.event_path }}
+          retention-days: 14
 
   extension:
     name: build the VS Code extension
