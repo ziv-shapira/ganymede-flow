@@ -11,3 +11,9 @@ node_modules/
 /playground/_site
 /qikly-suite-score
 .claude/
+
+# coverage.py (python -m coverage run / html)
+.coverage
+.coverage.*
+htmlcov/
+coverage-html/
