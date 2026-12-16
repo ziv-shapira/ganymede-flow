@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Living document — source of truth for *what* ganymede-flow is and *why* |
-| **Current release** | 1.7.1 (2026-12-16) |
+| **Current release** | 1.7.2 (2026-12-16) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
 | **Last updated** | 2026-12-15 |
 
@@ -1216,3 +1216,4 @@ Taken while building:
 | 2026-12-16 | Changed R-BUD-7 before release: a list in a budget formula needs a `max` on its parameter (E103), and a length counts at most that at run time, so a caller cannot raise a flow's budget with a longer list. |
 | 2026-12-16 | Released 1.7.0: R-BUD-7 (budgets that grow with the input) marked Shipped 1.7.0, and P-14 step 2 with it; current release updated. |
 | 2026-12-16 | Released 1.7.1: 1.7.0 was tagged but never published, so R-BUD-7 and P-14 step 2 are marked Shipped 1.7.1; current release updated. |
+| 2026-12-16 | Released 1.7.2: the same code as 1.7.1, released from `main` (1.7.1 was published from a branch); current release updated. No requirement changes. |

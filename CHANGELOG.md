@@ -13,6 +13,13 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 1.7.2 - 2026-12-16
+
+Still language version 1 and journal format 5. The Python and HTTP APIs are unchanged.
+
+- **No changes from 1.7.1.** 1.7.1 was published from a branch before it reached `main`; 1.7.2 is the same code,
+  released from `main`. Either one gives you everything listed under 1.7.1.
+
 ## 1.7.1 - 2026-12-16
 
 Still language version 1 (a new form of budget; every program that checked before means the same) and journal
