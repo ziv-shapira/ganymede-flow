@@ -15,6 +15,77 @@ What ganymede-flow protects, what it does not, and what the last review found. R
 | Forged or replayed webhooks | HMAC-SHA256 over a timestamp and the raw body, checked before the body is parsed; a 5-minute window; the signature doubles as the idempotency key; hooks are never unsigned | Good. Hooks set to `signature = "body"` (GitHub-style) run each body once, with no time limit; see below. Hooks set to `signature = "stripe"` check Stripe's own header with the same 5-minute window, and send each Stripe event once by its `evt_` id |
 | Web pages attacking a `--no-auth` server on localhost | Loopback `Host` header and `application/json` POSTs required | Good |
 | Slow or silent clients holding server threads | 30-second socket timeout; bounded request bodies; bounded concurrent runs | Basic; no rate limiting |
+| Prompt injection: instructions hidden in a ticket, page, document or tool result that steer a model | Nothing reads a model's mind. What limits the damage is outside the model: typed answers, the authority each agent holds, checks and approvals in flow code, and budgets. See [Prompt injection](#prompt-injection) | Only as good as the flow's structure; **none** inside one agent's own tools |
+
+## Prompt injection
+
+Any text a model reads can carry instructions: a customer's message, a web page a tool fetched, an issue body,
+a document. ganymede-flow does not try to spot them. A prompt's `{name}` inserts a value as it is (`Text`
+unchanged, anything else as JSON), with no marking of what came from outside, and a tool's result goes back
+into the conversation the same way. Assume any agent that reads untrusted text can be talked into anything that
+agent is able to do. The protections below limit what that is.
+
+**What holds whatever the model was told.**
+
+- **An agent can only call what its `tools` list names, within its `uses`.** The checker proves before the run
+  that authority only narrows from flow to agent to tool (E031–E034), and the tool workers enforce it again on
+  every call. An agent with no `tools` cannot call anything: all it can do is answer.
+- **An answer must fit its type.** An agent that returns a record or a variant gives back data the flow
+  checks, not actions. A planted instruction can change the answer only within the type's variants and limits
+  (`Int in 0..50000`, `Text max 300`).
+- **What the flow does with the answer is code.** `if`, `match`, `human.approve` and the tool calls a flow makes
+  itself run whatever the model said. A model cannot skip an approval, raise a limit or call a tool the flow
+  does not call.
+- **Budgets cap the spend.** A hijacked agent cannot make more calls, or spend more, than the enclosing
+  `within` allows, and a budget that [grows with the input](language.md#budgets) keeps that cap near what the
+  input needs. Sending a longer list cannot raise it: a length counts at most the parameter's `max`.
+
+**How to structure a flow that reads untrusted text.** Keep reading and writing apart, as the
+[refund-batch example](../examples/refund-batch/) does (abridged):
+
+```
+agent assess(ticket: Ticket, order: Order) -> Decision     // reads the customer's text; no `tools`, so no writes
+  { "..." }
+
+flow settle(t: Ticket) -> Outcome
+  grants [orders.read, payments.write]
+{
+  ...
+  let d = assess(t, order)                                  // a typed Decision, not an action
+  if d.amount_cents > order.total_cents { return for_a_person(t.id) }    // the flow checks, whatever it says
+  if d.amount_cents > 10000 { await human.approve(...) }   // a person signs off on large amounts
+  payments.refund(order.id, d.amount_cents)                 // the flow, not the model, moves money
+}
+```
+
+- Give an agent that reads untrusted text no write tools, ideally no `tools` at all. Let it return a typed
+  answer, and make the write a call in the flow.
+- Check the answer against what the flow knows from a trusted source (the order's total, the account's owner),
+  not against what the same text claims.
+- Put `human.approve` in front of anything that is hard to undo, and do not let the value the person sees be
+  only the model's own summary: show the facts the decision rests on.
+
+**Where an instruction can lie in wait.** A payload does not have to act when it is read:
+
+- **An agent with `tools`.** Within one call, the model reads tool results and picks the next tool, over
+  several rounds. Text from a `http.get` in round 1 can steer a write in round 3. The checker limits *which*
+  tools it may call, not *when*. This includes agents and flows listed in `tools`: the model chooses their
+  arguments.
+- **`memory N`.** The agent's later calls in the same run carry what it read earlier. A ticket read on the
+  first call is still in the conversation when a later, routine call reaches a tool.
+- **`memory N per thread`** carries it into later runs of the same thread, until `gmd threads clear` or
+  `[run] thread_ttl`. A message that arrived last week can steer this week's run.
+- **`state ... per thread`.** A model's answer that a flow writes to a thread's state is read by later runs.
+
+So an agent with memory, or one that reads untrusted text, should not also hold write tools. If it needs them,
+scope them (`uses [fs.write("drafts/**")]`, `net("api.example.com")`) and put an approval in the flow before
+anything irreversible.
+
+**What tests show.** `gmd test` mocks every agent, so it shows that the flow's gates hold *whatever* an agent
+answers: write a mock that answers like a hijacked model (`refund` for the full amount, `approved` where it
+should not be) and expect the flow to refuse. It says nothing about how a real model behaves. To test that,
+replay untrusted inputs against a real model over several turns, with the memory and thread state a real
+session would have, not one prompt at a time.
 
 ## Limits to know about
 

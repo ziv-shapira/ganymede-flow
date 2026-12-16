@@ -91,8 +91,8 @@ def pick(*patterns: str):
 
 # The two mistakes `batch-check` makes before `gmd check` runs, and the fix it then shows.
 BATCH_MISTAKES = [("            ask_customer => return for_a_person(t.id)\n", ""),
-                  ("flow refund_batch(tickets: [Ticket]) -> Report\n  grants [orders.read, payments.write]",
-                   "flow refund_batch(tickets: [Ticket]) -> Report\n  grants [orders.read]")]
+                  ("flow refund_batch(tickets: [Ticket] max 50) -> Report\n  grants [orders.read, payments.write]",
+                   "flow refund_batch(tickets: [Ticket] max 50) -> Report\n  grants [orders.read]")]
 BATCH_FIX = [("          match d.verdict {\n            decline      => return not_refunded(t.id)\n",
               "          match d.verdict {\n            decline      => return not_refunded(t.id)\n"
               "            ask_customer => return for_a_person(t.id)\n"),
@@ -155,7 +155,8 @@ RECORDINGS = {
         "ganymede-flow: a refund batch checked before it runs: two mistakes caught, the worst case as a formula, "
         "and tests for the bad nights",
         "gmd check finds an unhandled case and a sub-flow that could pay without being allowed to; after the fix, "
-        "gmd check is clean, gmd estimate shows the worst case growing as 1 + 2n calls within the budget, and gmd "
+        "gmd check is clean, gmd estimate shows the worst case growing as 1 + 2n calls within a budget that grows "
+        "the same way, and gmd "
         "test passes seven tests reaching every match arm",
         [Edit("make two mistakes", "src/batch.gmd", BATCH_MISTAKES, shown=False),
          ("gmd check", ["check"], None, 6.5, "."),

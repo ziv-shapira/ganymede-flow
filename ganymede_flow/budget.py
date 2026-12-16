@@ -138,21 +138,100 @@ def _parse_one(key: str, text: str):
     raise ValueError(f"unknown budget key `{key}`")
 
 
-def parse_budget(budget: Optional[dict]):
-    """-> (Limits, [(key, message), ...]); never raises, so the checker can report every problem."""
+class FormulaError(ValueError):
+    """A budget formula of the wrong shape (E103), as opposed to a malformed number in it (E064)."""
+
+
+_CALL = re.compile(r"^([A-Za-z_][A-Za-z0-9_.]*)\(([A-Za-z_][A-Za-z0-9_]*)\)$")
+LEN_NAMES = ("len", "list.len")
+
+
+def is_formula(text) -> bool:
+    """A value written with `+`, `*` or `len(...)` (`2 + 3 * len(tickets)`) rather than one number."""
+    return any(c in str(text) for c in "+*(")
+
+
+def formula_terms(key: str, text: str) -> dict:
+    """`2 + 3 * len(tickets)` -> {(): 2, ("tickets",): 3}: each term is at most one number times any number of
+    `len(PARAM)`, the number in the key's unit (1 if left out, which `cost` and `time` do not allow). A term
+    is keyed by its parameters, sorted, as `estimate.Poly` keys a monomial."""
+    out: dict = {}
+    for term in str(text).split("+"):
+        number, sizes = None, []
+        for factor in (f.strip() for f in term.split("*")):
+            m = _CALL.match(factor)
+            if m:
+                if m.group(1) not in LEN_NAMES:
+                    raise FormulaError(f"a budget can only use `len(PARAM)` of a list parameter, not `{m.group(1)}(…)`")
+                sizes.append(m.group(2))
+            elif number is not None:
+                raise FormulaError(f"`{term.strip()}` multiplies two numbers: write each term as one number times "
+                                   f"`len(PARAM)`, like `3 * len(tickets)`")
+            else:
+                number = factor
+        mono = tuple(sorted(sizes))
+        out[mono] = out.get(mono, 0) + _parse_one(key, "1" if number is None else number)
+    return out
+
+
+def formula_at(terms: dict, sizes: dict) -> int:
+    total = 0
+    for mono, c in terms.items():
+        for name in mono:
+            c *= sizes[name]
+        total += c
+    return total
+
+
+def formula_sizes(budget: Optional[dict]) -> dict:
+    """The keys of a budget written as a formula that uses `len`: key -> {monomial: coefficient}. Malformed
+    ones are left out (the checker reports them)."""
+    out = {}
+    for key, text in (budget or {}).items():
+        if is_formula(text):
+            try:
+                terms = formula_terms(key, text)
+            except ValueError:
+                continue
+            if any(terms):
+                out[key] = terms
+    return out
+
+
+def parse_budget(budget: Optional[dict], sizes: Optional[dict] = None):
+    """-> (Limits, [(key, message), ...]); never raises, so the checker can report every problem.
+
+    A value that grows with input size (`2 + 3 * len(tickets)`) has a number only once the lengths of the
+    flow's list arguments are known: pass them as `sizes` (parameter -> length). Without them such a key is
+    left out of the Limits, which is an upper bound for an estimate (no cap) but never enough to run with
+    (see strict_limits)."""
     values, errors = {}, []
     for key, text in (budget or {}).items():
         try:
-            values[key] = _parse_one(key, text)
+            if not is_formula(text):
+                values[key] = _parse_one(key, text)
+                continue
+            terms = formula_terms(key, text)
+            if not any(terms):
+                values[key] = terms.get((), 0)
+            elif sizes is not None:
+                missing = sorted({n for mono in terms for n in mono if n not in sizes})
+                if missing:
+                    raise ValueError(f"`{key}` uses len({missing[0]}), but `{missing[0]}` is not a list argument "
+                                     f"of the flow")
+                values[key] = formula_at(terms, sizes)
         except ValueError as e:
             errors.append((key, str(e)))
     return Limits(values.get("calls"), values.get("tokens"), values.get("cost"), values.get("time")), errors
 
 
-def strict_limits(budget: Optional[dict]) -> Limits:
-    limits, errors = parse_budget(budget)
+def strict_limits(budget: Optional[dict], sizes: Optional[dict] = None) -> Limits:
+    limits, errors = parse_budget(budget, sizes)
     if errors:
         raise BudgetConfigError(errors[0][1])
+    if sizes is None and formula_sizes(budget):
+        key = next(iter(formula_sizes(budget)))
+        raise BudgetConfigError(f"`{key}` grows with input size, which only a flow's own budget may do")
     return limits
 
 

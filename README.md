@@ -49,13 +49,13 @@ gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
 A night's refund requests go through one flow, the [refund-batch example](examples/refund-batch): look up each
 order, let a model assess it, pay small refunds, have a person sign off on anything over $100, and report.
 
-![gmd check finds two mistakes: a verdict the flow never handles, and a sub-flow that can pay although the batch was only allowed to read orders; after the fix, gmd check is clean, gmd estimate shows the worst case growing as 1 + 2n calls and within the budget, and gmd test passes seven tests that reach every match arm](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/batch-check.svg)
+![gmd check finds two mistakes: a verdict the flow never handles, and a sub-flow that can pay although the batch was only allowed to read orders; after the fix, gmd check is clean, gmd estimate shows the worst case growing as 1 + 2n calls, within a budget that grows the same way, and gmd test passes seven tests that reach every match arm](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/batch-check.svg)
 
 `gmd check` catches a model verdict that nothing handles and a flow that could move money it was never allowed to
 touch. `gmd estimate` gives the worst case as a formula in the number of tickets, `1 + 2·n` calls and
-`$0.0180 + $0.0380·n`, and proves it fits the budget at the most tickets the batch accepts. `gmd test` runs seven
-bad nights (a payment outage, an unknown order, a person saying no) with no model and no money, and shows every
-`match` arm was reached.
+`$0.0180 + $0.0380·n`, and proves it fits the batch's budget, itself a formula (`calls: 1 + 2 * len(tickets)`),
+for any number of tickets. `gmd test` runs seven bad nights (a payment outage, an unknown order, a person saying
+no) with no model and no money, and shows every `match` arm was reached.
 
 ## Watch it wait for a person, then pick up where it left off
 

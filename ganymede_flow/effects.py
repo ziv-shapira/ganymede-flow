@@ -141,8 +141,8 @@ class Effects:
     def branch(self, token: Any, index: int):
         return nullcontext()
 
-    def budget_scope(self, label: str, budget):
-        """Context manager enforcing a `within` budget; yields the scope (or None if nothing is enforced)."""
+    def budget_scope(self, label: str, budget, sizes: Optional[dict] = None):
+        """`sizes`: the lengths of a flow's list arguments, for a budget that grows with them. Context manager enforcing a `within` budget; yields the scope (or None if nothing is enforced)."""
         return nullcontext(None)
 
 
@@ -206,10 +206,10 @@ class LiveEffects(Effects):
                 self.memory[d.name] = journal.thread_history(thread, d.name, upto, d.memory)
 
     # ------------------------------------------------------------------ budgets
-    def budget_scope(self, label: str, budget):
+    def budget_scope(self, label: str, budget, sizes: Optional[dict] = None):
         if self.meter is None or not budget:
             return nullcontext(None)
-        return self.meter.scope(label, strict_limits(budget))
+        return self.meter.scope(label, strict_limits(budget, sizes))
 
     def par_begin(self, n: int):
         return self.meter.snapshot() if self.meter else None
