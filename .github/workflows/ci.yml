@@ -48,17 +48,19 @@ jobs:
       - name: Install both packages
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[encrypt,tinydb]" -e cli pytest coverage
+          python -m pip install -e ".[encrypt,tinydb]" -e cli pytest pytest-cov
 
       - name: Run the tests
         if: matrix.python != '3.14'
         run: python -m pytest -ra
 
-      # One job measures coverage (the Python most users run), so the others stay as fast as before. The table
-      # goes on the run's summary page, the HTML report is attached to the run, and coverage never fails the job.
+      # One job measures coverage (the Python most users run), so the others stay as fast as before. Tool workers
+      # and stdio MCP servers are measured in their own processes too (see [tool.coverage.run] in pyproject.toml),
+      # and pytest-cov combines their data into one report. The table goes on the run's summary page, the HTML
+      # report is attached to the run, and coverage never fails the job.
       - name: Run the tests with coverage
         if: matrix.python == '3.14'
-        run: python -m coverage run -m pytest -ra
+        run: python -m pytest -ra --cov --cov-report=
 
       - name: Add the coverage report to the run summary
         if: always() && matrix.python == '3.14' && hashFiles('.coverage') != ''

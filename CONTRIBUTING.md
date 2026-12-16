@@ -75,12 +75,13 @@ on the path). CI runs them on Linux with Python 3.12, 3.13, 3.14 and 3.15, plus 
 keep code portable: use `pathlib`, and never assume `/` in paths or a POSIX shell.
 
 The Python 3.14 job also measures coverage: its run's summary page shows the total and a table by file, and the
-full HTML report is attached to the run as `coverage-html`. To see it locally:
+full HTML report is attached to the run as `coverage-html`. Code that runs in tool workers and stdio MCP servers
+counts too: each of those processes records its own coverage, and pytest-cov combines it all into one report. To
+see it locally:
 
 ```sh
-pip install coverage
-python -m coverage run -m pytest
-python -m coverage report        # or: python -m coverage html, then open htmlcov/index.html
+pip install pytest-cov
+python -m pytest --cov --cov-report=term      # or --cov-report=html, then open htmlcov/index.html
 ```
 
 ## Repository layout
