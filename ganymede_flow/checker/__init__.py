@@ -42,6 +42,7 @@ Capability rules (all static, nothing is inferred):
   E101  an `= mcp` tool whose target is not "server:tool", or names a server ganymede.toml does not declare
   E102  `fail tool_error(...)` outside the mock of a tool, or without one Text message
   W008  a tool on an MCP server, which runs outside the sandbox (reported once per server)
+  W009  an `on_exceed` returns a plain result from a flow that declares `partial(T)`
   W007  a `mock` or `real` that nothing the test runs can reach
   W006  a tool needs a made-up kind (`db.write`) that ganymede.toml [capabilities] does not map to fs/net/shell
         grants, so nothing limits the tool while it runs

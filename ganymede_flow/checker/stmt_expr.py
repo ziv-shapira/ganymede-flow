@@ -8,7 +8,7 @@ from .. import nodes as N
 from ..budget import wait_seconds
 from ..stdlib import HELPERS
 from ..typeops import variants_to_json
-from .core import BOOL, COUNTABLE, FLOAT, INT, LIST_BUILTINS, LOOSE, PRIMITIVES, TEXT, Var, WAITS
+from .core import BOOL, COUNTABLE, FLOAT, INT, LIST_BUILTINS, LOOSE, PARTIAL, PRIMITIVES, TEXT, Var, WAITS
 from .format import fmt_caps, fmt_t, is_list, is_map, is_type_name, uncovered, uncovered_kind
 
 
@@ -77,7 +77,11 @@ class StmtExprMixin:
         elif isinstance(s, N.Within):
             self.check_budget(s.budget, s.pos)
             self.block(s.body, env)
-            self.block(s.on_exceed or [], env)
+            self.handlers += 1
+            try:
+                self.block(s.on_exceed or [], env)
+            finally:
+                self.handlers -= 1
         elif isinstance(s, N.Expect):
             if self.in_test is None or self.in_mock is not None:
                 self.err("E095", "`expect` can only be used in a test", s.pos, 6,
@@ -104,6 +108,10 @@ class StmtExprMixin:
                          f"flow `{self.flow.name}` returns {fmt_t(self.ret)}, "
                          f"but this value may be {fmt_t(t)}", s.pos, 6,
                          help=f"handle {', '.join(sorted(t - self.ret))} with a `match` first")
+            elif t is not None and self.handlers and self.has_partial(self.ret) and not self.has_partial(t):
+                self.warn("W009", f"this `on_exceed` returns a result of flow `{self.flow.name}` as if it were "
+                                  f"complete, but a budget ran out", s.pos, 6,
+                          help="return `partial(...)` here, so callers know the result was cut short")
         elif isinstance(s, N.ExprStmt):
             self.expr(s.expr, env)
         elif isinstance(s, N.Block):
@@ -226,7 +234,7 @@ class StmtExprMixin:
         if isinstance(e, N.Ident):
             return self.ident(e, env)
         if isinstance(e, N.Call):
-            return self.call(e, env)
+            return self.call(e, env, expected)
         if isinstance(e, N.Eq):
             return self.eq(e, env)
         if isinstance(e, N.BoolOp):
@@ -361,7 +369,7 @@ class StmtExprMixin:
             c.name in self.callables and c.name not in self.builtins))
         t = self.expr(c, env)
         if not catchable:
-            if isinstance(c, N.Call) and (c.name in self.builtins or c.name in self.payloads):
+            if isinstance(c, N.Call) and (c.name in self.builtins or c.name in self.payloads or c.name == PARTIAL):
                 what = f"`{c.name}`, which never fails" if c.name in self.builtins else \
                     f"building the variant `{c.name}`, which never fails"
                 self.err("E071", f"`try` has nothing to catch in {what}",
@@ -530,10 +538,12 @@ class StmtExprMixin:
                 self.warn_impossible_range("==", e.left, r, env, e.pos)
         return frozenset({"Bool"})
 
-    def call(self, c: N.Call, env):
+    def call(self, c: N.Call, env, expected: Optional[frozenset] = None):
         d = self.callables.get(c.name)
         if d is None and c.name in self.payloads and c.name not in self.builtins:
             return self.variant_call(c, env)
+        if d is None and c.name == PARTIAL and self.partial_built_in():
+            return self.partial_call(c, env, expected)
         params = d.params if d is not None and len(d.params) == len(c.args) else None
         arg_types = []
         for i, a in enumerate(c.args):
@@ -676,6 +686,25 @@ class StmtExprMixin:
                          c.pos, len(c.name))
             self.check_literal(c.args[0], [N.Variant(self.payloads[c.name])], env)
         return frozenset({c.name})
+
+    def has_partial(self, t: frozenset) -> bool:
+        return self.partial_built_in() and any(self.base(x) == PARTIAL for x in t)
+
+    def partial_call(self, c: N.Call, env, expected: Optional[frozenset]) -> Optional[frozenset]:
+        """`partial(x)`: the built-in variant for a result cut short by a budget. Its payload type is the one the
+        place it goes into declares (`-> Report | partial(Report)`), or else the type of `x`."""
+        if len(c.args) != 1:
+            self.err("E014", f"variant `partial` takes 1 payload, got {len(c.args)}", c.pos, len(c.name))
+            return None
+        want = [self.generic[x][1] for x in expected or () if self.base(x) == PARTIAL]
+        pt = frozenset().union(*want) if want else None
+        t = self.expr(c.args[0], env, pt)
+        if t is None:
+            return None
+        if pt is not None and self.fits(t, pt):
+            t = pt                                      # `partial(r)` going into `partial(Report | none)`
+        c.payload_type = t
+        return frozenset({self.gen(PARTIAL, t)})
 
     def list_call(self, c: N.Call, arg_types: list) -> Optional[frozenset]:
         """`list.len(xs)`, `list.append(xs, x)`, `list.contains(xs, x)`. (An item is `xs[i]`: see `index`.)"""
