@@ -28,6 +28,10 @@ COUNTABLE = {"human.approve", "human.review", *WAITS}   # what `calls(name)` cou
 INTERP = re.compile(r"\{([A-Za-z_][\w.]*)\}")
 
 ERROR_KINDS = ("invalid_answer", "tool_error", "declined", "flow_failed")   # `Error.kind`, see errors.failure_of
+# `partial(T)`: built in, with its payload type given wherever it is written (`-> Report | partial(Report)`),
+# like `ok(T)` from `try`. A program that declares a plain `partial` keeps it as its own variant.
+PARTIAL = "partial"
+GENERIC = object()     # `variant_payload[PARTIAL]` when `partial` is the built-in one
 # `type Error = { kind: invalid_answer | tool_error | declined | flow_failed, message: Text }`, built in
 ERROR_TYPE = N.TypeDecl("Error", None, {"kind": [N.Variant(k) for k in ERROR_KINDS], "message": [N.Variant("Text")]})
 
@@ -66,6 +70,7 @@ class CheckerCore:
         self.list_elems: dict = {}     # canonical list type name, e.g. "[routine | urgent]" -> its element set
         self.map_vals: dict = {N.EMPTY_MAP: frozenset()}   # canonical map type name, e.g. "[Text: Int]" -> values
         self.loops = 0                 # how many `loop`/`for` bodies enclose the statement being checked
+        self.handlers = 0              # how many `on_exceed` handlers enclose the statement being checked
         self.events: dict = {}         # event name -> EventDecl
         self.states: dict = {}         # state name -> StateDecl (`state profile: Profile per thread = ...`)
         # The declared type (list[Variant], limits kept) of where the expression being checked goes, if it is
@@ -82,6 +87,10 @@ class CheckerCore:
         """'did you mean `x`?' for a mistyped name, or None when nothing is close."""
         close = difflib.get_close_matches(name, sorted(set(candidates)), n=1, cutoff=0.6)
         return f"did you mean `{close[0]}`?" if close else None
+
+    def partial_built_in(self) -> bool:
+        """`partial` is the built-in variant, not one the program declares without a payload."""
+        return self.variant_payload.get(PARTIAL, GENERIC) is GENERIC
 
     def err(self, code, msg, pos, length=1, help=None, notes=None):
         self.diags.append(Diagnostic("error", code, msg, pos, length, help, notes or []))

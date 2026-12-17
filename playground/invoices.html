@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoice intake you can audit · ganymede-flow</title>
+<meta name="description" content="An AI invoice intake that checks the sums, waits for a person's sign-off, never pays twice, and has its worst-case cost proven before it runs.">
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e3e2dd;
+    --accent: #3b5bdb; --accent-ink: #ffffff; --ok: #2b8a3e; --err: #c92a2a;
+    --code-bg: #fbfbfa; --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #1e1e1c; --ink: #ecebe6; --muted: #a09f98; --line: #34332f;
+      --accent: #7c96ff; --accent-ink: #10131f; --ok: #69db7c; --err: #ff8787; --code-bg: #1a1a18;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color: var(--accent); }
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line);
+           background: var(--panel); }
+  header .name { font-weight: 600; font-size: 15px; color: var(--ink); text-decoration: none; }
+  header .spacer { flex: 1; }
+  header a.link { color: var(--muted); text-decoration: none; font-size: 14px; }
+  header a.link:hover { color: var(--ink); }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 0 20px; }
+  .hero { padding: 64px 0 40px; }
+  .eyebrow { color: var(--muted); font-size: 14px; letter-spacing: .02em; margin: 0 0 10px; }
+  h1 { font-size: clamp(30px, 5vw, 44px); line-height: 1.12; margin: 0 0 16px; letter-spacing: -.01em; max-width: 18ch; }
+  .lead { font-size: 19px; color: var(--muted); max-width: 58ch; margin: 0 0 28px; }
+  .ctas { display: flex; gap: 12px; flex-wrap: wrap; }
+  .btn { display: inline-block; padding: 11px 20px; border-radius: 8px; text-decoration: none; font-weight: 600;
+         border: 1px solid var(--line); color: var(--ink); background: var(--panel); }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .btn:hover { filter: brightness(1.05); }
+  section { padding: 36px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 24px; margin: 0 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 24px; max-width: 62ch; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+  .card h3 { font-size: 16px; margin: 0 0 6px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 0; display: grid; gap: 12px; }
+  ol.steps li { counter-increment: s; display: grid; grid-template-columns: 36px 1fr; gap: 12px; align-items: start; }
+  ol.steps li::before { content: counter(s); width: 32px; height: 32px; border-radius: 50%; display: grid;
+                        place-items: center; background: var(--panel); border: 1px solid var(--line); font-weight: 600; }
+  ol.steps b { display: block; }
+  ol.steps span { color: var(--muted); font-size: 15px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line);
+          border-radius: 10px; overflow: hidden; font-size: 15px; }
+  th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  tr:last-child td { border-bottom: none; }
+  td:first-child { font-weight: 600; width: 34%; }
+  .label { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1px; background: var(--line);
+           border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .label div { background: var(--panel); padding: 16px; }
+  .label .n { font-size: 26px; font-weight: 700; }
+  .label .t { color: var(--muted); font-size: 14px; }
+  .note { color: var(--muted); font-size: 14px; margin: 12px 0 0; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 10px; padding: 16px; overflow: auto;
+        font: 13.5px/1.55 var(--mono); margin: 0; }
+  pre .c { color: var(--muted); }
+  ul.plain { margin: 0; padding-left: 20px; }
+  ul.plain li { margin: 6px 0; }
+  .final { text-align: left; padding: 44px 0 64px; }
+  footer { border-top: 1px solid var(--line); padding: 20px 0 40px; color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <a class="name" href="./">ganymede-flow</a>
+  <span class="spacer"></span>
+  <a class="link" href="./#invoice-intake">Try it</a>
+  <a class="link" href="https://github.com/ziv-shapira/ganymede-flow">GitHub</a>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <p class="eyebrow">Accounts payable · invoice intake</p>
+    <h1>Invoices read by AI, paid only when a person says so</h1>
+    <p class="lead">Supplier invoices go in. Every line is checked against the total, anything that doesn't add up goes
+      to a person, nothing is paid without sign-off, and nothing is ever paid twice. The worst-case cost per invoice is
+      proven before the first one runs.</p>
+    <div class="ctas">
+      <a class="btn primary" href="{{CONTACT_URL}}">Book a build</a>
+      <a class="btn" href="./#invoice-intake">Run it in your browser</a>
+    </div>
+  </div>
+
+  <section>
+    <h2>What goes wrong today</h2>
+    <p class="sub">Keying invoices by hand is slow, and the mistakes cost real money.</p>
+    <div class="cards">
+      <div class="card"><h3>Wrong amounts</h3><p>A misread line or a total that doesn't match its lines gets paid as printed.</p></div>
+      <div class="card"><h3>Approval by email</h3><p>"Looks fine, pay it" in a thread nobody can find when the auditor asks.</p></div>
+      <div class="card"><h3>Paid twice</h3><p>A retry after a crash or a resent invoice pays the same bill again.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>How it works</h2>
+    <p class="sub">Each invoice is one run. A run can wait days for a person or a payment and pick up where it stopped.</p>
+    <ol class="steps">
+      <li><div><b>Read the invoice</b><span>An AI model reads the PDF and extracts the supplier, number, lines and total.
+        It can read your invoice folder and nothing else.</span></div></li>
+      <li><div><b>Check the sums</b><span>Plain arithmetic, not the model, adds up the lines and compares them with the
+        printed total.</span></div></li>
+      <li><div><b>A person fixes or rejects mismatches</b><span>Your reviewer corrects the invoice or turns it down. A
+        corrected invoice is the one that gets paid.</span></div></li>
+      <li><div><b>Sign-off</b><span>Nothing is paid until an approver says yes, and who said yes is on record.</span></div></li>
+      <li><div><b>Wait for the payment</b><span>The run waits up to a week for your bank or payment system to confirm,
+        checks that the amount paid matches, and closes the invoice.</span></div></li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>What is guaranteed, not just intended</h2>
+    <p class="sub">These are checked before a run starts or enforced while it runs, not left to the model's judgement.</p>
+    <table>
+      <thead><tr><th>Concern</th><th>How it is covered</th></tr></thead>
+      <tbody>
+        <tr><td>Wrong amounts</td><td>The model's answer must fit a fixed shape, and the flow re-adds every line itself.
+          A payment for a different amount than invoiced stops the run.</td></tr>
+        <tr><td>Paying without sign-off</td><td>The approval step is part of the flow. There is no path to "paid" that
+          skips it.</td></tr>
+        <tr><td>Paying twice</td><td>Every finished step is saved. After a crash or restart the run resumes and never
+          repeats a step that already happened.</td></tr>
+        <tr><td>Cost running away</td><td>Each run has hard limits on model calls and time, checked before every call.
+          The worst case is computed before you process a single invoice.</td></tr>
+        <tr><td>What the AI may touch</td><td>It may read the invoice folder only. It cannot send email, browse or
+          change your books on its own.</td></tr>
+        <tr><td>The auditor's question</td><td>Every step, answer, correction and approval is kept in a journal you
+          own.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>The cost label</h2>
+    <p class="sub">Worked out from the flow itself before it runs, for every invoice, whatever it says.</p>
+    <div class="label">
+      <div><div class="n">2</div><div class="t">model calls at most</div></div>
+      <div><div class="n">≈20k</div><div class="t">tokens at most (12k in, 8k out)</div></div>
+      <div><div class="n">1 min</div><div class="t">of model time at most</div></div>
+      <div><div class="n">0</div><div class="t">cost while it waits for a person or a payment</div></div>
+    </div>
+    <p class="note">For the example flow, with the default assumptions. The dollar figure depends on the model you
+      choose and is printed with it. A build for you comes with its own label.</p>
+  </section>
+
+  <section>
+    <h2>Readable by your developer, checked by a machine</h2>
+    <p class="sub">The process is a short program, not a prompt. This is the heart of it:</p>
+<pre><span class="c">// a person corrects or rejects an invoice whose lines don't add up</span>
+if sum != inv.total_cents {
+  match await human.review(inv) {
+    approved      => {}
+    edited(fixed) => inv = fixed
+    rejected(why) => fail "invoice " + inv.number + " turned down: " + why
+  }
+}
+
+await human.approve(inv)              <span class="c">// someone signs off before it is paid</span>
+
+match await event.wait("payment_sent", 7d) {
+  received(p) => ...                  <span class="c">// the amount paid must match</span>
+  timed_out   => fail "invoice " + inv.number + " was not paid within 7 days"
+}</pre>
+    <p class="note">Built on <a href="https://github.com/ziv-shapira/ganymede-flow">ganymede-flow</a>, an open-source
+      (Apache 2.0) engine for AI workflows with guarantees.</p>
+  </section>
+
+  <section>
+    <h2>What a build for you includes</h2>
+    <p class="sub">The example above is the core. A build fits it to how your team already works.</p>
+    <div class="cards">
+      <div class="card"><h3>Your inputs</h3><p>Invoices from a shared mailbox, a folder or your supplier portal.</p></div>
+      <div class="card"><h3>Your books</h3><p>Approved invoices posted to your accounting system, such as Xero or
+        QuickBooks, and matched to purchase orders.</p></div>
+      <div class="card"><h3>Your approvers</h3><p>Approval requests by email or Slack with a link to review, and rules
+        for who signs off what.</p></div>
+      <div class="card"><h3>Your infrastructure</h3><p>Runs in your cloud with your own AI model account, so your
+        invoices stay with you.</p></div>
+    </div>
+  </section>
+
+  <section class="final">
+    <h2>Start with one supplier's invoices</h2>
+    <p class="sub">A short call to see how invoices reach you today and where they go. You get a fixed price for a first
+      flow in production, with its cost label, tests and a hand-over.</p>
+    <div class="ctas">
+      <a class="btn primary" href="{{CONTACT_URL}}">Book a build</a>
+      <a class="btn" href="./#invoice-intake">Run it in your browser first</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">ganymede-flow is open source under Apache 2.0 ·
+    <a href="https://github.com/ziv-shapira/ganymede-flow">Source</a> ·
+    <a href="./">Playground</a></div>
+</footer>
+</body>
+</html>

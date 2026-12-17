@@ -312,6 +312,7 @@ class Call:
     calls_of: Optional[str] = None      # `calls(name)` in a test: how often `name` was called (set by the checker)
     loose: bool = False                 # `edited(v)` / `rejected(r)` / `received(v)` in a mock of a person or event
     as_float: bool = False              # `list.sum(xs)` of a list of Floats (set by the checker)
+    payload_type: Optional[frozenset] = None  # `partial(x)`: the type its payload goes into (set by the checker)
 
 
 @dataclass

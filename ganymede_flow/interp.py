@@ -670,6 +670,8 @@ class Interpreter:
             payload = self._payload_types.setdefault(c.name, [N.Variant(self.chk.payloads[c.name])])
             self.check_limits(payload, args[0], f"the payload of `{c.name}`", c.pos)
             return self.conform(Variant(c.name, args[0]), frozenset({c.name}))
+        if decl is None and c.name == "partial" and self.chk.partial_built_in():   # a result cut short by a budget
+            return Variant(c.name, self.conform(args[0], c.payload_type))
         if decl is None:
             raise RuntimeFlowError(f"unknown function `{c.name}`")
         named = {}

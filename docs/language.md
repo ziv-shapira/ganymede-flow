@@ -1221,6 +1221,28 @@ A made-up kind with no entry is checked only before the run (W006).
   could push an enclosing budget past a limit. Actual usage is recorded after each call.
 - **Breaches**: without `on_exceed`, a breach ends the run. A block's `on_exceed` catches a breach of its own
   budget or of any budget opened inside it, never of an enclosing one.
+- **Partial results.** When `on_exceed` returns what was done so far, mark it with the built-in variant
+  `partial(...)`, so callers cannot take it for a finished result:
+
+  ```
+  flow summarize_all(tickets: [Ticket] max 50) -> Report | partial(Report) {
+    let mut done: [Summary] = []
+    within { cost: $1.00 } {
+      for t in tickets max 50 { done = list.append(done, summarize(t)) }
+    } on_exceed {
+      return partial({ summaries: done })
+    }
+    return { summaries: done }
+  }
+  ```
+
+  `partial(T)` needs no `type` declaration, and its payload type is the one written where it is used, as for
+  `try`'s `ok(T)`: one flow may return `partial(Report)` and another `partial(Int)`. It can also be part of a
+  `type` (`type Weekly = Report | partial(Report)`). A caller must `match` it (`partial(r) => ...`) before it
+  can use the result as a `Report`, and may pass it on with `return partial(r)`. In JSON it is written
+  `{"variant": "partial", "value": ...}`, like any variant with a payload. A flow that declares `partial` and
+  whose `on_exceed` returns a plain result is W009. A program that declares its own `partial` without a payload
+  (`type Status = done | partial`) keeps that variant; using it as `partial(T)` too is then E003.
 - `gmd check` warns when a flow's worst case can exceed its budget (B001). `gmd estimate` shows the full
   breakdown. For a budget that grows with the input, the worst case's formula (see below) is compared with
   the budget's term by term: when no coefficient of the worst case is larger than the budget's, the flow fits
@@ -1335,5 +1357,6 @@ from `gmd check`. Codes are stable; see [Versioning](#versioning).
 | W006 | A tool needs a capability kind other than `fs`, `net` or `shell` (`db.write`) that `ganymede.toml` `[capabilities]` does not map, so it is checked before the run but not limited while the tool runs. Map it to the grants it needs, or to `[]`. Reported once per kind; not for MCP tools, which get W008. |
 | W007 | A test mocks something, or marks a tool `real`, that nothing it runs calls. |
 | W008 | A tool runs on an MCP server, which runs outside the sandbox: its `needs` are checked before the run but not enforced while it runs. Reported once per server. |
+| W009 | An `on_exceed` returns a plain result from a flow that declares `partial(T)`, so its caller is told the run finished when a budget ran out. Return `partial(...)` instead. |
 | B001 | A flow's worst case can exceed its budget. |
 | B002 | A `cost` budget is declared but a model has no price. |

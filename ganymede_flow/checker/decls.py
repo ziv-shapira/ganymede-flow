@@ -5,7 +5,7 @@ from .. import media
 from .. import nodes as N
 from ..agentsettings import parse_settings
 from ..sandbox import is_enforced_kind, mapped_grants, scope_is_a_path
-from .core import ERROR_KINDS, ERROR_TYPE, HOST_LANGS, MCP_SERVER, PRIMITIVES, Var
+from .core import ERROR_KINDS, ERROR_TYPE, GENERIC, HOST_LANGS, MCP_SERVER, PARTIAL, PRIMITIVES, Var
 from .format import covers_kind, fmt_cap, fmt_caps, fmt_t, is_list, is_map, is_type_name, leaves, uncovered, uncovered_kind
 
 
@@ -17,7 +17,7 @@ class DeclsMixin:
         self.types[media.IMAGE], self.types[media.DOCUMENT] = media.IMAGE_TYPE, media.DOCUMENT_TYPE
         self.known.update(media.MEDIA)
         self.variants.update(ERROR_KINDS)
-        self.variants.update(("approved", "timed_out", "not_a_number", "none"))
+        self.variants.update(("approved", "timed_out", "not_a_number", "none", PARTIAL))
         self.known.add("none")
         self.variant_payload["none"] = None            # `T?` is `T | none`; `none` is JSON's null
         for d in self.program.decls:
@@ -88,6 +88,16 @@ class DeclsMixin:
             self.err("E003", f"`{v.name}` is built in: `none` is the missing value of an optional type (`T?`), "
                              f"and `some(x)` is the `match` arm for any other value", pos, len(v.name),
                      help="choose another name")
+            return
+        if v.name == PARTIAL and (payload is not None) != self.partial_built_in() and PARTIAL in self.variant_payload:
+            self.err("E003", "variant `partial` is declared without a payload elsewhere, so it is not the built-in "
+                             "`partial(T)` here" if payload is not None else
+                             "`partial` is declared without a payload here, but used as the built-in `partial(T)` "
+                             "elsewhere", pos, len(v.name),
+                     help="rename your own variant, so `partial(T)` keeps its built-in meaning")
+            return
+        if v.name == PARTIAL and payload is not None:   # built in: its payload type is given wherever it is written
+            self.variant_payload[PARTIAL] = GENERIC
             return
         if v.name in self.variant_payload and self.variant_payload[v.name] != payload:
             other = self.variant_payload[v.name]
@@ -231,7 +241,7 @@ class DeclsMixin:
         self.grants = self.resolve(f.grants)
         self.ret = self.type_set(f.ret)
         env = {p.name: Var(self.type_set(p.type), decl=p.type) for p in f.params}
-        self.loops = 0
+        self.loops = self.handlers = 0
         self.block(f.body, env)
         if self.ret != frozenset({"Unit"}) and not self.ends(f.body):
             self.err("E068", f"flow `{f.name}` can reach its end without `return` or `fail`",

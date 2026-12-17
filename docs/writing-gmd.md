@@ -142,7 +142,7 @@ Other points that are easy to miss:
 | Branch on a `Bool` / a variant | `if e { ... } else { ... }` / `match e { a => ..., b(x) => ..., _ => ... }` |
 | Repeat with a bound | `loop max N { ... }`, `for x in xs max N { ... }` |
 | Run in parallel | `par { let a = f(x)  let b = g(x) }`, `par for x in xs max N { f(x) }` |
-| Limit spend | `within { cost: $0.50, time: 5min, calls: 20, tokens: 60k }` on an agent, flow or block; `on_exceed { ... }` on a block |
+| Limit spend | `within { cost: $0.50, time: 5min, calls: 20, tokens: 60k }` on an agent, flow or block; `on_exceed { ... }` on a block, returning `partial(...)` from a flow declared `-> T | partial(T)` |
 | Limit spend per item | `within { calls: 1 + 2 * len(tickets), cost: $0.02 + $0.04 * len(tickets) }` on a flow, over its own list parameters, each with a `max` (`tickets: [Ticket] max 50`) |
 | Ask a person | `await human.approve(v)`, `await human.review(v)`, `human.ask("q")` |
 | Wait for something | `event.wait("name", 48h)` (declare `event name: T`), `time.sleep(1h)` |

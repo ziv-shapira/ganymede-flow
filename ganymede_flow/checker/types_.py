@@ -6,7 +6,7 @@ from typing import Optional
 
 from .. import nodes as N
 from ..typeops import regex_problem
-from .core import PRIMITIVES
+from .core import PARTIAL, PRIMITIVES
 from .format import fmt_t, is_list, is_map, is_type_name, leaves
 
 
@@ -23,14 +23,21 @@ class TypesMixin:
         if d is not None and d.variants is not None and name not in seen:
             out = set()
             for v in d.variants:
-                out |= self.expand(v.name, seen + (name,))
+                out |= self.member(v, seen + (name,))
             return out
         return {name}
+
+    def member(self, v: N.Variant, seen=()) -> set:
+        """What one alternative of a union stands for: `partial(Report)`, the built-in variant, carries the
+        payload type written here; anything else is expanded by its name."""
+        if v.name == PARTIAL and v.payload is not None and self.partial_built_in():
+            return {self.gen(PARTIAL, self.type_set([N.Variant(v.payload)]))}
+        return self.expand(v.name, seen)
 
     def type_set(self, variants: list) -> frozenset:
         out = set()
         for v in variants:
-            out |= self.expand(v.name)
+            out |= self.member(v)
         return frozenset(out)
 
     def list_of(self, elems: frozenset) -> str:
@@ -86,6 +93,10 @@ class TypesMixin:
 
     def check_type(self, variants, pos):
         for v in variants:
+            if v.name == PARTIAL and v.payload is not None and not self.partial_built_in():
+                self.err("E003", "variant `partial` is declared without a payload elsewhere, so it is not the "
+                                 "built-in `partial(T)` here", pos, len(v.name),     # same text as in _add_variant
+                         help="rename your own variant, so `partial(T)` keeps its built-in meaning")
             # with a payload, `v.name` is a variant being declared, not a type (a capital there is reported apart)
             for n in (v.payload,) if v.payload is not None else (v.name,):
                 for leaf in leaves(n) if n else []:
