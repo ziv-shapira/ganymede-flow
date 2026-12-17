@@ -9,7 +9,9 @@ and mocked runs work with nothing installed. Tools are not run there: tests mock
 """
 from __future__ import annotations
 
+import html
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -78,7 +80,28 @@ def build(out: Path) -> None:
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     shutil.copy(HERE / "index.html", out / "index.html")
     write_llms(out)
-    print(f"built {out} ({wheels[0]}, {len(examples)} examples, llms.txt)")
+    pages = write_use_case_pages(out)
+    print(f"built {out} ({wheels[0]}, {len(examples)} examples, llms.txt{''.join(', ' + p for p in pages)})")
+
+
+# Use-case pages and their "Book a build" link. The link comes from the environment (in CI, the repository variable
+# CONTACT_URL), so no address is kept in the repository; without it the pages are left out rather than published
+# with a dead button.
+USE_CASE_PAGES = ["invoices.html"]
+CONTACT_PLACEHOLDER = "{{CONTACT_URL}}"
+
+
+def write_use_case_pages(out: Path) -> list:
+    contact = os.environ.get("GANYMEDE_CONTACT_URL", "").strip()
+    if not contact:
+        print("note: GANYMEDE_CONTACT_URL is not set, so the use-case pages are left out", file=sys.stderr)
+        return []
+    if not contact.startswith(("https://", "mailto:")):
+        raise SystemExit("GANYMEDE_CONTACT_URL must start with https:// or mailto:")
+    for name in USE_CASE_PAGES:
+        page = (HERE / name).read_text(encoding="utf-8")
+        (out / name).write_text(page.replace(CONTACT_PLACEHOLDER, html.escape(contact, quote=True)), encoding="utf-8")
+    return USE_CASE_PAGES
 
 
 def write_llms(out: Path) -> None:
