@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Living document — source of truth for *what* ganymede-flow is and *why* |
-| **Current release** | 1.7.2 (2026-12-16) |
+| **Current release** | 1.8.0 (2026-12-17) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
 | **Last updated** | 2026-12-15 |
 
@@ -129,7 +129,7 @@ the tool*, not left to discipline:
 | R-LANG-37 | `fail` takes any `Text` expression as its message (`fail "late: " + ref`), not only a text literal; anything else is E012. Its calls count for budgets, estimates and what a test must mock. | Shipped 1.0.0 |
 | R-LANG-38 | `run.id()` gives the id of the run as `Text`: the same in every sub-flow and after every resume, so a flow can hand it to a tool that passes it to an outside system (a payment's metadata, a job's labels) and an event hook (R-SRV-13) can send that system's callback to this run. No arguments (E014). In a `test` it is `"run_test"`. Not journaled: it cannot change within a run. | Shipped 1.6.7 |
 | R-LANG-39 | `event.wait("name", timeout, shown)` takes an optional third argument of any type, a value the run shows while it waits (a BUY link, a job's page): `awaiting.asking` is `{"event": name, "show": value}` in the HTTP and Python APIs, and `gmd run` prints it. It is part of the wait step's input, and only when given, so waits without it are journaled as before. 4 arguments, or 1, are E014. Additive: HTTP API stays version 1, journal format 5. | Shipped 1.6.7 |
-| R-LANG-40 | `partial(T)` is a built-in variant for a result cut short by a budget. A flow declares it in its return type (`-> Report \| partial(Report)`, or in a `type`) with no declaration of its own, and the payload type is the one written where it is used, so flows may differ (`partial(Report)`, `partial(Int)`). Built with `partial(x)`; callers must `match` it before using the result, and may pass it on. Written in JSON as `{"variant": "partial", "value": ...}`. A program that declares its own `partial` without a payload keeps that variant, and using it as `partial(T)` too is E003. An addition within language 1. P-15. | Built |
+| R-LANG-40 | `partial(T)` is a built-in variant for a result cut short by a budget. A flow declares it in its return type (`-> Report \| partial(Report)`, or in a `type`) with no declaration of its own, and the payload type is the one written where it is used, so flows may differ (`partial(Report)`, `partial(Int)`). Built with `partial(x)`; callers must `match` it before using the result, and may pass it on. Written in JSON as `{"variant": "partial", "value": ...}`. A program that declares its own `partial` without a payload keeps that variant, and using it as `partial(T)` too is E003. An addition within language 1. P-15. | Shipped 1.8.0 |
 | R-LANG-10 | `and`, `or`, `not` and `try` are keywords and `Error` is a built-in type, in language version 1 (a deliberate break while there are no users; see §9). | Shipped 0.9.0 |
 | R-LANG-11 | `and`, `or`, `not` on `Bool`, with `and`/`or` evaluating their right side only when it decides the result; `<`, `<=`, `>`, `>=` on two `Int`s or two `Float`s; `( )` for grouping. | Shipped 0.9.0 |
 | R-LANG-12 | `try` before a call to an agent, tool, flow or `human.approve` gives `ok(T) \| failed(Error)`. It catches invalid answers, tool errors, rejections and `fail` in called flows, and never budget breaches, provider/configuration errors or capability violations. `Error` is a built-in record `{ kind, message }`. | Shipped 0.9.0 |
@@ -174,7 +174,7 @@ the tool*, not left to discipline:
 | R-CHK-23 | `T?` does not fit `T` (E012); `some(x)` on a value that cannot be `none` is E017, and `some` with `none` covers a `match` (E013, W005). A map literal's keys are `Text` (E012), a text key written twice is E075, a map is not indexed (E012), and map helpers are typed as R-CHK-22's are. A union with both a map and a record, at any depth, is E100. A variant called `some`, or `none` with a payload, is E003. | Shipped 0.15.0 |
 | R-CHK-24 | E101: an `= mcp` target that is not `server:tool`, or a server `ganymede.toml` does not declare (checked when there is a manifest). W008, once per server: an MCP tool's `needs` are checked before the run but not enforced while it runs. W006 does not apply to MCP tools. | Shipped 0.15.0 |
 | R-CHK-25 | `Image` and `Document` cannot be declared (E003); `image.*` and `document.*` helpers take `Text` (E012) and the right number of arguments (E014). A name from a file imported with s is unknown without its prefix, as any undeclared name is. | Shipped 0.15.0 |
-| R-CHK-26 | W009: an `on_exceed` returns a plain result from a flow whose return type includes `partial(T)`, so a caller would be told the run finished when a budget ran out. P-15. | Built |
+| R-CHK-26 | W009: an `on_exceed` returns a plain result from a flow whose return type includes `partial(T)`, so a caller would be told the run finished when a budget ran out. P-15. | Shipped 1.8.0 |
 
 ### 5.3 Agents and models
 
@@ -423,7 +423,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | ~~A journal in PostgreSQL~~ | Shipped 0.15.0 | Moved to §5 (R-RUN-16, R-CLI-12, R-PY-13); see the decisions below. No journal format change. |
 | P-13 Earning guarantees: a flow maturity score, quests and challenges | Proposed | See the sketch below. No language or journal change. |
 | P-14 Worst case as a function of input size | Step 1 Shipped 1.6.9; step 2 Shipped 1.7.1 | Step 1 (the symbolic estimate) is R-BUD-6. Step 2 (budgets that scale with the input) is R-BUD-7. See the sketch below. No journal change. |
-| ~~P-15~~ Partial results from `on_exceed` | Built | Retired; moved to §5 (R-LANG-40, R-CHK-26); see the decisions below. No journal change. |
+| ~~P-15~~ Partial results from `on_exceed` | Shipped 1.8.0 | Retired; moved to §5 (R-LANG-40, R-CHK-26); see the decisions below. No journal change. |
 
 ### Proposal sketches
 
@@ -1247,3 +1247,4 @@ Taken while building:
 | 2026-12-16 | Released 1.7.1: 1.7.0 was tagged but never published, so R-BUD-7 and P-14 step 2 are marked Shipped 1.7.1; current release updated. |
 | 2026-12-16 | Released 1.7.2: the same code as 1.7.1, released from `main` (1.7.1 was published from a branch); current release updated. No requirement changes. |
 | 2026-12-17 | Built P-15 (partial results from `on_exceed`): R-LANG-40 and R-CHK-26 added as Built, W009 added, the §9 row retired with the decisions taken. |
+| 2026-12-17 | Released 1.8.0: R-LANG-40 and R-CHK-26 (`partial(T)` and W009) marked Shipped 1.8.0, and P-15 with them; current release updated. |
