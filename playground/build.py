@@ -87,7 +87,7 @@ def build(out: Path) -> None:
 # Use-case pages and their "Book a build" link. The link comes from the environment (in CI, the repository variable
 # CONTACT_URL), so no address is kept in the repository; without it the pages are left out rather than published
 # with a dead button.
-USE_CASE_PAGES = ["invoices.html"]
+USE_CASE_PAGES = ["invoices.html", "chat-satisfaction.html"]
 CONTACT_PLACEHOLDER = "{{CONTACT_URL}}"
 
 
