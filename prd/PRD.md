@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Living document — source of truth for *what* ganymede-flow is and *why* |
-| **Current release** | 1.8.0 (2026-12-17) |
+| **Current release** | 1.8.1 (2026-12-20) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
 | **Last updated** | 2026-12-15 |
 
@@ -1248,3 +1248,4 @@ Taken while building:
 | 2026-12-16 | Released 1.7.2: the same code as 1.7.1, released from `main` (1.7.1 was published from a branch); current release updated. No requirement changes. |
 | 2026-12-17 | Built P-15 (partial results from `on_exceed`): R-LANG-40 and R-CHK-26 added as Built, W009 added, the §9 row retired with the decisions taken. |
 | 2026-12-17 | Released 1.8.0: R-LANG-40 and R-CHK-26 (`partial(T)` and W009) marked Shipped 1.8.0, and P-15 with them; current release updated. |
+| 2026-12-20 | Released 1.8.1: a new use-case page on the site (`chat-satisfaction.html`); current release updated. No requirement changes. |

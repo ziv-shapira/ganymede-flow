@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How satisfied are your assistant's users? · ganymede-flow</title>
+<meta name="description" content="Every chat with your AI assistant rated for user satisfaction, answer by answer and as a whole, with quoted evidence, read-only access to Langfuse and a worst-case cost proven before it runs.">
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e3e2dd;
+    --accent: #3b5bdb; --accent-ink: #ffffff; --ok: #2b8a3e; --err: #c92a2a;
+    --code-bg: #fbfbfa; --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #1e1e1c; --ink: #ecebe6; --muted: #a09f98; --line: #34332f;
+      --accent: #7c96ff; --accent-ink: #10131f; --ok: #69db7c; --err: #ff8787; --code-bg: #1a1a18;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color: var(--accent); }
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line);
+           background: var(--panel); }
+  header .name { font-weight: 600; font-size: 15px; color: var(--ink); text-decoration: none; }
+  header .spacer { flex: 1; }
+  header a.link { color: var(--muted); text-decoration: none; font-size: 14px; }
+  header a.link:hover { color: var(--ink); }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 0 20px; }
+  .hero { padding: 64px 0 40px; }
+  .eyebrow { color: var(--muted); font-size: 14px; letter-spacing: .02em; margin: 0 0 10px; }
+  h1 { font-size: clamp(30px, 5vw, 44px); line-height: 1.12; margin: 0 0 16px; letter-spacing: -.01em; max-width: 18ch; }
+  .lead { font-size: 19px; color: var(--muted); max-width: 58ch; margin: 0 0 28px; }
+  .ctas { display: flex; gap: 12px; flex-wrap: wrap; }
+  .btn { display: inline-block; padding: 11px 20px; border-radius: 8px; text-decoration: none; font-weight: 600;
+         border: 1px solid var(--line); color: var(--ink); background: var(--panel); }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .btn:hover { filter: brightness(1.05); }
+  section { padding: 36px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 24px; margin: 0 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 24px; max-width: 62ch; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+  .card h3 { font-size: 16px; margin: 0 0 6px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 0; display: grid; gap: 12px; }
+  ol.steps li { counter-increment: s; display: grid; grid-template-columns: 36px 1fr; gap: 12px; align-items: start; }
+  ol.steps li::before { content: counter(s); width: 32px; height: 32px; border-radius: 50%; display: grid;
+                        place-items: center; background: var(--panel); border: 1px solid var(--line); font-weight: 600; }
+  ol.steps b { display: block; }
+  ol.steps span { color: var(--muted); font-size: 15px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line);
+          border-radius: 10px; overflow: hidden; font-size: 15px; }
+  th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  tr:last-child td { border-bottom: none; }
+  td:first-child { font-weight: 600; width: 34%; }
+  .label { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1px; background: var(--line);
+           border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .label div { background: var(--panel); padding: 16px; }
+  .label .n { font-size: 26px; font-weight: 700; }
+  .label .t { color: var(--muted); font-size: 14px; }
+  .note { color: var(--muted); font-size: 14px; margin: 12px 0 0; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 10px; padding: 16px; overflow: auto;
+        font: 13.5px/1.55 var(--mono); margin: 0; }
+  pre .c { color: var(--muted); }
+  ul.plain { margin: 0; padding-left: 20px; }
+  ul.plain li { margin: 6px 0; }
+  .final { text-align: left; padding: 44px 0 64px; }
+  footer { border-top: 1px solid var(--line); padding: 20px 0 40px; color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <a class="name" href="./">ganymede-flow</a>
+  <span class="spacer"></span>
+  <a class="link" href="./">Playground</a>
+  <a class="link" href="https://github.com/ziv-shapira/ganymede-flow">GitHub</a>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <p class="eyebrow">AI assistants · user satisfaction</p>
+    <h1>Know how satisfied your assistant's users really are</h1>
+    <p class="lead">Every chat with your AI assistant, read from Langfuse and rated 1 to 5: each answer the assistant
+      gave, and the conversation as a whole. Every rating quotes the user's own words, users' own ratings always win,
+      and you get one score for the period, the reasons people were unhappy and what to change. The worst-case cost of
+      a run is proven before it starts.</p>
+    <div class="ctas">
+      <a class="btn primary" href="{{CONTACT_URL}}">Book a build</a>
+    </div>
+  </div>
+
+  <section>
+    <h2>What goes wrong today</h2>
+    <p class="sub">Your assistant has thousands of conversations. You read a handful and hope they are typical.</p>
+    <div class="cards">
+      <div class="card"><h3>Almost nobody clicks thumbs</h3><p>A few percent of users leave a rating, and they are
+        mostly the very happy and the very angry. The rest are silent.</p></div>
+      <div class="card"><h3>Unhappy users just leave</h3><p>"Forget it, I'll call the bank" never shows up as an
+        error. It looks like a short, finished chat.</p></div>
+      <div class="card"><h3>Scores nobody can explain</h3><p>An "AI judge" says 3.4. Why? Which chats? What should
+        the team fix first? Nobody can say.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>How it works</h2>
+    <p class="sub">One run scores a period of chats, the last 30 days unless you choose another. It is a standard way of
+      measuring satisfaction from the research on chat assistants, written down as a short program.</p>
+    <ol class="steps">
+      <li><div><b>Read the chats from Langfuse</b><span>The chats of the last N days (30 by default), with any ratings
+        your users gave and any answers that failed. Chats with errors or low ratings come first.</span></div></li>
+      <li><div><b>Rate every answer and every chat</b><span>An AI model rates each assistant answer from the user's
+        reply to it, and the whole conversation as the user would remember it, on a 1 to 5 scale. Each rating names
+        the signal (thanks, a rephrased question, a complaint, giving up) and quotes the user's words.</span></div></li>
+      <li><div><b>Users' own ratings come first</b><span>Where a user rated the chat themselves, their rating is the
+        one that counts. How close the estimates came to those ratings is reported, so you can see how far to trust
+        them.</span></div></li>
+      <li><div><b>Score the period in plain code</b><span>The period's score out of 100, the share of satisfied and
+        dissatisfied chats, how many were resolved, and where chats first went wrong are added up by ordinary code,
+        not by the model.</span></div></li>
+      <li><div><b>Themes and recommendations</b><span>The reasons users were unhappy are grouped into at most five
+        themes, with a count of chats in each and concrete changes to the assistant that would address them.</span></div></li>
+      <li><div><b>Optionally, write the scores back to Langfuse</b><span>Every chat's and every answer's score can be
+        saved in Langfuse, so it shows in the dashboards you already use. Running it again updates the same scores.</span></div></li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>What is guaranteed, not just intended</h2>
+    <p class="sub">These are checked before a run starts or enforced while it runs, not left to the model's judgement.</p>
+    <table>
+      <thead><tr><th>Concern</th><th>How it is covered</th></tr></thead>
+      <tbody>
+        <tr><td>What it may touch</td><td>It reads from one Langfuse host and nothing else. Writing scores back is a
+          separate flow that has to be granted on its own; the scoring flow cannot write at all.</td></tr>
+        <tr><td>Your keys</td><td>Langfuse and model keys are read from the environment at run time. They are never
+          written into the flow, its output or its journal.</td></tr>
+        <tr><td>Cost running away</td><td>Each run has hard limits on model calls and time, checked before every call.
+          The worst case is computed before the first chat is read.</td></tr>
+        <tr><td>"Why did this chat get a 2?"</td><td>Every rating has a fixed shape: a score, the signal behind it and a
+          quote from the user. Anyone can check it against the chat.</td></tr>
+        <tr><td>One bad chat spoiling the run</td><td>A chat the model cannot rate is left out and counted, not fatal.
+          The rest of the period is still scored.</td></tr>
+        <tr><td>Showing your working</td><td>Every step, rating and score is kept in a journal you own.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>The cost label</h2>
+    <p class="sub">Worked out from the flow itself before it runs, for a run of 100 chats, whatever they say.</p>
+    <div class="label">
+      <div><div class="n">202</div><div class="t">model calls at most</div></div>
+      <div><div class="n">≈1.7M</div><div class="t">tokens at most (1.1M in, 0.6M out)</div></div>
+      <div><div class="n">≈21 min</div><div class="t">of model time at most</div></div>
+      <div><div class="n">0</div><div class="t">writes to Langfuse unless you turn them on</div></div>
+    </div>
+    <p class="note">For the standard flow, with the default assumptions. The dollar figure depends on the model you
+      choose and is printed with it. A build for you comes with its own label.</p>
+  </section>
+
+  <section>
+    <h2>Readable by your developer, checked by a machine</h2>
+    <p class="sub">The process is a short program, not a prompt. This is the heart of it:</p>
+<pre><span class="c">// rate up to 100 chats side by side; a chat that cannot be rated is left out, not fatal</span>
+let rated = par for c in window.chats max 100 { try rate_chat(c) }
+
+<span class="c">// a user's own rating wins over the estimate</span>
+match chat.explicit_rating {
+  some(u) => {
+    final = u
+    source = explicit
+    user_rated = user_rated + 1
+    let gap = math.abs(r.satisfaction - u)  <span class="c">// the estimate's error</span>
+    ...
+  }
+  none => {}
+}</pre>
+    <p class="note">Built on <a href="https://github.com/ziv-shapira/ganymede-flow">ganymede-flow</a>, an open-source
+      (Apache 2.0) engine for AI workflows with guarantees.</p>
+  </section>
+
+  <section>
+    <h2>What a build for you includes</h2>
+    <p class="sub">The flow above is the core. A build fits it to your assistant and how your team works.</p>
+    <div class="cards">
+      <div class="card"><h3>Your assistant</h3><p>Signals and examples tuned to what your users ask for, checked
+        against chats your team has already rated.</p></div>
+      <div class="card"><h3>Your schedule</h3><p>A run every week or month, with the scorecard sent where your team
+        will read it, such as email or Slack.</p></div>
+      <div class="card"><h3>Your dashboards</h3><p>Scores written back to Langfuse, or exported to the tools you
+        already report from.</p></div>
+      <div class="card"><h3>Your infrastructure</h3><p>Runs in your cloud with your own AI model account, so your
+        users' chats stay with you.</p></div>
+    </div>
+  </section>
+
+  <section class="final">
+    <h2>Start with last month's chats</h2>
+    <p class="sub">A short call to see how your assistant is traced today and what you want to learn from it. You get a
+      fixed price for a first flow in production, with its cost label, tests and a hand-over.</p>
+    <div class="ctas">
+      <a class="btn primary" href="{{CONTACT_URL}}">Book a build</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">ganymede-flow is open source under Apache 2.0 ·
+    <a href="https://github.com/ziv-shapira/ganymede-flow">Source</a> ·
+    <a href="./">Playground</a></div>
+</footer>
+</body>
+</html>
