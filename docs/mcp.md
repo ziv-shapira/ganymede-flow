@@ -32,7 +32,8 @@ async with MCPAdapter({"mcpServers": {"support": {"command": "gmd", "args": ["mc
     agent = create_deep_agent(model="anthropic:claude-sonnet-5-5", tools=await flows.list_tools())
 ```
 
-The [deep-agent example](../examples/deep-agent/) is a complete one.
+The [deep-agent example](../examples/deep-agent/) is a complete one. If your app is a LangGraph graph, a flow can also be
+one of its steps, with the approval inside your app: see [Use a flow in LangGraph](langgraph.md).
 
 | Option | What it does |
 |---|---|

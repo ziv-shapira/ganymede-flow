@@ -99,3 +99,31 @@ def test_the_deep_agents_refund_flow_pays_an_order_once_and_asks_a_person_over_1
 def test_the_deep_agent_script_compiles():
     path = ROOT / "examples" / "deep-agent" / "agent.py"
     compile(path.read_text(encoding="utf-8"), str(path), "exec")
+
+
+def test_the_langgraph_example_starts_one_run_and_its_approval_survives_a_restart(tmp_path):
+    """Needs `langgraph` and `langgraph-checkpoint-sqlite`, which ganymede-flow itself does not."""
+    sqlite = pytest.importorskip("langgraph.checkpoint.sqlite")
+    shop = tmp_path / "shop"
+    shutil.copytree(ROOT / "examples" / "deep-agent", shop,
+                    ignore=shutil.ignore_patterns(".ganymede", "refunds", "__pycache__"))
+    spec = importlib.util.spec_from_file_location("deep_agent_graph", shop / "graph.py")
+    example = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(example)
+
+    def settle(ticket, approve=None):                   # opens everything afresh, as a new process would
+        with (ganymede_flow.load(shop, mock=shop / "mock.json", journal=tmp_path / "journal.db") as app,
+              sqlite.SqliteSaver.from_conn_string(str(tmp_path / "graph.db")) as saver):
+            return example.settle(example.build(app, saver), ticket, approve), [r["status"] for r in app.runs()]
+
+    asked, runs = settle("T-102")
+    assert asked["waiting_for_a_person"]["cents"] == 18900 and runs == ["suspended"]
+    assert settle("T-102") == (asked, ["suspended"])
+    outcome, runs = settle("T-102", approve=True)
+    assert outcome["variant"] == "refunded" and runs == ["done"]
+    assert [f.name for f in (shop / "data" / "refunds").iterdir()] == ["A-2002.json"]
+
+
+def test_the_langgraph_script_compiles():
+    path = ROOT / "examples" / "deep-agent" / "graph.py"
+    compile(path.read_text(encoding="utf-8"), str(path), "exec")

@@ -15,12 +15,25 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 
 ## 1.8.3 - unreleased
 
-Still language version 1 and journal format 5. The Python and HTTP APIs are unchanged.
+Still language version 1 and journal format 5. The Python and HTTP APIs are unchanged, except that they now refuse text
+arguments outside a flow's limits (see the fix below).
 
 - **The comparison is up to date, and answers a new question.** The README and
   [docs/comparison.md](docs/comparison.md) now also cover the choice you face when an AI writes the workflow for you: a
   Python script, the Claude Agent SDK, n8n or ganymede-flow. The other tools were checked again. Pydantic AI and
   LangChain's Deep Agents have file permissions of their own, which the old table said they lacked.
+- **Give a LangChain Deep Agent one safe tool.** The new [deep-agent example](examples/deep-agent/) works through a
+  support inbox and can pay a refund only through a flow, which reads the facts itself, asks a person over $100 and
+  refunds an order once. [docs/mcp.md](docs/mcp.md) shows how to load flows into LangChain, and warns that every call
+  is a new run. Not yet run with a live model.
+- **Use a flow as a step in LangGraph.** [docs/langgraph.md](docs/langgraph.md) shows how to do it with approvals
+  through LangGraph's own `interrupt`, and the mistake that starts a run twice. The deep-agent example has a complete
+  one, `graph.py`, whose approvals survive a restart.
+- **Fixed: limits on a flow's own text parameters are checked when the flow is called.** With
+  `flow refund(ticket: Text matching "^T-[0-9]+$")`, any text got in and the run started, although the docs said it
+  would be refused. `gmd run`, `gmd mcp`, the HTTP API, webhooks, schedules, evals and `Project.run` now refuse it
+  before a run starts, as they already did for other types. If you call a flow with text outside its own limits, that
+  call now fails.
 
 ## 1.8.2 - 2026-12-22
 

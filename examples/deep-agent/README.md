@@ -48,6 +48,19 @@ agent, such as `openai:gpt-6.1-sol` with `pip install langchain-openai`.
 
 Delete `data/refunds` to start again.
 
+## The same flow in LangGraph
+
+`graph.py` makes the flow a step of a [LangGraph](https://docs.langchain.com/oss/python/langgraph/overview) graph, and
+the graph asks the person. It needs no API key with `--mock`:
+
+```sh
+pip install ganymede-flow-cli langgraph langgraph-checkpoint-sqlite
+python graph.py T-102 --mock               # over $100: prints the question and exits
+python graph.py T-102 --mock --approve     # answers it, even after a restart
+```
+
+[Use a flow in LangGraph](../../docs/langgraph.md) explains why it takes two steps and not one.
+
 ## Before you use this for real
 
 - **Do not leave a way around the flow.** An agent that also has a shell, or the payment key, can pay without it. Here
@@ -57,13 +70,14 @@ Delete `data/refunds` to start again.
   place when there are several steps, a model decides something, or cost matters.
 - **What was tested.** With Deep Agents 0.7.55 and LangChain 1.7.1 on 2026-12-22: the tools, the wait for a person,
   resuming, and asking twice, driven by a scripted model. It has not been run with a live model yet. LangChain's MCP
-  support (`langchain.mcp`) is in beta and may change.
+  support (`langchain.mcp`) is in beta and may change. `graph.py` was run with LangGraph 1.3.5 and `--mock`.
 
 ## Files
 
 | File | What it is |
 |---|---|
 | `agent.py` | the Deep Agent: its instructions, its inbox tool, and the flow as a tool |
+| `graph.py` | the flow as a step of a LangGraph graph, with the approval asked by the graph |
 | `src/refund.gmd` | the types, tools, agent, flow and tests |
 | `tools/shop.py` | a pretend shop kept in files; replace it with yours |
 | `data/` | four tickets and their orders |

@@ -170,7 +170,8 @@ Differences worth weighing:
 - **Reach.** LangGraph runs arbitrary Python in any step and has a wide integration ecosystem. ganymede-flow does
   not, and has a handful of integrations of its own.
 
-Choose LangGraph when you need that reach, or when your team already knows it.
+Choose LangGraph when you need that reach, or when your team already knows it. You can also use both: a flow can be
+[one step of a graph](langgraph.md).
 
 ## Against Temporal
 
