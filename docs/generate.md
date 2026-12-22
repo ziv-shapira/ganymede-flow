@@ -20,6 +20,11 @@ In Claude Code, the `ganymede-flow` plugin does all of this for you: `/ganymede-
 want, writes the spec, and writes the draft itself (see [Writing the answers yourself](#writing-the-answers-yourself)).
 Install it with `/plugin install ganymede-flow --marketplace ziv-shapira/ganymede-flow`.
 
+![gmd generate reads a spec, shows the plan, and writes a project; gmd check and gmd test then pass on it, and gmd run runs its flow until the approval step](demo/generate.svg)
+
+This recording uses scripted model answers; every `gmd` line is real output, made by
+`python docs/demo/record.py generate`.
+
 ## The spec
 
 ```toml

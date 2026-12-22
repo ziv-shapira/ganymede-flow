@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ganymede-flow-cli"
 version = "1.8.1"
-description = "The gmd command line, HTTP server and language server for ganymede-flow agent workflows."
+description = "Know what your AI agent can spend and touch before it runs. The gmd command line, HTTP server and language server for ganymede-flow."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]      # copies of the repo's: a package can only ship files inside it

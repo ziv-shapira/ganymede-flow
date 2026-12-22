@@ -180,7 +180,7 @@ the [language reference](language.md#diagnostic-codes).
 ## For people setting this up
 
 - Put the drop-in block in the file your agent reads (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules`, and so on).
-- Install the VS Code extension (see the [README](../README.md#editor-support)) so the agent's edits show
+- Install the VS Code extension (see the [`gmd` command page](cli.md#editor-support)) so the agent's edits show
   diagnostics as you read them.
 - Let the agent run `gmd check` and `gmd test` itself; they need no API key and change nothing. Keep `gmd run`
   without `--mock`, which calls a real model and spends money, for a person to start.

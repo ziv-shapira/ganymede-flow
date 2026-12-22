@@ -27,6 +27,9 @@ Still language version 1 and journal format 5. The Python and HTTP APIs are unch
   budget does not start without one. Projects you already have are not changed.
 - The starter's comment on its call budget was wrong by one: `calls: 10` allows ten model calls and stops the
   eleventh.
+- **A shorter README with one message**: know what your AI agent can spend and touch before it runs. The full
+  feature list is now [docs/features.md](docs/features.md), and the commands, tests, evals, mock scripts and editor
+  support are in [docs/cli.md](docs/cli.md).
 
 ## 1.8.1 - 2026-12-20
 

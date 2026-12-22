@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ganymede-flow"
 version = "1.8.1"
-description = "ganymede-flow: typed agent workflows, written in their own small language, that can pause for a human and resume after a crash."
+description = "Know what your AI agent can spend and touch before it runs: typed agent workflows in a small, checked language, with human approval and crash recovery."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]

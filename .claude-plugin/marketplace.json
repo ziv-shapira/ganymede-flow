@@ -3,7 +3,7 @@
   "owner": {
     "name": "ganymede-flow contributors"
   },
-  "description": "Claude Code plugins for ganymede-flow: typed agent workflows you can put into production.",
+  "description": "Claude Code plugins for ganymede-flow: know what your AI agent can spend and touch before it runs.",
   "plugins": [
     {
       "name": "ganymede-flow",
