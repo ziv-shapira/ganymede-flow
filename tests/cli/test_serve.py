@@ -26,7 +26,7 @@ from ganymede_flow import nodes as N  # noqa: E402
 from ganymede_flow.diagnostics import Diagnostic  # noqa: E402
 from ganymede_flow_cli.httpapi import Auth, make_server  # noqa: E402
 from ganymede_flow.journal import Journal  # noqa: E402
-from ganymede_flow.parser import GanymedeSyntaxError  # noqa: E402
+from ganymede_flow.parser import GanymedeSyntaxError, parse  # noqa: E402
 from ganymede_flow.project import HookConfig, ScheduleConfig, ServeConfig, load_manifest  # noqa: E402
 from ganymede_flow.providers import MockProvider  # noqa: E402
 from ganymede_flow_cli.serve import Scheduler, Service, ServiceError  # noqa: E402
@@ -181,6 +181,14 @@ def test_arguments_are_type_checked_by_position_or_by_name():
         raises_service(400, lambda: fx.service.start("pair", {"a": "1", "c": "3"}))
         raises_service(400, lambda: fx.service.start("pair", ["a", 5]))
         raises_service(400, lambda: fx.service.start("pair", "nope"))
+        fx.wait()
+
+
+def test_a_text_argument_outside_its_limits_is_refused():
+    program = parse('flow ref(id: Text matching "^T-[0-9]+$") -> Text { return id }')
+    with Fixture(program=program) as fx:
+        assert fx.service.start("ref", ["T-101"])["args"] == {"id": "T-101"}
+        assert "does not match the pattern" in raises_service(400, lambda: fx.service.start("ref", ["nope"])).message
         fx.wait()
 
 

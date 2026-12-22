@@ -76,3 +76,26 @@ def test_a_missing_bazel_says_what_to_install(monkeypatch):
     monkeypatch.setattr(tools.subprocess, "run", missing)
     with pytest.raises(RuntimeError, match="README"):
         tools.build()
+
+
+def test_the_deep_agents_refund_flow_pays_an_order_once_and_asks_a_person_over_100(tmp_path, monkeypatch):
+    """The flow with its real tools, called as the agent calls it: again and again, each time as a new run."""
+    shop = tmp_path / "shop"
+    shutil.copytree(ROOT / "examples" / "deep-agent", shop,
+                    ignore=shutil.ignore_patterns(".ganymede", "refunds", "__pycache__"))
+    monkeypatch.chdir(shop)
+    paid = shop / "data" / "refunds"
+    with ganymede_flow.load(shop, journal=":memory:", mock=shop / "mock.json") as app:
+        assert app.run("refund", "T-101").value()["variant"] == "refunded"
+        assert app.run("refund", "T-101").value()["variant"] == "for_a_person"
+        assert app.run("refund", "T-103").value()["variant"] == "not_refunded"
+        waiting = app.run("refund", "T-102")
+        assert waiting.suspended and waiting.awaiting["asking"]["cents"] == 18900
+        assert [f.name for f in paid.iterdir()] == ["A-2001.json"]
+        assert app.resume(waiting.run_id, approve=True).value()["variant"] == "refunded"
+        assert sorted(f.name for f in paid.iterdir()) == ["A-2001.json", "A-2002.json"]
+
+
+def test_the_deep_agent_script_compiles():
+    path = ROOT / "examples" / "deep-agent" / "agent.py"
+    compile(path.read_text(encoding="utf-8"), str(path), "exec")
