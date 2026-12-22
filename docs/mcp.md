@@ -24,6 +24,16 @@ That is the format of Claude Desktop's `claude_desktop_config.json`, Cursor's `m
 For Claude Code: `claude mcp add support -- gmd mcp /path/to/my-app`. If `gmd` is not on the client's `PATH`, use
 `python -m ganymede_flow_cli` as the command, or the full path to it.
 
+For a LangChain agent or a [Deep Agent](https://docs.langchain.com/oss/python/deepagents/overview), load the flows with
+LangChain's MCP support (in beta; `pip install "langchain[mcp]"`):
+
+```python
+async with MCPAdapter({"mcpServers": {"support": {"command": "gmd", "args": ["mcp", "/path/to/my-app"]}}}) as flows:
+    agent = create_deep_agent(model="anthropic:claude-sonnet-5-5", tools=await flows.list_tools())
+```
+
+The [deep-agent example](../examples/deep-agent/) is a complete one.
+
 | Option | What it does |
 |---|---|
 | `PATH` | The project folder, or a single `.gmd` file (default: the current folder). |
@@ -74,6 +84,9 @@ is the project's `[run] journal`).
 
 ## Limits to know about
 
+- **Every call is a new run.** The journal keeps one run from repeating a payment, not a client from calling twice. A
+  flow that pays or sends something should have a tool that refuses to do it again, for example with your payment
+  provider's idempotency key.
 - **One call at a time.** The server handles requests one after another, so a long flow holds up the client's other
   calls to this server until it finishes or suspends. Give a flow a `time` budget, or run several servers.
 - **stdio only.** There is no HTTP transport yet; for a remote service use [`gmd serve`](http-api.md).
