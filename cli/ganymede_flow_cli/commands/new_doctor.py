@@ -20,9 +20,11 @@ def cmd_new(args) -> int:
     for rel in created:
         print(f"  {rel}")
     p = cli._prog()
-    print(f"\nNext:\n  cd {target}\n  {p} doctor\n"
+    print(f"\nNext (none of these needs an API key):\n  cd {target}\n"
+          f"  {p} test                          # two tests, with the model mocked\n"
+          f"  {p} estimate src/main.gmd         # the most a run can cost, before you run it\n"
           f'  {p} run src/main.gmd triage "I was charged twice!" --mock mock.json --yes\n'
-          f"\n(no API key needed for that last one; see README.md for the real thing)")
+          f"\nThen see README.md to break it on purpose, and to run it with a real model.")
     return 0
 
 

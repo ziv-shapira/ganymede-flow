@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<!-- The picture a shared playground link shows, 1200x630. The terminal lines are real `gmd` output, shortened, for
+     examples/refund-batch: `gmd check` after "Break it" in the playground, then `gmd estimate`. After a change, make
+     social.png again by opening this page in a headless Chrome or Edge from the repository's root:
+       msedge --headless --hide-scrollbars --window-size=1200,630 --screenshot=ABSOLUTE/PATH/social.png FILE_URL -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ganymede-flow social preview</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1200px; height: 630px; overflow: hidden; }
+  body { background: #f7f8ff; color: #1b2257; font-family: "Segoe UI", system-ui, sans-serif; padding: 52px 64px; }
+  .brand { display: flex; align-items: center; gap: 14px; font-size: 30px; font-weight: 700; color: #26307f; }
+  .brand img { height: 58px; } .brand b { color: #5f79ee; font-weight: 600; }
+  h1 { font-size: 60px; line-height: 1.08; letter-spacing: -1.5px; margin: 24px 0 30px; max-width: 1020px; }
+  pre { background: #161b3d; color: #e6e9ff; border-radius: 16px; padding: 26px 32px;
+        font: 23px/1.55 "Cascadia Code", Consolas, monospace; }
+  .p { color: #8f9bd8; } .err { color: #ff9a9a; font-weight: 600; } .ok { color: #7ee29a; }
+</style>
+</head>
+<body>
+<div class="brand"><img src="../docs/logo/logo-mark.svg" alt=""><span>ganymede<b>-flow</b></span></div>
+<h1>Know what your AI agent can spend and touch before it runs</h1>
+<pre><span class="p">$ gmd check</span>
+<span class="err">error[E033]</span>: flow `settle` needs [payments.write],
+             but flow `refund_batch` does not grant it
+<span class="p">$ gmd estimate</span>
+<span class="ok">✓</span> cost: worst case $0.0180 + $0.0380·n is within the limit</pre>
+</body>
+</html>

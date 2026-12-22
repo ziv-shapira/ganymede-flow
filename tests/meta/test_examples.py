@@ -1,5 +1,8 @@
 """The example projects in examples/*/ (the gallery the README links to) check with no errors or warnings, and
 their `test` declarations pass, so they never go stale."""
+import importlib.util
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -26,3 +29,50 @@ def test_example_checks_clean_and_its_tests_pass(project):
         assert results, "every example has tests"
         assert [(r.name, r.message) for r in results if not r.passed] == []
     assert (project / "README.md").is_file()
+
+
+PROVER = ROOT / "examples" / "rattle-prover"
+
+
+@pytest.mark.parametrize("path, allowed", [("crate/proofs/Lib.antt", True), ("crate/specs/Lib.antt", False),
+                                           ("crate/src/lib.rt", False), ("crate/BUILD.bazel", False),
+                                           ("crate/proofs/../specs/Lib.antt", False)])
+def test_the_prover_may_write_proofs_and_nothing_else(tmp_path, path, allowed):
+    """With the real tool and the example's own authority, not a mock: what the example promises."""
+    project = tmp_path / "prover"
+    shutil.copytree(PROVER, project, ignore=shutil.ignore_patterns(".ganymede", "__pycache__", "bazel-*"))
+    source = project / "src" / "prove.gmd"
+    source.write_text(source.read_text(encoding="utf-8") + f'''
+flow write_to() -> Unit grants prover {{ crate.write("{path}", "changed") }}
+''', encoding="utf-8")
+    before = (project / path).read_text(encoding="utf-8")
+    with ganymede_flow.load(project, mock={}, journal=":memory:") as app:
+        result = app.run("write_to")
+    assert result.status == ("done" if allowed else "error"), result
+    assert allowed or "outside the scope" in result.message or "contains `..`" in result.message
+    assert (project / path).read_text(encoding="utf-8") == ("changed" if allowed else before)
+
+
+@pytest.mark.parametrize("code, proved", [(0, True), (1, False), (2, None), (37, None)])
+def test_only_a_failed_build_counts_as_not_proved_yet(monkeypatch, code, proved):
+    spec = importlib.util.spec_from_file_location("prover_tools", PROVER / "tools" / "crate.py")
+    tools = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tools)
+    monkeypatch.setattr(tools.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, code, "out", "err"))
+    if proved is None:
+        with pytest.raises(RuntimeError, match=f"exit code {code}"):
+            tools.build()
+    else:
+        assert tools.build() == {"proved": proved, "report": "outerr"}
+
+
+def test_a_missing_bazel_says_what_to_install(monkeypatch):
+    spec = importlib.util.spec_from_file_location("prover_tools", PROVER / "tools" / "crate.py")
+    tools = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tools)
+
+    def missing(*args, **kwargs):
+        raise FileNotFoundError(2, "not found")
+    monkeypatch.setattr(tools.subprocess, "run", missing)
+    with pytest.raises(RuntimeError, match="README"):
+        tools.build()

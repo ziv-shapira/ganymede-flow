@@ -13,6 +13,7 @@ from ganymede_flow import scaffold  # noqa: E402
 from ganymede_flow.errors import FlowFail  # noqa: E402
 from ganymede_flow.journal import Journal  # noqa: E402
 from ganymede_flow.modules import compile_file  # noqa: E402
+from ganymede_flow.project import load_manifest  # noqa: E402
 from ganymede_flow.providers import MockProvider  # noqa: E402
 from ganymede_flow.runner import RunOptions, start_run  # noqa: E402
 from ganymede_flow.trace import Tracer  # noqa: E402
@@ -34,19 +35,20 @@ def project(source: str) -> Path:
     return d / "main.gmd"
 
 
-def start(path: Path, flow: str, args: dict, journal: Journal, provider=None):
+def start(path: Path, flow: str, args: dict, journal: Journal, provider=None, prices=None):
     unit = compile_file(path)
     assert unit.ok, unit.diagnostics
     return start_run(journal, unit.chk, unit.chk.callables[flow], args, unit.stored, path, [path.parent],
                      provider or MockProvider({}), Tracer(enabled=False),
-                     RunOptions(interactive=True, input_fn=eof))
+                     RunOptions(interactive=True, input_fn=eof, prices=prices or {}))
 
 
 def test_an_approval_with_no_one_at_the_console_suspends():
     path = scaffold_main()
     script = {"classify": [{"category": "billing", "urgency": "urgent", "summary": "s"}], "draft_reply": ["hi"]}
     with Journal(":memory:") as j:
-        out = start(path, "triage", {"message": "help"}, j, MockProvider(script))
+        out = start(path, "triage", {"message": "help"}, j, MockProvider(script),
+                    load_manifest(path.parent.parent / "ganymede.toml").prices)
         assert out.status == "suspended", out.message
         assert j.pending_step(out.run_id)["name"] == "human.approve"
 

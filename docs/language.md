@@ -1083,7 +1083,8 @@ test "urgent tickets wait for approval" {
   budgets included. Nothing is journaled, and no model or network is used.
 - **`mock NAME(params) = value`** or **`mock NAME(params) { statements }`** answers every call of agent or tool
   `NAME` in this test. The parameters get the call's arguments, with the types the declaration gives them; name
-  all of them or none (E014). A block must end every path with `return` (E068). The answer must fit the
+  all of them or none (E014). A block must end every path with `return` (E068), unless what it mocks
+  returns `Unit`: `mock save(path, text) {}` answers a tool that gives nothing back. The answer must fit the
   declared return type: its shape is checked before the test runs (E012), its limits when it runs. A mock
   only computes: it cannot call an agent, tool, flow or person (E094). One mock answers every call: to vary
   the answer, use `if` or `match` on the arguments, or on `calls(NAME)` to answer by call number. In `NAME`'s

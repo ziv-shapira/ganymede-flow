@@ -1,6 +1,6 @@
 # The run journal: format and compatibility
 
-Every run is recorded in a SQLite file (by default `.ganymede/journal.db`), or in [another backend](#where-the-journal-is): one row per run and one per step,
+Every run is recorded in a SQLite file (by default `.ganymede/journal.db`), or in [another backend](#where-the-journal-is-kept): one row per run and one per step,
 including each model call, tool call and human decision. That record is what lets a run wait for approval,
 survive a crash and resume without redoing finished work. Because a run can sit suspended for days, the
 journal must keep working across upgrades. This page says what is promised.

@@ -1,0 +1,6 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use cond
+
+abbrev pub smaller : ℕ → ℕ → ℕ
+smaller x y = cond (ltb x y) x y

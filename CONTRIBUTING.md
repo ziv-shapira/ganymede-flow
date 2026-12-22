@@ -101,6 +101,7 @@ examples/*/          the example projects (tests/meta/test_examples.py keeps the
 examples/*.gmd       small .gmd programs used by the tests
 demo/                a ready-made project
 playground/          the browser playground; `python playground/build.py` builds it into playground/_site
+                     (social.png, the picture a shared link shows, is drawn from social.html)
 editors/vscode/      the VS Code extension (a client for `gmd lsp`)
 .github/             CI, the release and playground workflows and their scripts
 ```

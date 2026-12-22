@@ -1,5 +1,7 @@
 # ganymede-flow-cli
 
+**Know what your AI agent can spend and touch before it runs.**
+
 `gmd`, the command line for [ganymede-flow](https://github.com/ziv-shapira/ganymede-flow) typed agent workflows,
 with its HTTP server (`gmd serve`) and language server (`gmd lsp`).
 

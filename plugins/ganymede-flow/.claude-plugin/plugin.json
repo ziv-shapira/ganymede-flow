@@ -1,7 +1,7 @@
 {
   "name": "ganymede-flow",
-  "version": "0.1.0",
-  "description": "Build a working ganymede-flow project by answering a few questions: Claude writes the spec, the flows and the tests, and gmd checks and tests them before anything is written.",
+  "version": "0.2.0",
+  "description": "Say what you want and Claude builds the AI workflow, or changes one you have, tool code included. You see what it can cost, what it can reach and when it asks you; gmd checks it and holds it to those limits.",
   "author": {
     "name": "ganymede-flow contributors",
     "url": "https://github.com/ziv-shapira/ganymede-flow"

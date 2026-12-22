@@ -7,6 +7,8 @@ so it can pause for a human and resume later.
 
     gmd doctor                                   # check your setup
     gmd check                                    # type-check every .gmd file here
+    gmd test                                     # run the flow's tests, with no model and no API key
+    gmd estimate src/main.gmd                    # the most a run can cost, before you run it
 
     # with no API key: replay the scripted answers in mock.json (--yes auto-approves the human step)
     gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
@@ -19,9 +21,18 @@ To drive it over HTTP instead: `gmd serve --mock mock.json` prints an admin toke
 `POST /runs {"flow": "triage", "args": ["..."]}` starts a run and `POST /runs/RUN_ID/approve {"approved": true}`
 answers the approval. Webhooks and schedules are configured under [serve] in ganymede.toml.
 
-`gmd estimate src/main.gmd` prints the worst case (calls, tokens, time, and cost once you add prices to
-ganymede.toml) before you spend anything. The flow carries a `within { calls: 10 }` budget that the runtime
-enforces; try `within { cost: $0.05 }` after adding prices.
+## Break it on purpose
+
+The flow carries a budget, `within { calls: 4, cost: $0.25 }`, that the runtime enforces. Make either of these
+changes in `src/main.gmd`, then run `gmd check`: nothing has to run for it to notice.
+
+- Misspell `urgency` in `if ticket.urgency == urgent`: an error, because a ticket has no such field.
+- Lower the budget to `cost: $0.10`: a warning, because the worst case costs more than that.
+
+Costs use the prices in `ganymede.toml`. Check them against your provider's pricing page, and add one for any
+other model you use: a flow with a `cost` budget does not start without a price for its models.
+
+## Approvals
 
 The reply is only drafted after a person approves an urgent ticket. Run without `--yes` and the run
 suspends instead of waiting:

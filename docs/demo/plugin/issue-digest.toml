@@ -1,0 +1,36 @@
+[project]
+name = "issue-digest"
+purpose = "Summarize a GitHub repository's newest open issues, and save the digest once a person approves it."
+
+[budget]
+calls = 6
+time = "10min"
+cost = "$0.50"
+
+[[tool]]
+name = "github.issues"
+params = "repo: Text, count: Int"
+returns = "[Text]"
+needs = ["net"]
+idempotent = true
+description = "The titles of a repository's newest open issues."
+
+[[tool]]
+name = "digest.save"
+params = "path: Text, text: Text"
+returns = "Unit"
+needs = ["fs.write"]
+description = "Writes the digest to a file."
+
+[[flow]]
+name = "summarize_titles"
+params = "titles: [Text]"
+returns = "Text"
+steps = "Summarize the titles into themes."
+
+[[flow]]
+name = "digest"
+params = "repo: Text"
+returns = "Text"
+steps = "Fetch the 20 newest open issues, summarize them, have a person approve the digest, save it to out/digest.md and return it."
+authority = ['net("api.github.com")', 'fs.write("out/**")']

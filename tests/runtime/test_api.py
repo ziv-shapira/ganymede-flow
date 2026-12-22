@@ -184,7 +184,8 @@ def test_no_model_access_and_missing_prices_are_usage_errors():
         assert "ANTHROPIC_API_KEY" in str(raises(api.GanymedeUsageError, lambda: app.run("triage", "x")))
     program = template_program()
     program.decls[-1].budget = {"cost": "$1.00"}
-    with project(program) as root, ganymede_flow.load(root, mock=ROUTINE, journal=":memory:") as app:
+    unpriced = {"ganymede.toml": '[project]\nname = "app"\nlanguage = "1"\n'}
+    with project(program, unpriced) as root, ganymede_flow.load(root, mock=ROUTINE, journal=":memory:") as app:
         assert "claude-sonnet-5-5" in str(raises(api.GanymedeUsageError, lambda: app.run("triage", "x")))
     raises(FileNotFoundError, lambda: ganymede_flow.load("definitely/not/here"))
 
@@ -199,7 +200,7 @@ def test_unknown_runs_are_usage_errors():
 def test_estimates_match_the_cli():
     with project() as root, ganymede_flow.load(root, mock=ROUTINE, journal=":memory:") as app:
         e = app.estimate("triage")
-        assert e["calls"] == 4 and e["cost_usd"] is None and e["seconds"] == 120.0
+        assert e["calls"] == 4 and e["cost_usd"] == 0.23456 and e["seconds"] == 120.0
 
 
 def test_runs_from_python_show_up_in_the_cli():

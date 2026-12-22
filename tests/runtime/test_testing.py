@@ -199,6 +199,24 @@ def test_expect_and_calls_belong_in_tests_e095():
     assert "E095" in codes(with_test('  expect "not a bool"'))
 
 
+def test_a_tool_that_returns_nothing_is_mocked_with_an_empty_block():
+    src = """
+tool save(path: Text) -> Unit needs [fs.write] = python "m:f"
+flow keep(path: Text) -> Text grants [fs.write] {
+  save(path)
+  return path
+}
+test "saves once" {
+  mock save(p) {}
+  expect keep("a") == "a"
+  expect calls(save) == 1
+}
+"""
+    assert codes(src) == []
+    [result] = run_unit(compile_text(src))
+    assert result.passed, result.message
+
+
 def test_mock_parameters_and_returns_are_checked():
     assert "E014" in codes(with_test('  mock classify(a, b) = { category: bug, urgency: routine, summary: "s" }\n'
                                      '  expect classify("x").summary == "s"'))

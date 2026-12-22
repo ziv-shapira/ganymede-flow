@@ -75,7 +75,7 @@ def template_program():
         N.AgentDecl("classify", [P("message", "Text")], T("Ticket"), prompt=prompts["classify"]),
         N.AgentDecl("draft_reply", [P("ticket", "Ticket"), P("message", "Text")], T("Text"),
                     prompt=prompts["draft_reply"]),
-        N.FlowDecl("triage", [P("message", "Text")], T("Text"), budget={"calls": "10"}, body=[
+        N.FlowDecl("triage", [P("message", "Text")], T("Text"), budget={"calls": "4"}, body=[   # no cost: many tests have no prices
             N.Let("ticket", False, call("classify", "message")),
             N.If(N.Eq(N.Ident("ticket.urgency"), N.Ident("urgent")),
                  [N.ExprStmt(N.Call("human.approve", [N.Ident("ticket")]))]),
@@ -184,6 +184,36 @@ def test_scaffold_creates_a_complete_project():
         assert ".ganymede/" in (target / ".gitignore").read_text()
         assert json.loads((target / "mock.json").read_text()) == scaffold.MOCK
         assert "gmd doctor" in (target / "README.md").read_text()
+
+
+def test_a_new_project_shows_a_cost_passes_its_tests_and_catches_mistakes():
+    with tmp() as d:
+        proj = Path(d) / "p"
+        call_main("new", str(proj))
+        main = proj / "src" / "main.gmd"
+        source = main.read_text(encoding="utf-8")
+        with chdir(proj):
+            code, out, _ = call_main("check")
+            assert code == 0 and "0 errors, 0 warnings" in out, out
+            code, out, _ = call_main("estimate", "src/main.gmd")
+            assert code == 0 and "✓ cost" in out and "n/a" not in out, out
+            code, out, err = call_main("test")
+            assert code == 0 and "no tests found" not in out + err, out + err
+
+            # the two mistakes the README and main.gmd suggest making
+            for old, new, exit_code, expected in (("urgency == urgent", "urgencyy == urgent", 1, "error["),
+                                                  ("cost: $0.25", "cost: $0.10", 0, "warning[B001]")):
+                assert source.count(old) == 1, old
+                main.write_text(source.replace(old, new), encoding="utf-8")
+                code, out, err = call_main("check")
+                assert code == exit_code and expected in out + err, out + err
+
+
+def test_the_demo_is_the_starter_project():
+    """demo/ is what `gmd new demo` writes; the playground opens it, so the two must not drift apart."""
+    for rel, text in scaffold.render_files("demo").items():
+        if rel != ".gitignore":
+            assert Path(ROOT, "demo", rel).read_text(encoding="utf-8") == text, f"demo/{rel} differs from `gmd new demo`"
 
 
 def test_scaffold_refuses_non_empty_dirs_and_bad_names():

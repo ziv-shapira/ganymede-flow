@@ -1,0 +1,9 @@
+//! How much of a payment to give back.
+
+/// Gives back what was asked for, but never more than was paid.
+#[total]
+pub fn refund(asked: u32, paid: u32) -> u32
+    ensures { result ≡ specs.smaller asked paid }
+{
+    if asked < paid { asked } else { paid }
+}

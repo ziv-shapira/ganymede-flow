@@ -1,0 +1,119 @@
+// An AI writes a proof that a small function is right. It cannot change what has to be proved.
+//
+// The function and its contract are in crate/src and crate/specs, in Rattle. A person approves those. The model then
+// writes crate/proofs, and Rattle's build says whether the proof holds. Nobody has to read the proof.
+
+type Build   = { proved: Bool, report: Text }
+type Claim   = { code: Text, spec: Text, build_file: Text }
+type Outcome = proved(Int) | not_proved(Text) | claim_changed
+
+// The point of the example: proofs may be written, and the code, the specs and the build file may only be read.
+caps prover = [fs.read("crate/**"), fs.write("crate/proofs/**"), shell("bazel")]
+
+tool crate.read(path: Text) -> Text "Reads a file of the crate."
+  needs [fs.read] idempotent = python "tools.crate:read"
+
+tool crate.write(path: Text, text: Text) -> Unit "Writes a file of the crate."
+  needs [fs.write] idempotent = python "tools.crate:write"
+
+tool rattle.build() -> Build "Builds the crate, which checks its proofs."
+  needs [shell] idempotent = python "tools.crate:build"
+
+// No tools: the model only answers with text, and the flow decides where it goes.
+agent write_proof(claim: Claim, proof: Text, report: Text) -> Text
+  { """
+    You prove a function written in Rattle, a Rust-like language whose proofs are in AnTT, a proof assistant similar
+    to Agda. Return the complete new text of proofs/Lib.antt and nothing else: no explanation, no code fence.
+
+    - A proof is a record with one field per open goal. `?` stands for a part that is missing; the build then
+      prints what is needed there and what is known.
+    - `λ known. ..` receives the known facts. `elim .. [ inl a ↦ .. | inr b ↦ .. ]` handles both ways an `if`
+      went. `grind_qf` searches for a proof using equalities and arithmetic.
+    - Keep the first two lines of the file as they are. `inl` and `inr` are imported with
+      `from std.Logic use inl, inr`.
+
+    The code and its contract, which you cannot change:
+    {claim.code}
+
+    The specification it uses, which you cannot change either:
+    {claim.spec}
+
+    proofs/Lib.antt now:
+    {proof}
+
+    What the build said about it:
+    {report}
+    """ }
+
+flow read_claim() -> Claim
+  grants [fs.read("crate/**")]
+{
+  return {
+    code: crate.read("crate/src/lib.rt"),
+    spec: crate.read("crate/specs/Lib.antt"),
+    build_file: crate.read("crate/BUILD.bazel")
+  }
+}
+
+flow prove() -> Outcome
+  grants prover
+  within { calls: 5, cost: $0.50, time: 2h }
+{
+  // The person sees the files themselves, not a model's summary of them.
+  let claim = read_claim()
+  await human.approve(claim)
+
+  let mut result = rattle.build()
+  let mut tries = 0
+  loop max 5 {
+    if result.proved { break }
+    let proof = write_proof(claim, crate.read("crate/proofs/Lib.antt"), result.report)
+    crate.write("crate/proofs/Lib.antt", proof)
+    result = rattle.build()
+    tries = tries + 1
+  }
+  if not result.proved { return not_proved(result.report) }
+
+  // A proof of something nobody approved is worth nothing: what was built must be what the person saw.
+  if read_claim() != claim { return claim_changed }
+  return proved(tries)
+}
+
+test "a second attempt that proves it is the answer" {
+  mock crate.read(path) = path
+  mock crate.write(path, text) {}
+  mock human.approve(claim) = approved
+  mock write_proof(claim, proof, report) = "a proof"
+  mock rattle.build() = { proved: calls(rattle.build) == 3, report: "1 goal is open" }
+  expect prove() == proved(2)
+  expect calls(crate.write) == 2
+}
+
+test "a proof that is already there costs nothing" {
+  mock crate.read(path) = path
+  mock crate.write(path, text) {}
+  mock human.approve(claim) = approved
+  mock write_proof(claim, proof, report) = "a proof"
+  mock rattle.build() = { proved: true, report: "" }
+  expect prove() == proved(0)
+  expect calls(write_proof) == 0
+}
+
+test "it gives up after five attempts, with the last report" {
+  mock crate.read(path) = path
+  mock crate.write(path, text) {}
+  mock human.approve(claim) = approved
+  mock write_proof(claim, proof, report) = "not a proof"
+  mock rattle.build() = { proved: false, report: "1 goal is open" }
+  expect prove() == not_proved("1 goal is open")
+  expect calls(write_proof) == 5
+}
+
+test "a contract that changed after the approval does not count as proved" {
+  mock crate.read(path) { if calls(crate.read) > 3 { return "ensures { ⊤ }" } return path }
+  mock crate.write(path, text) {}
+  mock human.approve(claim) = approved
+  mock write_proof(claim, proof, report) = "a proof"
+  mock rattle.build() = { proved: true, report: "" }
+  expect prove() == claim_changed
+}

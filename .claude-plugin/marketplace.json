@@ -3,12 +3,12 @@
   "owner": {
     "name": "ganymede-flow contributors"
   },
-  "description": "Claude Code plugins for ganymede-flow: typed agent workflows you can put into production.",
+  "description": "Claude Code plugins for ganymede-flow: know what your AI agent can spend and touch before it runs.",
   "plugins": [
     {
       "name": "ganymede-flow",
       "source": "./plugins/ganymede-flow",
-      "description": "Build a working ganymede-flow project by answering a few questions: Claude writes the spec, the flows and the tests, and gmd checks and tests them before anything is written."
+      "description": "Say what you want and Claude builds the AI workflow, or changes one you have, tool code included. You see what it can cost, what it can reach and when it asks you; gmd checks it and holds it to those limits."
     }
   ]
 }

@@ -79,7 +79,7 @@ class TestsMixin:
         self.ret = self.type_set(ret) if ret is not None else None
         try:
             self.block(m.body, env)
-            if not self.ends(m.body):
+            if self.ret != frozenset({"Unit"}) and not self.ends(m.body):      # as for a flow: Unit needs no `return`
                 self.err("E068", f"the mock of `{m.name}` can reach its end without `return`", m.pos, len(m.name),
                          help="end every path with `return value` (or write `mock f(x) = value`)")
         finally:

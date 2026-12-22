@@ -3,7 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ganymede-flow playground</title>
+<title>Know what your AI agent can spend and touch before it runs · ganymede-flow playground</title>
+<meta name="description" content="See an LLM workflow's worst-case cost, break its permissions and watch the checker catch it, and run its tests. Everything runs in your browser: no install, no API key.">
+<link rel="icon" type="image/svg+xml" href="logo-mark.svg">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ganymede-flow">
+<meta property="og:title" content="Know what your AI agent can spend and touch before it runs">
+<meta property="og:description" content="See an LLM workflow's worst-case cost, break its permissions and watch the checker catch it, and run its tests. Everything runs in your browser: no install, no API key.">
+<meta property="og:url" content="https://ziv-shapira.github.io/ganymede-flow/">
+<meta property="og:image" content="https://ziv-shapira.github.io/ganymede-flow/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Know what your AI agent can spend and touch before it runs. gmd check reports a flow that could pay without permission, and gmd estimate shows the worst-case cost.">
+<meta name="twitter:card" content="summary_large_image">
 <style>
   :root {
     --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e3e2dd;
@@ -53,6 +65,8 @@
   #out .ok { color: var(--ok); } #out .err { color: var(--err); } #out .warn { color: var(--warn); }
   #out .dim { color: var(--muted); }
   #out a { color: var(--accent); cursor: pointer; text-decoration: underline; }
+  #out .most { font-family: system-ui, sans-serif; font-size: 17px; margin-bottom: 12px; }
+  #out .wide { white-space: pre; overflow-x: auto; }
   #out .head { font-family: system-ui, sans-serif; font-weight: 600; font-size: 13px; }
   .continue { display: none; flex-wrap: wrap; gap: 6px 8px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--panel); align-items: center; }
   .continue.show { display: flex; }
@@ -73,7 +87,7 @@
   #out .next button.act { margin: 0 4px; padding: 2px 10px; }
   @media (max-width: 900px) {          /* a phone: what to try first, then the code; the page scrolls */
     html, body { height: auto; }
-    main { flex: none; grid-template-columns: 1fr; grid-template-rows: auto 70vh; }
+    main { flex: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 70vh; }
     main > section:last-child { order: -1; border-bottom: 1px solid var(--line); }
     section + section { border-left: none; }
     #out { flex: none; max-height: 75vh; }
@@ -103,12 +117,13 @@
   <section>
     <div class="bar">
       <button id="check" disabled>Check</button>
+      <button id="estimate" disabled title="The most the flow picked below can cost, without running it">Estimate</button>
       <button id="test" disabled>Run tests</button>
       <span class="spacer" style="flex:1"></span>
       <button id="guide" title="What to try first">Try this</button>
     </div>
     <div class="bar">
-      <label for="flow">Run</label>
+      <label for="flow" id="flowlabel">Run</label>
       <select id="flow" aria-label="Flow"></select>
       <input type="text" id="args" aria-label="Arguments" placeholder='argument, or a JSON list of arguments'>
       <button id="run" class="primary" disabled>Run with mock</button>
@@ -125,7 +140,7 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const out = $("out"), code = $("code"), gutter = $("gutter");
-let py = null, manifest = null, files = {}, mock = "{}", tab = null, pendingRun = null;
+let py = null, manifest = null, files = {}, mock = "{}", tab = null, pendingRun = null, queued = null;
 
 const PY = String.raw`
 import io, json, shutil
@@ -179,6 +194,18 @@ def test(files_json):
     return json.dumps({"diagnostics": [], "tests": [
         {"name": r.name, "passed": r.passed, "message": r.message, "line": r.line} for r in app.test()]})
 
+def estimate(files_json, flow):
+    # The same text gmd estimate prints. The engine is built from the same commit, so its internals are safe here.
+    from ganymede_flow.estimate import EstimateConfig, Estimator, format_estimate
+    app = _open(files_json)
+    diags = [d for d in _diags(app) if d["level"] == "error"]
+    if diags:
+        return json.dumps({"diagnostics": diags, "text": ""})
+    entry, decl = app._find(flow, None)
+    m = app.manifest
+    est = Estimator(entry.chk, EstimateConfig(**{**m.run_limits, **m.estimate}), prices=m.prices, models=m.models)
+    return json.dumps({"diagnostics": [], "text": format_estimate(entry.chk, est, decl), "worst": app.estimate(flow)})
+
 def _result(r):
     trace = _trace.getvalue()
     _trace.seek(0)
@@ -209,33 +236,35 @@ def answer(run_id, kind, event, value_json):
 
 function guide() {
   const ex = manifest.examples[$("example").value] || {};
-  const runRow = ex.no_run
-    ? `<li><button class="act" disabled>▶ Run it</button><span>${esc(ex.no_run)}</span></li>`
-    : `<li><button class="act primary" data-act="run">▶ Run it</button><span>Run the flow. Watch each step, and see where it stops for a person.</span></li>`;
+  const runRow = ex.no_run ? "" : `<li><button class="act primary" data-act="run">▶ Run it</button><span>Run the flow. Watch each step, and see where it stops for a person.</span></li>`;
   return `<div class="guide">
-<h2>A real ganymede-flow engine, running in your browser</h2>
-<p>No install and no API key: the agents answer from the <b>mock.json</b> tab, the way your tests would.</p>
+<h2>Know what your AI agent can spend and touch before it runs</h2>
+<p><b>${esc(ex.title)}.</b> ${esc(ex.blurb)} The code is ${narrow() ? "below" : "on the left"}; the real ganymede-flow engine checks it in your browser, with no install and no API key.</p>
 <ol>
 ${runRow}
-<li><button class="act" data-act="break">✗ Break it</button><span>Misspell an agent and see the checker catch it before anything runs, like a compiler.</span></li>
-<li><button class="act${ex.no_run ? " primary" : ""}" data-act="test">✓ Test it</button><span>Run the file's own <b>test</b> declarations, with every model, tool and person mocked.</span></li>
+<li><button class="act${ex.no_run ? " primary" : ""}" data-act="estimate">$ Estimate it</button><span>See the most it can cost, before spending anything.</span></li>
+<li><button class="act" data-act="break">✗ Break it</button><span>${esc(ex.break ? ex.break.say : "Misspell an agent and see the checker catch it before anything runs, like a compiler.")}</span></li>
+<li><button class="act" data-act="test">✓ Test it</button><span>Run the file's own <b>test</b> declarations, with every model, tool and person mocked.</span></li>
 </ol>
 <p>Then edit the code: <b>Ctrl+Enter</b> checks it. <button class="act" data-act="reset">↺ Reset</button> puts the example back.</p>
-<p>Approvals are approved for you, and runs share the thread "playground", so memory and state carry over until you edit a file. Tools don't run in the browser, so their answers are mocked too.</p>
+<p>${ex.no_run ? `Where is Run? ${esc(ex.no_run)}` : `Agents answer from the <b>mock.json</b> tab and approvals are approved for you. Runs share the thread "playground", so memory and state carry over until you edit a file.`}</p>
 </div>`;
 }
 
+function narrow() { return matchMedia("(max-width: 900px)").matches; }
+
 const NEXT = {
+  estimate: `What next? <button class="act" data-act="break">✗ Break it</button> or <button class="act" data-act="test">✓ Test it</button>. Or change a budget or a <b>max</b> in the code and estimate again.`,
   run: `What next? <button class="act" data-act="break">✗ Break it</button> or <button class="act" data-act="test">✓ Test it</button>, or pick another example at the top.`,
   break: `Fix it at the line above, or <button class="act" data-act="reset">↺ Reset</button> the example. Then <button class="act" data-act="test">✓ Test it</button>.`,
-  test: `Change something the tests check and run them again, or <button class="act" data-act="run">▶ Run it</button>.`,
+  test: `Change something the tests check and run them again, or <button class="act" data-act="estimate">$ Estimate it</button>.`,
 };
 function next(kind) { return `<span class="next">${NEXT[kind]}</span>`; }
 
 function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])); }
 function show(html) { out.innerHTML = html; out.scrollTop = 0; }
 function busy(on, what) {
-  for (const b of ["check", "test", "run", "send"]) $(b).disabled = on || !py;
+  for (const b of ["check", "estimate", "test", "run", "send"]) $(b).disabled = on || !py;
   $("status").textContent = on ? what : (py ? "Ready" : $("status").textContent);
 }
 
@@ -288,8 +317,9 @@ out.addEventListener("click", (e) => {
 
 function act(what) {
   if (what === "reset") { loadExample(+$("example").value); show(guide()); return; }
-  if (!py) { $("status").textContent = "Still loading Python… one moment"; return; }
+  if (!py) { queued = what; $("status").textContent = "Still loading Python… it will start by itself"; return; }
   if (what === "run") doRun();
+  else if (what === "estimate") doEstimate();
   else if (what === "test") doTest();
   else if (what === "break") breakIt();
 }
@@ -298,6 +328,16 @@ function act(what) {
 function breakIt() {
   const ex = manifest.examples[$("example").value];
   const text = files[ex.main];
+  if (ex.break && text.includes(ex.break.before)) {
+    const at = text.indexOf(ex.break.before);
+    files[ex.main] = text.slice(0, at) + ex.break.after + text.slice(at + ex.break.before.length);
+    openTab(ex.main);
+    code.focus();
+    code.setSelectionRange(at, at + ex.break.after.length);
+    code.scrollTop = Math.max(0, (text.slice(0, at).split("\n").length - 6) * 19.5);
+    doCheck(false, "break");
+    return;
+  }
   const agents = [...text.matchAll(/^agent\s+(\w+)/gm)].map((m) => m[1]);
   const start = Math.max(0, text.search(/^flow\s/m));
   let best = null;
@@ -328,6 +368,9 @@ function loadExample(i) {
   openTab(ex.main);
   $("flow").innerHTML = ""; $("args").value = ex.args || "";
   $("continue").classList.remove("show");
+  $("flowlabel").textContent = ex.no_run ? "Flow to estimate" : "Run";      // an example that cannot run here offers no Run
+  $("args").hidden = $("run").hidden = !!ex.no_run;
+  $("estimate").classList.toggle("primary", !!ex.no_run);
   if (py) doCheck(true);
 }
 
@@ -367,6 +410,22 @@ async function doCheck(quiet, after) {
     }
   } catch (e) { show(`<span class="err">${esc(e.message || e)}</span>`); }
   busy(false);
+}
+
+async function doEstimate() {
+  const flow = $("flow").value;
+  if (!flow) { await doCheck(); return; }
+  busy(true, "Estimating…");
+  try {
+    const r = await call("estimate", JSON.stringify(files), flow);
+    if (r.diagnostics.length) { show(diagHtml(r.diagnostics) + "\n<span class=\"err\">fix the errors above before estimating</span>"); return; }
+    const cut = r.text.indexOf("\n  assumes ");
+    const [table, notes] = cut < 0 ? [r.text, ""] : [r.text.slice(0, cut), r.text.slice(cut).trim()];
+    const {cost_usd: cost, calls} = r.worst;
+    show(`<div class="most">At most <b>${cost === null ? "an unknown cost (a model has no price)" : "$" + cost.toFixed(2)}</b> and ${calls.toLocaleString("en-US")} model call${calls === 1 ? "" : "s"}</div>` +
+         `<div class="wide">${esc(table)}</div>` + (notes ? `\n<span class="dim">${esc(notes)}</span>` : "") + next("estimate"));
+  } catch (e) { show(`<span class="err">${esc(e.message || e)}</span>`); }
+  finally { busy(false); }
 }
 
 async function doTest() {
@@ -453,6 +512,7 @@ async function doSend() {
 }
 
 $("check").onclick = () => doCheck(false);
+$("estimate").onclick = doEstimate;
 $("test").onclick = doTest;
 $("run").onclick = doRun;
 $("send").onclick = doSend;
@@ -484,7 +544,7 @@ window.addEventListener("hashchange", () => { const i = fromHash(); if (i !== +$
     $("status").textContent = "Ready";
     document.querySelector("header h1 span").textContent = `playground · ${v}`;
     await doCheck(true);
-    show(guide());
+    if (queued) act(queued); else show(guide());
   } catch (e) {
     $("status").textContent = "Could not load Python";
     show(`<span class="err">${esc(e.message || e)}</span>`);

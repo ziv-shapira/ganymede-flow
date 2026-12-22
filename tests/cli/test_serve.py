@@ -155,7 +155,7 @@ def test_lists_served_flows_and_reports_files_that_do_not_parse():
         out = fx.service.flows()
         assert [(f["name"], f["file"]) for f in out["flows"]] == [("triage", os.path.join("src", "main.gmd"))]
         assert out["flows"][0]["params"] == [{"name": "message", "type": "Text"}]
-        assert out["flows"][0]["budget"] == {"calls": "10"}
+        assert out["flows"][0]["budget"] == {"calls": "4"}
         assert out["files_with_errors"][0]["file"].endswith("bad.gmd")
         assert "BROKEN" in out["files_with_errors"][0]["errors"][0]
 
