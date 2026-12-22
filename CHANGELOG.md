@@ -35,6 +35,16 @@ Still language version 1 and journal format 5. The Python and HTTP APIs are unch
   refund batch, where "Break it" takes away the batch's permission to pay and the checker finds the step that still
   could. A button pressed while Python is loading starts by itself when it is ready, and a shared link has a
   description and a picture.
+- **The Claude Code plugin builds a workflow that does its job, without you reading any code.** Before,
+  `/ganymede-flow:new-project` had you approve a spec file and left the tools as stubs. Now you approve a short label:
+  what the workflow can cost, what it can reach and when it asks you. Claude then writes the tools' code too, and tries
+  the ones that only read on real data. It asks before it tries one that sends, pays or changes something, and never
+  asks for a key in the chat. At the end you see the label again with the worst-case cost from `gmd estimate`.
+- **New: `/ganymede-flow:change`** changes, explains or fixes a project you already have. Claude asks before a change
+  that would reach somewhere new, drop an approval or cost more, and shows what changed in the label. Update the plugin
+  to get both.
+- A test can mock a tool that returns `Unit` with an empty block: `mock save(path, text) {}`. Until now no mock of such a
+  tool passed `gmd check`, so a flow that called one could not be tested without running the tool.
 - The refund-desk, invoice-intake, research-brief and pr-review examples have model prices, so `gmd estimate` shows
   their worst case in dollars.
 

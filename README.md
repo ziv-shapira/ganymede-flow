@@ -42,7 +42,8 @@ gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
 None of this needs an API key. To call a real model, set `ANTHROPIC_API_KEY` and drop `--mock mock.json --yes`. Any
 OpenAI-compatible API works too, including [models on your own machine](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples/local-models).
 
-**In [Claude Code](https://claude.com/claude-code)?** Answer a few questions and it builds the project with you:
+**In [Claude Code](https://claude.com/claude-code)?** Say what you want and Claude builds it, tool code
+included. You see what it can cost, what it can reach and when it asks you, with no need to know the language:
 
 ```
 /plugin install ganymede-flow --marketplace ziv-shapira/ganymede-flow
@@ -51,7 +52,8 @@ OpenAI-compatible API works too, including [models on your own machine](https://
 
 ![In Claude Code, the ganymede-flow plugin is installed and /ganymede-flow:new-project asks what to build; it shows the spec and the plan, then gmd generate writes the project, and gmd check, test and run pass on it](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/plugin.svg)
 
-The conversation in this recording is shortened from a real session.
+The conversation in this recording is shortened from a real session. To change a project later, use
+`/ganymede-flow:change`: it shows what changed in those limits.
 
 ## It waits for a person, then picks up where it left off
 

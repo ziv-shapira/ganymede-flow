@@ -18,6 +18,9 @@ gmd generate review-bot.toml --brief         # print what the model is given, an
 
 In Claude Code, the `ganymede-flow` plugin does all of this for you: `/ganymede-flow:new-project` asks what you
 want, writes the spec, and writes the draft itself (see [Writing the answers yourself](#writing-the-answers-yourself)).
+Instead of the spec, you approve a short label: what the workflow can cost, what it can reach and when it asks you. Claude
+then writes the tools' code and tries the ones that only read. `/ganymede-flow:change` changes a project you have, and
+shows how its label changed.
 Install it with `/plugin install ganymede-flow --marketplace ziv-shapira/ganymede-flow`.
 
 ![gmd generate reads a spec, shows the plan, and writes a project; gmd check and gmd test then pass on it, and gmd run runs its flow until the approval step](demo/generate.svg)
@@ -140,7 +143,8 @@ person, can write its answers, and `gmd generate` still checks them in exactly t
 ## Limits
 
 - The same spec can give different projects. Keep the approved plan and `generate.lock.json` with the result.
-- Tools are stubs, and the model does not write host code.
+- Tools are stubs, and the model does not write host code. (The Claude Code plugin does: once the project has passed
+  its checks, Claude writes the tools' Python, which `gmd` runs in the sandbox but does not review.)
 - There is no regeneration: it will not touch a file that already exists. `--add` puts new flows beside what is
   there; it does not change them.
 - `mock.json` is checked for shape, not run, so its answers may not fit what a flow needs; `gmd run --mock`

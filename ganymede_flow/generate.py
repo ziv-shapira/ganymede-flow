@@ -374,6 +374,7 @@ must be called by at least one test.
     expect triage("I was charged twice!") == "Sorry"
     expect calls(human.approve) == 1
   }
+A tool that returns Unit is mocked with an empty block: `mock fs.write(path, text) {}`.
 
 mock.json is a JSON object: each agent name maps to a list of answers, used in order (the last repeats). An
 answer is JSON that fits the agent's return type (a plain string for Text), so `gmd run --mock mock.json` works.
