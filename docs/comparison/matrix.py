@@ -14,7 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "matrix.svg"
 
-CHECKED = "2026-12-10"         # when the other projects' cells were last checked against their own documentation
+CHECKED = "2026-12-22"         # when the other projects' cells were last checked against their own documentation
 
 # Levels, from most to least done for you. The three fills are one blue ramp, darker for more (validated as an
 # ordinal ramp on white); "not built in" is an outline, so no level is told apart by colour alone: each cell
@@ -31,22 +31,22 @@ COLUMNS = ["ganymede-flow", "Pydantic AI", "LangGraph", "Temporal", "DBOS · Res
 # (row, [(level, note) per column]). A note is a few words; "" for none.
 ROWS = [
     ("Typed answers from the model", [
-        ("checked", "checked in the flow"), ("built", "output_type, retried"), ("partly", "typed state"),
+        ("checked", "checked in the flow"), ("built", "output_type, retried"), ("built", "LangChain: retried"),
         ("none", "your SDK's types"), ("partly", "Restate: final answer"), ("built", "Pydantic, Instructor")]),
     ("Every outcome handled", [
         ("checked", "a missed case is E013"), ("none", "your type checker"), ("none", ""), ("none", ""),
         ("none", ""), ("none", "your type checker")]),
     ("Limits on what tools touch", [
-        ("checked", "proved, then enforced"), ("none", "tool approval only"), ("none", ""), ("none", ""),
-        ("none", "guardrails you write"), ("none", "")]),
+        ("checked", "proved, then enforced"), ("partly", "file and shell rules"), ("partly", "Deep Agents: files"),
+        ("none", ""), ("none", "guardrails you write"), ("none", "")]),
     ("A hard cap on spend", [
-        ("built", "no call starts past it"), ("built", "UsageLimits"), ("none", ""), ("none", "not for models"),
-        ("none", "rate limits only"), ("none", "")]),
+        ("built", "no call starts past it"), ("built", "per run, day, month"), ("partly", "LangChain: call count"),
+        ("none", "not for models"), ("partly", "Restate: step count"), ("none", "")]),
     ("Worst case before a run", [
         ("checked", "gmd estimate, formula"), ("none", "none in its docs"), ("none", "none in its docs"),
         ("none", "not for models"), ("none", "none in their docs"), ("none", "")]),
     ("Wait days for a person", [
-        ("built", "holds no process"), ("partly", "you store and restart"), ("built", "interrupt()"),
+        ("built", "holds no process"), ("partly", "new run, or an engine"), ("built", "interrupt()"),
         ("built", "signals"), ("built", "waits for events"), ("none", "")]),
     ("Survive a crash", [
         ("built", "journal replay"), ("partly", "with a durable engine"), ("built", "checkpoints"),
@@ -91,8 +91,8 @@ def render() -> str:
            '<desc id="desc">' + escape(_description()) + '</desc>',
            f'<rect width="{width}" height="{height}" rx="12" fill="{SURFACE}" stroke="{HAIRLINE}"/>',
            _text(PAD, 36, "How ganymede-flow compares", 20, INK, "700"),
-           _text(PAD, 58, f"What each tool does for you. From docs/comparison.md, which has the sources: checked against "
-                          f"each project's own docs on {CHECKED} by ganymede-flow's author.", 12.5, INK_2)]
+           _text(PAD, 58, f"What each tool does for you. From docs/comparison.md, which has the sources: drawn from "
+                          f"each project's own docs, last checked {CHECKED} by ganymede-flow's author.", 12.5, INK_2)]
     for i, name in enumerate(COLUMNS):
         cx = PAD + LABEL_W + COL_W * i + COL_W / 2
         out.append(_text(cx, TOP + 28, name, 14 if len(name) < 20 else 12, INK, "700" if i == 0 else "600",

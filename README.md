@@ -95,13 +95,22 @@ real `gmd` output with a recorded model.
 Tools are ordinary Python or TypeScript functions. There is more: parallel work, memory, evals, an HTTP server, MCP and
 an editor extension, all in [the feature list](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/features.md).
 
-## When to use something else
+## How it compares
 
-![How ganymede-flow compares with Pydantic AI, LangGraph, Temporal, DBOS, Restate, Inngest and plain Python: it checks typed answers, handled outcomes, tool authority and the worst-case cost before a run; the others enforce some of these while it runs or leave them to your code, and they let you run any Python in a step, which ganymede-flow does not](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/comparison/matrix.svg)
+**If an AI is writing it for you.** Claude can write you a Python script just as fast. The difference is what you have
+to take on trust. Here, `gmd` works out the most a run can cost and holds its tools to the files, sites and programs you
+approved, so you check a short label instead of all the code. You still rely on Claude for what the tools do within
+those limits. If the task is open-ended and the agent should pick its own steps, use the Claude Agent SDK. If you want a
+visual editor, use n8n. [More on that choice](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/comparison.md#if-an-ai-writes-it-for-you).
 
-A new language has a real cost: new syntax, few integrations, and no arbitrary Python inside a flow. It pays off when a
-workflow is mostly model calls, tools and decisions, and a wrong answer, a runaway bill or an unapproved action costs
-something real. Otherwise:
+**If you are choosing a framework to code in:**
+
+![How ganymede-flow compares with Pydantic AI, LangGraph, Temporal, DBOS, Restate, Inngest and plain Python: it checks typed answers, handled outcomes, tool authority and the worst-case cost before a run; the others enforce some of these while it runs, for some tools, or leave them to your code, and they let you run any Python in a step, which ganymede-flow does not](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/comparison/matrix.svg)
+
+A new language has a real cost: few ready-made integrations, no arbitrary Python inside a flow, and new syntax. Claude
+can write it for you, but you may still have to debug a language you don't know. It pays off when a workflow is mostly
+model calls, tools and decisions, and a wrong answer, a runaway bill or an unapproved action costs something real.
+Otherwise:
 
 - **A short script, or mostly ordinary code:** plain Python with Pydantic or Instructor.
 - **Agents in Python, no new language:** Pydantic AI, with DBOS, Restate, Inngest or Temporal for durability. For most

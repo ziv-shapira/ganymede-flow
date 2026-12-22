@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1094" height="658" viewBox="0 0 1094 658" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="title desc">
 <title id="title">How ganymede-flow compares</title>
-<desc id="desc">Typed answers from the model. ganymede-flow: checked up front (checked in the flow); Pydantic AI: built in (output_type, retried); LangGraph: partly (typed state); Temporal: not built in (your SDK&#x27;s types); DBOS · Restate · Inngest: partly (Restate: final answer); Plain Python: built in (Pydantic, Instructor). Every outcome handled. ganymede-flow: checked up front (a missed case is E013); Pydantic AI: not built in (your type checker); LangGraph: not built in; Temporal: not built in; DBOS · Restate · Inngest: not built in; Plain Python: not built in (your type checker). Limits on what tools touch. ganymede-flow: checked up front (proved, then enforced); Pydantic AI: not built in (tool approval only); LangGraph: not built in; Temporal: not built in; DBOS · Restate · Inngest: not built in (guardrails you write); Plain Python: not built in. A hard cap on spend. ganymede-flow: built in (no call starts past it); Pydantic AI: built in (UsageLimits); LangGraph: not built in; Temporal: not built in (not for models); DBOS · Restate · Inngest: not built in (rate limits only); Plain Python: not built in. Worst case before a run. ganymede-flow: checked up front (gmd estimate, formula); Pydantic AI: not built in (none in its docs); LangGraph: not built in (none in its docs); Temporal: not built in (not for models); DBOS · Restate · Inngest: not built in (none in their docs); Plain Python: not built in. Wait days for a person. ganymede-flow: built in (holds no process); Pydantic AI: partly (you store and restart); LangGraph: built in (interrupt()); Temporal: built in (signals); DBOS · Restate · Inngest: built in (waits for events); Plain Python: not built in. Survive a crash. ganymede-flow: built in (journal replay); Pydantic AI: partly (with a durable engine); LangGraph: built in (checkpoints); Temporal: built in (its core feature); DBOS · Restate · Inngest: built in (their core feature); Plain Python: not built in. Free code, big ecosystem. ganymede-flow: not built in (by design: use tools); Pydantic AI: built in; LangGraph: built in; Temporal: built in; DBOS · Restate · Inngest: built in; Plain Python: built in (whatever you import).</desc>
+<desc id="desc">Typed answers from the model. ganymede-flow: checked up front (checked in the flow); Pydantic AI: built in (output_type, retried); LangGraph: built in (LangChain: retried); Temporal: not built in (your SDK&#x27;s types); DBOS · Restate · Inngest: partly (Restate: final answer); Plain Python: built in (Pydantic, Instructor). Every outcome handled. ganymede-flow: checked up front (a missed case is E013); Pydantic AI: not built in (your type checker); LangGraph: not built in; Temporal: not built in; DBOS · Restate · Inngest: not built in; Plain Python: not built in (your type checker). Limits on what tools touch. ganymede-flow: checked up front (proved, then enforced); Pydantic AI: partly (file and shell rules); LangGraph: partly (Deep Agents: files); Temporal: not built in; DBOS · Restate · Inngest: not built in (guardrails you write); Plain Python: not built in. A hard cap on spend. ganymede-flow: built in (no call starts past it); Pydantic AI: built in (per run, day, month); LangGraph: partly (LangChain: call count); Temporal: not built in (not for models); DBOS · Restate · Inngest: partly (Restate: step count); Plain Python: not built in. Worst case before a run. ganymede-flow: checked up front (gmd estimate, formula); Pydantic AI: not built in (none in its docs); LangGraph: not built in (none in its docs); Temporal: not built in (not for models); DBOS · Restate · Inngest: not built in (none in their docs); Plain Python: not built in. Wait days for a person. ganymede-flow: built in (holds no process); Pydantic AI: partly (new run, or an engine); LangGraph: built in (interrupt()); Temporal: built in (signals); DBOS · Restate · Inngest: built in (waits for events); Plain Python: not built in. Survive a crash. ganymede-flow: built in (journal replay); Pydantic AI: partly (with a durable engine); LangGraph: built in (checkpoints); Temporal: built in (its core feature); DBOS · Restate · Inngest: built in (their core feature); Plain Python: not built in. Free code, big ecosystem. ganymede-flow: not built in (by design: use tools); Pydantic AI: built in; LangGraph: built in; Temporal: built in; DBOS · Restate · Inngest: built in; Plain Python: built in (whatever you import).</desc>
 <rect width="1094" height="658" rx="12" fill="#ffffff" stroke="#e7e7e7"/>
 <rect x="234" y="84" width="132" height="490" rx="8" fill="#f2f7fe"/>
 <text x="24" y="36" font-size="20" font-weight="700" fill="#191919" text-anchor="start">How ganymede-flow compares</text>
-<text x="24" y="58" font-size="12.5" font-weight="normal" fill="#666666" text-anchor="start">What each tool does for you. From docs/comparison.md, which has the sources: checked against each project&#x27;s own docs on 2026-12-10 by ganymede-flow&#x27;s author.</text>
+<text x="24" y="58" font-size="12.5" font-weight="normal" fill="#666666" text-anchor="start">What each tool does for you. From docs/comparison.md, which has the sources: drawn from each project&#x27;s own docs, last checked 2026-12-22 by ganymede-flow&#x27;s author.</text>
 <text x="300.0" y="106" font-size="14" font-weight="700" fill="#191919" text-anchor="middle">ganymede-flow</text>
 <text x="440.0" y="106" font-size="14" font-weight="600" fill="#191919" text-anchor="middle">Pydantic AI</text>
 <text x="580.0" y="106" font-size="14" font-weight="600" fill="#191919" text-anchor="middle">LangGraph</text>
@@ -19,9 +19,9 @@
 <rect x="378.0" y="132" width="124" height="22" rx="4" fill="#2370cd"/>
 <text x="440.0" y="147" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
 <text x="440.0" y="171" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">output_type, retried</text>
-<rect x="518.0" y="132" width="124" height="22" rx="4" fill="#84b9f3"/>
-<text x="580.0" y="147" font-size="12.5" font-weight="600" fill="#0b0b0b" text-anchor="middle">Partly</text>
-<text x="580.0" y="171" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">typed state</text>
+<rect x="518.0" y="132" width="124" height="22" rx="4" fill="#2370cd"/>
+<text x="580.0" y="147" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
+<text x="580.0" y="171" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">LangChain: retried</text>
 <rect x="658.5" y="132.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
 <text x="720.0" y="147" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
 <text x="720.0" y="171" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">your SDK&#x27;s types</text>
@@ -53,11 +53,12 @@
 <rect x="238.0" y="244" width="124" height="22" rx="4" fill="#0e3d7e"/>
 <text x="300.0" y="259" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Checked up front</text>
 <text x="300.0" y="283" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">proved, then enforced</text>
-<rect x="378.5" y="244.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
-<text x="440.0" y="259" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
-<text x="440.0" y="283" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">tool approval only</text>
-<rect x="518.5" y="244.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
-<text x="580.0" y="259" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<rect x="378.0" y="244" width="124" height="22" rx="4" fill="#84b9f3"/>
+<text x="440.0" y="259" font-size="12.5" font-weight="600" fill="#0b0b0b" text-anchor="middle">Partly</text>
+<text x="440.0" y="283" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">file and shell rules</text>
+<rect x="518.0" y="244" width="124" height="22" rx="4" fill="#84b9f3"/>
+<text x="580.0" y="259" font-size="12.5" font-weight="600" fill="#0b0b0b" text-anchor="middle">Partly</text>
+<text x="580.0" y="283" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">Deep Agents: files</text>
 <rect x="658.5" y="244.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
 <text x="720.0" y="259" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
 <rect x="798.5" y="244.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
@@ -72,15 +73,16 @@
 <text x="300.0" y="339" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">no call starts past it</text>
 <rect x="378.0" y="300" width="124" height="22" rx="4" fill="#2370cd"/>
 <text x="440.0" y="315" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
-<text x="440.0" y="339" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">UsageLimits</text>
-<rect x="518.5" y="300.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
-<text x="580.0" y="315" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
+<text x="440.0" y="339" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">per run, day, month</text>
+<rect x="518.0" y="300" width="124" height="22" rx="4" fill="#84b9f3"/>
+<text x="580.0" y="315" font-size="12.5" font-weight="600" fill="#0b0b0b" text-anchor="middle">Partly</text>
+<text x="580.0" y="339" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">LangChain: call count</text>
 <rect x="658.5" y="300.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
 <text x="720.0" y="315" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
 <text x="720.0" y="339" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">not for models</text>
-<rect x="798.5" y="300.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
-<text x="860.0" y="315" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
-<text x="860.0" y="339" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">rate limits only</text>
+<rect x="798.0" y="300" width="124" height="22" rx="4" fill="#84b9f3"/>
+<text x="860.0" y="315" font-size="12.5" font-weight="600" fill="#0b0b0b" text-anchor="middle">Partly</text>
+<text x="860.0" y="339" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">Restate: step count</text>
 <rect x="938.5" y="300.5" width="123" height="21" rx="4" fill="#ffffff" stroke="#c2c2c2"/>
 <text x="1000.0" y="315" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">Not built in</text>
 <line x1="24" y1="348" x2="1070" y2="348" stroke="#e7e7e7"/>
@@ -109,7 +111,7 @@
 <text x="300.0" y="451" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">holds no process</text>
 <rect x="378.0" y="412" width="124" height="22" rx="4" fill="#84b9f3"/>
 <text x="440.0" y="427" font-size="12.5" font-weight="600" fill="#0b0b0b" text-anchor="middle">Partly</text>
-<text x="440.0" y="451" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">you store and restart</text>
+<text x="440.0" y="451" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">new run, or an engine</text>
 <rect x="518.0" y="412" width="124" height="22" rx="4" fill="#2370cd"/>
 <text x="580.0" y="427" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Built in</text>
 <text x="580.0" y="451" font-size="12" font-weight="normal" fill="#666666" text-anchor="middle">interrupt()</text>
