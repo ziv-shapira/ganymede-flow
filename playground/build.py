@@ -21,12 +21,13 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
 # name shown in the picker, its link name (`#slug` opens it), one line on what it does, project folder (relative
-# to the repository), the .gmd file to open, other files the flow reads, and the arguments the Run box starts with
+# to the repository), the .gmd file to open, other files the flow reads, and the arguments the Run box starts with.
+# The first one is what a visitor without a `#slug` sees.
 PROJECTS = [
-    ("Support triage", "support-triage", "Sorts a customer message into a typed ticket; urgent ones wait for a person.",
-     "demo", "src/main.gmd", [], "I was charged twice this month!"),
     ("Refund batch", "refund-batch", "Settles a night's refund tickets in parallel; refunds over $100 wait for a person.",
      "examples/refund-batch", "src/batch.gmd", [], '[{"id": "T-101", "order": "A-2001", "message": "The teapot arrived in pieces."}]'),
+    ("Support triage", "support-triage", "Sorts a customer message into a typed ticket; urgent ones wait for a person.",
+     "demo", "src/main.gmd", [], "I was charged twice this month!"),
     ("Refund desk", "refund-desk", "A support assistant that may refund orders, with a person approving each refund.",
      "examples/refund-desk", "src/desk.gmd", [], "Order A-1042 arrived broken"),
     ("Invoice intake", "invoice-intake", "Reads an invoice, checks its sums, then waits up to a week for the payment.",
@@ -39,10 +40,18 @@ PROJECTS = [
 
 # Why an example cannot be run in the browser, where it cannot: the page says so instead of failing.
 NO_RUN = {
-    "refund-batch": "Its flow looks orders up and pays refunds through tools, and tools don't run in the browser, so "
-                    "check, estimate and test it here, then run it on your machine with gmd run.",
+    "refund-batch": "It looks orders up and pays refunds through tools, and tools don't run in the browser. "
+                    "Estimate, break and test it here, then run it on your machine with gmd run.",
     "pr-review": "Its flow calls git itself, and tools don't run in the browser, so check and test it here, then run "
                  "it on your machine with gmd run.",
+}
+
+# What "Break it" changes, where there is a better mistake to show than a misspelled agent: the text to replace (it
+# must be in the file exactly once), what replaces it, and the line that invites a visitor to try.
+BREAKS = {
+    "refund-batch": ("flow refund_batch(tickets: [Ticket] max 50) -> Report\n  grants [orders.read, payments.write]",
+                     "flow refund_batch(tickets: [Ticket] max 50) -> Report\n  grants [orders.read]",
+                     "Take away the batch's permission to pay. The checker finds the step inside it that still could."),
 }
 
 # The flow the Run box picks, where it is not the file's first one.
@@ -70,15 +79,23 @@ def build(out: Path) -> None:
         for name in extra:
             files[name] = (project / name).read_text(encoding="utf-8")
         files["ganymede.toml"] = _strip_journal((project / "ganymede.toml").read_text(encoding="utf-8"))
+        mistake = None
+        if slug in BREAKS:
+            before, after, say = BREAKS[slug]
+            if files[main].count(before) != 1:
+                raise SystemExit(f"{folder}/{main}: the text that `Break it` changes is not there exactly once")
+            mistake = {"before": before, "after": after, "say": say}
         mock = project / "mock.json"
         examples.append({"title": title, "slug": slug, "blurb": blurb, "no_run": NO_RUN.get(slug, ""),
-                         "flow": RUN_FLOW.get(slug, ""), "main": main,
+                         "flow": RUN_FLOW.get(slug, ""), "break": mistake, "main": main,
                          "files": files, "args": args,
                          "mock": mock.read_text(encoding="utf-8") if mock.is_file() else "{}"})
 
     manifest = {"wheel": f"wheels/{wheels[0]}", "examples": examples}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     shutil.copy(HERE / "index.html", out / "index.html")
+    shutil.copy(HERE / "social.png", out / "social.png")              # the picture a shared link shows
+    shutil.copy(ROOT / "docs" / "logo" / "logo-mark.svg", out / "logo-mark.svg")
     write_llms(out)
     pages = write_use_case_pages(out)
     print(f"built {out} ({wheels[0]}, {len(examples)} examples, llms.txt{''.join(', ' + p for p in pages)})")

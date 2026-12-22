@@ -30,6 +30,13 @@ Still language version 1 and journal format 5. The Python and HTTP APIs are unch
 - **A shorter README with one message**: know what your AI agent can spend and touch before it runs. The full
   feature list is now [docs/features.md](docs/features.md), and the commands, tests, evals, mock scripts and editor
   support are in [docs/cli.md](docs/cli.md).
+- **The [playground](https://ziv-shapira.github.io/ganymede-flow/) shows what a flow can spend and touch.** A new
+  Estimate button gives a flow's worst case, dollars first, without running it. The playground now opens on the
+  refund batch, where "Break it" takes away the batch's permission to pay and the checker finds the step that still
+  could. A button pressed while Python is loading starts by itself when it is ready, and a shared link has a
+  description and a picture.
+- The refund-desk, invoice-intake, research-brief and pr-review examples have model prices, so `gmd estimate` shows
+  their worst case in dollars.
 
 ## 1.8.1 - 2026-12-20
 
