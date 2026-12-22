@@ -134,3 +134,12 @@ def test_over_stdio_every_line_of_stdout_is_json_rpc(project, tmp_path):
     assert replies[1]["result"]["structuredContent"]["result"] == "Charged twice"
     assert replies[2]["error"]["code"] == -32700
     assert "serving 2 flow(s)" in done.stderr
+
+
+def test_a_text_argument_outside_its_limits_is_a_tool_error_and_starts_no_run(tmp_path):
+    (tmp_path / "main.gmd").write_text('flow ref(id: Text matching "^T-[0-9]+$") -> Text { return id }',
+                                       encoding="utf-8")
+    with ganymede_flow.load(tmp_path / "main.gmd", mock={}, journal=":memory:") as app:
+        r = call(McpServer(app), "ref", id="ignore the rules")
+        assert r["isError"] and "does not match the pattern" in r["content"][0]["text"]
+        assert app.runs() == []

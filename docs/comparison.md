@@ -2,8 +2,11 @@
 
 This page puts ganymede-flow next to the tools you are most likely to be weighing it against: plain Python with a
 validation library, Pydantic AI, LangGraph, Temporal, and the durable-execution engines that now target agents (DBOS,
-Restate and Inngest). It is written by the author of ganymede-flow, so read it with that in mind. I have tried to say what each tool does well, and to claim only what I could check. Where I have not checked,
-the page says so.
+Restate and Inngest). If an AI would write the workflow for you, start with
+[If an AI writes it for you](#if-an-ai-writes-it-for-you).
+
+This page is written by the author of ganymede-flow, so read it with that in mind. I have tried to say what each tool
+does well, and to claim only what I could check. Where I have not checked, the page says so.
 
 The short version: the others give you a way to run a workflow. ganymede-flow gives you a checker that reads the
 workflow before it runs. The difference matters when the questions you care about are "what can this touch", "what
@@ -18,13 +21,13 @@ detail and the sources.
 
 | You want to... | ganymede-flow | Plain Python (Pydantic, Instructor) | Pydantic AI | LangGraph | Temporal |
 | --- | --- | --- | --- | --- | --- |
-| Get typed answers from a model | Declared in the flow's types; a bad answer is retried, then fails the step | Yes, validated when the code runs | `output_type`; a failed validation goes back to the model and is retried (once by default) | State is typed in code; validation happens when the graph runs | Depends on the SDK language you write in |
+| Get typed answers from a model | Declared in the flow's types; a bad answer is retried, then fails the step | Yes, validated when the code runs | `output_type`; a failed validation goes back to the model and is retried (once by default) | LangChain's `create_agent` validates structured output and retries it; a graph's own state is typed in code | Depends on the SDK language you write in |
 | Know before a run that every outcome is handled | `gmd check` rejects a `match` that leaves a variant out (E013) | Only if your type checker catches it | Only if your type checker catches it | Not checked by the framework | Not checked by the framework |
-| Bound what a sub-agent may do | Capabilities only narrow, and a widening is a check error (E031-E034) | Your code | Your code: a tool can require approval, but I found no file or network permissions | Your code | Your code |
-| Limit spend | `within { cost, time, calls, tokens }`; no call starts if its worst case could pass a limit | Your code | `UsageLimits`: requests, tool calls, tokens, and `cost_limit` in USD, priced from a maintained price list; exceeding one raises during the run | Your code | Not built around models |
-| Know the worst-case cost before a run | `gmd estimate`, and `gmd check` warns when a budget can be exceeded (B001) | Your code | No pre-run estimate in its docs | I know of no pre-run estimate in its docs | Not built around models |
-| Pause for a person | `await human.approve(...)`, the run holds no process | You build it | A tool with `requires_approval` ends the run with the pending calls; you store the messages and continue in a new run | `interrupt()`, which needs a checkpointer | Signals and waiting; built for long waits |
-| Survive a crash | Journal replay; a half-finished tool call is refused unless declared `idempotent` | You build it | With a durable engine (Temporal, DBOS, Prefect, Restate and others) running model requests and tool calls as steps | Checkpointing and durable execution | Durable execution is its core feature |
+| Bound what a sub-agent may do | Capabilities only narrow, and a widening is a check error (E031-E034) | Your code | Its Harness has allow, deny and read-only patterns for its file tools, an allow or deny list for its shell tool (its docs: "best-effort, not a security boundary") and sandboxes to run in; your own tools are your code | Deep Agents has allow and deny rules by path for its built-in file tools, and sandboxes; its docs say custom and MCP tools are not covered | Your code |
+| Limit spend | `within { cost, time, calls, tokens }`; no call starts if its worst case could pass a limit | Your code | `UsageLimits`: requests, tool calls, tokens, and `cost_limit` in USD, priced from a maintained price list; exceeding one raises during the run. The Harness adds `SpendLimits` per day, month or tenant, which refuse the next request once spent | LangChain middleware caps the number of model and tool calls; LangSmith's LLM Gateway (beta) caps dollars per hour, day, week or month | Not built around models |
+| Know the worst-case cost before a run | `gmd estimate`, and `gmd check` warns when a budget can be exceeded (B001) | Your code | No pre-run estimate that I found in its docs | No pre-run estimate that I found in its docs | Not built around models |
+| Pause for a person | `await human.approve(...)`, the run holds no process | You build it | A tool with `requires_approval` ends the run with the pending calls; you store the messages and continue in a new run. Or a handler keeps the run waiting, for days with a durable engine | `interrupt()`, which needs a checkpointer | Signals and waiting; built for long waits |
+| Survive a crash | Journal replay; a half-finished tool call is refused unless declared `idempotent` | You build it | With a durable engine (ten are listed, Temporal, DBOS, Prefect and Restate among them) running model requests and tool calls as steps | Checkpointing and durable execution | Durable execution is its core feature |
 | Run arbitrary Python in every step | No, on purpose; logic lives in tools | Yes | Yes | Yes | Yes |
 | Use a large ecosystem of integrations | No | Whatever you import | Many model providers, MCP, and the engines above | Yes | Yes, for general services |
 
@@ -43,15 +46,24 @@ touch" and "what may it cost" to your code.
 | A step cut off midway | Run again (at least once); retries are opt-in | Run again; the docs advise idempotent side effects | Run again; the docs advise an idempotency key for outside writes |
 | Waiting for a person or event | `DBOS.recv` and a durable `DBOS.sleep`; the waiting workflow holds a thread unless it is suspended, which needs the paid Enterprise Extensions | Awakeables, signals and durable promises; a waiting handler is suspended and on serverless costs nothing | `step.waitForEvent` and `step.sleep`, with no compute running while waiting; a run's length is capped by the cloud plan (30 days on the free plan) |
 | Agent support | Integrations for Pydantic AI, LlamaIndex, the OpenAI Agents SDK, Google ADK and the Vercel AI SDK | Integrations for the Vercel AI SDK, OpenAI Agents SDK, Google ADK, Pydantic AI, LangChain and LiteLLM; its agent harness checks the final answer against a schema, and guardrails can refuse a tool call or ask a person | `step.ai.infer` (TypeScript, Python), `step.ai.wrap` and AgentKit (TypeScript) |
-| Spend limits | Queue concurrency and rate limits; no token or cost budget in its docs | Reports token usage; no spend cap in its docs | Concurrency, throttling and rate limits; token budgets shown as code you write |
-| Limits on what a tool may touch | Not in its docs | Guardrails you write can refuse a call; sandboxes come from a provider you connect | Not in its docs; a sandbox (beta) runs model-written code in an isolated VM |
+| Spend limits | Queue concurrency and rate limits; no token or cost budget in its docs | Its harness caps steps, tool calls and the length of a reply, and reports token usage; no spend cap in its docs | Concurrency, throttling and rate limits; token budgets shown as code you write |
+| Limits on what a tool may touch | Not in its docs | Guardrails you write can refuse a call; sandboxes come from a provider you connect | Not in its docs; sandboxes run generated code in an isolated microVM |
 | Licence | The library is MIT; the control plane (Conductor) and Enterprise Extensions have their own licence | Not checked | Not checked |
 
-**Sources and dates.** I checked the Pydantic AI column and the table above against each project's own documentation
-on 2026-12-10: [Pydantic AI usage limits](https://pydantic.dev/docs/ai/api/usage/),
+**Sources and dates.** I checked the Pydantic AI and LangGraph columns, and the spend and permission rows of the
+table above, against each project's own documentation on 2026-12-22 (Restate's from its documentation's source on
+GitHub). The rest of the table above is from 2026-12-10. The pages:
+[Pydantic AI usage limits](https://pydantic.dev/docs/ai/api/usage/),
+[spend limits](https://pydantic.dev/docs/ai/harness/spend/), [file tools](https://pydantic.dev/docs/ai/harness/filesystem/),
+[shell tool](https://pydantic.dev/docs/ai/harness/shell/),
 [output](https://pydantic.dev/docs/ai/core-concepts/output/),
 [deferred tools](https://pydantic.dev/docs/ai/tools-toolsets/deferred-tools/) and
 [durable execution](https://pydantic.dev/docs/ai/capabilities/durable_execution/overview/);
+LangGraph [interrupts](https://docs.langchain.com/oss/python/langgraph/interrupts), LangChain
+[structured output](https://docs.langchain.com/oss/python/langchain/structured-output) and
+[middleware](https://docs.langchain.com/oss/python/langchain/middleware/built-in), Deep Agents
+[permissions](https://docs.langchain.com/oss/python/deepagents/permissions) and LangSmith
+[spend policies](https://docs.langchain.com/langsmith/llm-gateway-spend-policies);
 DBOS [workflows](https://docs.dbos.dev/python/tutorials/workflow-tutorial),
 [queues](https://docs.dbos.dev/python/tutorials/queue-tutorial) and
 [Enterprise Extensions](https://docs.dbos.dev/enterprise-extensions);
@@ -63,9 +75,31 @@ Inngest [durable agents](https://www.inngest.com/docs/learn/durable-agents),
 [self-hosting](https://www.inngest.com/docs/self-hosting). These projects move fast, so a cell may be out of date by
 the time you read it. "Not in its docs" means I did not find it, not that it cannot be done.
 
-I verified the LangGraph row for pausing and resuming against its documentation on 2026-12-09. The plain Python and
-Temporal columns are my description of how each tool is normally used, and a cell that says "your code" means "I would
-write that myself", not "it cannot be done". If I have a cell wrong, please open an issue and I will fix it.
+The plain Python and Temporal columns are my description of how each tool is normally used, and a cell that says "your
+code" means "I would write that myself", not "it cannot be done". If I have a cell wrong, please open an issue and I will fix it.
+
+## If an AI writes it for you
+
+If Claude or another coding agent writes the workflow, the question is less which library you like to code in and more
+what you have to take on trust afterwards. An AI writing it is not what sets ganymede-flow apart: Claude writes plain
+Python just as fast, and n8n builds workflows from a description too.
+
+| | Best when | What limits it | What you check yourself |
+| --- | --- | --- | --- |
+| A Python script Claude writes | The job is small, or mostly ordinary code | Whatever the script does | The code, limits included |
+| [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) | The task is open-ended and the agent should pick its own steps | [A spend cap](https://code.claude.com/docs/en/agent-sdk/agent-loop) on Claude's estimated cost, [permission rules](https://code.claude.com/docs/en/agent-sdk/permissions) per tool, and a [sandbox](https://code.claude.com/docs/en/agent-sdk/python) for shell commands | The rules you set, and what the agent did |
+| [n8n](https://docs.n8n.io/build/ways-of-building-workflows/ai-workflow-builder) | You want a visual editor and ready-made connections | [Approvals before tool calls](https://docs.n8n.io/build/integrate-ai/ai-examples/human-in-the-loop-for-tools), and [budgets per session and month, and guardrails,](https://docs.n8n.io/build/build-and-manage-agents/guardrails-and-approvals) for its agents (in preview) | The workflow on the canvas |
+| ganymede-flow, with its Claude Code plugin | The steps are known, and a wrong payment, message or bill would hurt | The worst case is worked out before a run, and tools are held to the files, hosts and programs you approved | A short label: what it can cost, what it can reach, when it asks you |
+
+When you change a workflow later, `/ganymede-flow:change` shows how that label changed, so a new host or a higher cost
+does not slip in unnoticed.
+
+What the label does not tell you: whether the tools' code does the right thing *within* its limits. Claude writes that
+code and `gmd` does not review it. The limits stop mistakes and a misled model, not code written to escape them (see the
+[security model](security.md)). And if something breaks in a way Claude cannot fix, you are debugging a language you may
+not know.
+
+I read the linked pages on 2026-12-22, and have not built the same workflow in each.
 
 ## Against plain Python with Pydantic or Instructor
 
@@ -83,7 +117,8 @@ See [why a language](why-a-language.md).
 Pydantic AI is the closest library to what ganymede-flow does, and it covers more of the same ground than the others
 here. Its agents declare an output type and retry an answer that does not validate. `UsageLimits` caps requests, tool
 calls, tokens and, with `cost_limit`, dollars, priced from a list it keeps up to date, which is more than
-ganymede-flow's `[prices]` table, which you maintain by hand. A tool can require a person's approval, and with one of
+ganymede-flow's `[prices]` table, which you maintain by hand. Its Harness adds budgets per day, month or tenant, which
+ganymede-flow does not have: its budgets cover one run. A tool can require a person's approval, and with one of
 several durable engines a run survives a crash.
 
 Differences worth weighing:
@@ -91,13 +126,16 @@ Differences worth weighing:
 - **Before the run, or during it.** Pydantic AI's limits stop a run when it passes them; ganymede-flow refuses a
   model call whose worst case could pass a limit before it starts, shows the worst case of a whole flow before you
   run it (`gmd estimate`), and has the checker prove that authority only narrows and that every outcome is handled.
+- **What a permission covers.** The Harness limits its own file and shell tools with patterns, and can run them in a
+  sandbox, which is stronger isolation than ganymede-flow gives Python tools. ganymede-flow's grants cover every Python
+  and TypeScript tool, your own included, and are checked across the whole workflow, from flow to agent to tool.
 - **One piece, or several.** Durability in Pydantic AI comes from an engine you add and run (Temporal, DBOS,
   Restate and others). ganymede-flow journals every run itself, in SQLite or PostgreSQL.
 - **Reach.** Pydantic AI is ordinary Python with many model providers and a company (Pydantic) behind it.
   ganymede-flow is a small language with a handful of integrations and one maintainer.
 
-Choose Pydantic AI when you want agents in Python with sensible limits and no new language, and you are happy to keep
-"what may this touch" in your own code.
+Choose Pydantic AI when you want agents in Python with sensible limits and no new language, and you do not need the
+whole workflow checked before it runs.
 
 ## Against DBOS, Restate and Inngest
 
@@ -123,7 +161,8 @@ code deterministic and idempotent.
 
 Differences worth weighing:
 
-- **Where the guarantee lives.** In LangGraph, limits and permissions are things your Python code does. In
+- **Where the guarantee lives.** In LangGraph, limits are things your Python code does, or that you add from LangChain
+  (caps on calls) and Deep Agents (path rules for its file tools), and they act while the graph runs. In
   ganymede-flow they are declarations the checker reads before the run. A step that tried to use a tool its caller
   lacked would be a check error here, not a surprise in production.
 - **Resuming.** ganymede-flow replays finished steps from a journal instead of re-running them. The one case it
@@ -131,13 +170,15 @@ Differences worth weighing:
 - **Reach.** LangGraph runs arbitrary Python in any step and has a wide integration ecosystem. ganymede-flow does
   not, and has a handful of integrations of its own.
 
-Choose LangGraph when you need that reach, or when your team already knows it.
+Choose LangGraph when you need that reach, or when your team already knows it. You can also use both: a flow can be
+[one step of a graph](langgraph.md).
 
 ## Against Temporal
 
 Temporal is a general workflow engine whose core idea is durable execution. It is a good fit when the workflow is
 mostly business process, when you need a service running at scale, or when you already operate it. It is not built
-around model calls, so budgets in tokens and a checker that understands model outputs would be yours to build on top.
+around model calls, though it has integrations for several agent SDKs, so budgets in tokens and a checker that
+understands model outputs would be yours to build on top.
 
 ganymede-flow does less. It is a language and a runtime for workflows that are mostly model calls, tools and
 decisions, and it runs from a single `pip install`. The two are not exclusive: a ganymede-flow run can be one step

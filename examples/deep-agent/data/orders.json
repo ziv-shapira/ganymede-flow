@@ -1,0 +1,6 @@
+{
+  "A-2001": {"item": "Ceramic teapot", "total_cents": 3400, "status": "delivered"},
+  "A-2002": {"item": "Brass floor lamp", "total_cents": 18900, "status": "delivered"},
+  "A-2003": {"item": "Linen apron", "total_cents": 2800, "status": "delivered"},
+  "A-2004": {"item": "Set of four mugs", "total_cents": 4600, "status": "delivered"}
+}

@@ -1,0 +1,8 @@
+{
+  "assess": [
+    {"when": {"ticket": {"id": "T-101"}}, "answer": {"verdict": "refund", "amount_cents": 3400, "reason": "The teapot arrived broken in a crushed box."}},
+    {"when": {"ticket": {"id": "T-102"}}, "answer": {"verdict": "refund", "amount_cents": 18900, "reason": "The lamp arrived with a shattered shade and a dented base."}},
+    {"when": {"ticket": {"id": "T-103"}}, "answer": {"verdict": "decline", "amount_cents": 0, "reason": "Nothing was wrong with the apron; the customer does not like its colour."}},
+    {"when": {"ticket": {"id": "T-104"}}, "answer": {"verdict": "decline", "amount_cents": 0, "reason": "The customer asked a question and did not want a refund."}}
+  ]
+}

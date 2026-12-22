@@ -244,11 +244,8 @@ def parse_usd(text: str) -> float:
 
 
 def _bind(chk, decl, values: dict) -> dict:
-    types, out = TypeEnv(chk.types), {}
-    for p in decl.params:
-        v = values[p.name]
-        out[p.name] = v if types.is_text(p.type) and isinstance(v, str) else types.validate(p.type, v, path=p.name)
-    return out
+    types = TypeEnv(chk.types)
+    return {p.name: types.validate(p.type, values[p.name], path=p.name) for p in decl.params}
 
 
 def run_eval(journal: JournalStore, chk, flow, scorers: list, cases: list, *, source: str, file_path, base_dirs,

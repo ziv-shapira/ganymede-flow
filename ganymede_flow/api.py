@@ -252,11 +252,8 @@ class Project:
             ordered = list(args)
         tenv, out = TypeEnv(chk.types), {}
         for p, v in zip(flow.params, ordered):
-            if tenv.is_text(p.type):
-                if not isinstance(v, str):
-                    raise GanymedeUsageError(f"argument `{p.name}` must be a str")
-                out[p.name] = v
-                continue
+            if tenv.is_text(p.type) and not isinstance(v, str):
+                raise GanymedeUsageError(f"argument `{p.name}` must be a str")
             try:
                 out[p.name] = tenv.validate(p.type, v)
             except ValidationError as e:

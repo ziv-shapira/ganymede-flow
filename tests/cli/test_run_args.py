@@ -50,3 +50,12 @@ def test_a_missing_file_and_a_file_that_does_not_fit_are_clean_errors():
         path.write_text('[{"id": "a"}, {"id": "b"}, {"id": "c"}, {"id": "d"}]', encoding="utf-8")
         with pytest.raises(SystemExit, match="must be JSON matching its type"):
             coerce(f"@{path}", "x")                                      # four items, at most three
+
+
+def test_a_text_argument_outside_its_limits_is_a_clean_error():
+    chk = Checker(parse('flow f(id: Text matching "^T-[0-9]+$") -> Text { return id }'))
+    assert [d for d in chk.run() if d.is_error] == []
+    flow, tenv = chk.callables["f"], TypeEnv(chk.types)
+    assert _coerce_args(flow, ["T-101"], tenv) == {"id": "T-101"}
+    with pytest.raises(SystemExit, match="argument `id`: .*does not match the pattern"):
+        _coerce_args(flow, ["nope"], tenv)

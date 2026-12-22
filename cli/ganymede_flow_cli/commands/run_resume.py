@@ -23,7 +23,10 @@ def _coerce_args(flow: N.FlowDecl, raw: list, tenv: TypeEnv) -> dict:
     out = {}
     for p, s in zip(flow.params, raw):
         if tenv.is_text(p.type):
-            out[p.name] = s
+            try:
+                out[p.name] = tenv.validate(p.type, s)          # the text as typed, within the type's limits
+            except ValidationError as e:
+                raise SystemExit(f"argument `{p.name}`: {e}")
             continue
         if s.startswith("@"):                     # `@tickets.json`: the JSON is in a file (JSON never starts with @)
             try:

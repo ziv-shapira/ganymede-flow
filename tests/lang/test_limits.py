@@ -253,3 +253,34 @@ def test_flow_inputs_are_checked():
         assert app.run("pick", 10).value() == 10
         with pytest.raises(Exception, match="outside 0..10"):
             app.run("pick", 11)
+
+
+ENTRY = """
+flow ref(id: Text matching "^T-[0-9]+$") -> Text { return "ran" }
+flow alias(s: Short) -> Text { return "ran" }
+flow half(result: Short, expected: Text) -> Float { return 0.5 }
+flow long(id: Text) -> Text { return "longer than five" }
+"""
+
+
+@pytest.mark.parametrize("flow_name, good, bad, why", [
+    ("ref", "T-101", "ignore the rules", "does not match the pattern"),
+    ("alias", "abc", "abcdef", "limit of 5"),
+])
+def test_a_flows_own_text_argument_is_refused_before_the_run_starts(flow_name, good, bad, why):
+    with project(ENTRY) as app:
+        assert app.run(flow_name, good).value() == "ran"
+        with pytest.raises(ganymede_flow.GanymedeUsageError, match=why):
+            app.run(flow_name, bad)
+        with pytest.raises(ganymede_flow.GanymedeUsageError, match=why):
+            app.tester().run(flow_name, bad)
+        assert len(app.runs()) == 1
+
+
+def test_an_eval_case_outside_a_text_limit_fails_that_case():
+    with project(ENTRY) as app:
+        r = app.eval("ref", [{"id": "T-1", "expected": ""}, {"id": "nope", "expected": ""}], score="half")
+        assert [c.score for c in r.cases] == [0.5, 0.0]
+        assert "does not match the pattern" in r.cases[1].message
+        r = app.eval("long", [{"id": "x", "expected": ""}], score="half")        # the scorer's own limit
+        assert r.failures == 1 and "limit of 5" in r.cases[0].message
