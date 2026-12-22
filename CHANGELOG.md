@@ -45,6 +45,10 @@ Still language version 1 and journal format 5. The Python and HTTP APIs are unch
   to get both.
 - A test can mock a tool that returns `Unit` with an empty block: `mock save(path, text) {}`. Until now no mock of such a
   tool passed `gmd check`, so a flow that called one could not be tested without running the tool.
+- **New example, a draft: [rattle-prover](examples/rattle-prover/).** An AI writes the proof that a small function in
+  [Rattle](https://github.com/anthropics/rattle), Anthropic's verified language, is right. The flow may write the proof
+  and can only read the contract, so the model cannot make its own task easier. Its tests run with scripted answers; it
+  has not been run against Rattle itself yet.
 - The refund-desk, invoice-intake, research-brief and pr-review examples have model prices, so `gmd estimate` shows
   their worst case in dollars.
 

@@ -1,0 +1,7 @@
+"""The example's crate, built with the rules of a Rattle checkout beside the ganymede-flow one."""
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../../../../rattle/rattle",
+)

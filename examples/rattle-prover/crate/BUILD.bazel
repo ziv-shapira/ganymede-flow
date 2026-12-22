@@ -1,0 +1,6 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# No `axioms`, `proved = False` or `unproved` here: each would let a build pass with less proved.
+rattle_library(
+    name = "refund",
+)
