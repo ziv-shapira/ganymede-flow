@@ -237,11 +237,8 @@ class Service:
             raise ServiceError(400, "bad_args", "`args` must be a list (in order) or an object (by name)")
         out = {}
         for p, v in zip(flow.params, ordered):
-            if tenv.is_text(p.type):
-                if not isinstance(v, str):
-                    raise ServiceError(400, "bad_args", f"argument `{p.name}` must be a string")
-                out[p.name] = v
-                continue
+            if tenv.is_text(p.type) and not isinstance(v, str):
+                raise ServiceError(400, "bad_args", f"argument `{p.name}` must be a string")
             try:
                 out[p.name] = tenv.validate(p.type, v)
             except ValidationError as e:
