@@ -30,7 +30,7 @@ purpose = "Review a pull request's diff, rate its risk, and ask a person to appr
 [budget]                       # optional: every flow must fit it, by `gmd estimate`
 calls = 10
 time = "5min"
-cost = "$0.50"                 # checked only when the project's models have prices
+cost = "$0.50"                 # checked when the project's models have prices; a new project's do
 
 [[tool]]
 name = "gh.comment"

@@ -359,6 +359,8 @@ def test_cli_run_refuses_a_cost_budget_without_prices_then_runs_once_they_exist(
     try:
         with tmp() as d:
             proj, src, mock = new_project(d)
+            Path(proj, "ganymede.toml").write_text('[project]\nname = "app"\nlanguage = "1"\n'
+                                                   '[run]\njournal = ".ganymede/journal.db"\n', encoding="utf-8")          # no prices
             code, _, err = call_main("run", src, "triage", "charged twice", "--mock", mock, "--yes", "--quiet")
             assert code == 1 and '[prices."claude-sonnet-5-5"]' in err and "USD per million tokens" in err
             assert not os.path.exists(os.path.join(proj, ".ganymede"))                      # nothing ran, no journal

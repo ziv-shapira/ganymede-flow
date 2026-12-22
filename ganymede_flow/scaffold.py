@@ -30,11 +30,26 @@ default = "claude-sonnet-5-5"
 fast = "claude-haiku-5-5"
 large = "claude-opus-5-5"
 
-# Budgets that limit `cost` need a price per model: USD per million tokens, from your provider's pricing
-# page. ganymede-flow never guesses prices. (Budgets on calls, tokens and time need nothing here.)
-# [prices."claude-sonnet-5-5"]
-# input = 0.0
-# output = 0.0
+# Budgets that limit `cost` need a price per model: USD per million tokens. ganymede-flow uses only the prices
+# written here and never updates them. These are Anthropic's list prices on 2026-12-22: check them against
+# https://claude.com/pricing, and add a price for any other model you use.
+[prices."claude-sonnet-5-5"]
+input = 2.00
+output = 10.00
+cache_read = 0.10
+cache_write = 2.50
+
+[prices."claude-haiku-5-5"]      # the prices for prompts over 100,000 tokens; shorter ones cost a fifth of this
+input = 0.50
+output = 2.50
+cache_read = 0.05
+cache_write = 0.625
+
+[prices."claude-opus-5-5"]
+input = 4.00
+output = 20.00
+cache_read = 0.20
+cache_write = 5.00
 
 # Tools (`tool ... = python "module:function"` or `= ts "path/module:function"`) run in separate worker
 # processes with a clean environment (your API key is not visible to them), sandboxed so they can only touch
@@ -50,8 +65,12 @@ large = "claude-opus-5-5"
 MAIN_FLOW = '''// A support-triage flow: typed agents, plain control flow, and a human in the loop.
 // No tools and no host code, so it runs with nothing but an API key.
 //
-//   gmd run src/main.gmd triage "I was charged twice this month!"
+//   gmd test                        run the tests at the end of this file (no API key needed)
+//   gmd estimate src/main.gmd       the most a run can cost, before you run it
 //   gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes     (no API key needed)
+//   gmd run src/main.gmd triage "I was charged twice this month!"
+//
+// Break it on purpose: misspell `urgency` in the `if` below, or lower the cost to $0.10, and run `gmd check`.
 
 type Category = billing | bug | feature | other
 type Ticket   = { category: Category, urgency: routine | urgent, summary: Text }
@@ -63,7 +82,7 @@ agent draft_reply(ticket: Ticket, message: Text) -> Text
   { "Write a short, friendly reply to the customer.\\n\\nTicket: {ticket}\\n\\nTheir message:\\n{message}" }
 
 flow triage(message: Text) -> Text
-  within { calls: 10 }                 // the run stops if it ever tries a 10th model call
+  within { calls: 4, cost: $0.25 }     // hard limits: no model call starts if it could pass either one
 {
   let ticket = classify(message)
 
@@ -73,6 +92,22 @@ flow triage(message: Text) -> Text
 
   let reply = draft_reply(ticket, message)
   return reply
+}
+
+test "an urgent ticket waits for a person" {
+  mock classify(m) = { category: billing, urgency: urgent, summary: "Charged twice" }
+  mock draft_reply(t, m) = "Sorry about that, a refund is on its way."
+  mock human.approve(v) = approved
+  expect triage("I was charged twice!") == "Sorry about that, a refund is on its way."
+  expect calls(human.approve) == 1
+}
+
+test "a routine ticket is answered straight away" {
+  mock classify(m) = { category: feature, urgency: routine, summary: "Wants dark mode" }
+  mock draft_reply(t, m) = "Thanks for the idea!"
+  mock human.approve(v) = approved
+  expect triage("Please add a dark mode") == "Thanks for the idea!"
+  expect calls(human.approve) == 0
 }
 '''
 
@@ -92,6 +127,8 @@ so it can pause for a human and resume later.
 
     gmd doctor                                   # check your setup
     gmd check                                    # type-check every .gmd file here
+    gmd test                                     # run the flow's tests, with no model and no API key
+    gmd estimate src/main.gmd                    # the most a run can cost, before you run it
 
     # with no API key: replay the scripted answers in mock.json (--yes auto-approves the human step)
     gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
@@ -104,9 +141,18 @@ To drive it over HTTP instead: `gmd serve --mock mock.json` prints an admin toke
 `POST /runs {"flow": "triage", "args": ["..."]}` starts a run and `POST /runs/RUN_ID/approve {"approved": true}`
 answers the approval. Webhooks and schedules are configured under [serve] in ganymede.toml.
 
-`gmd estimate src/main.gmd` prints the worst case (calls, tokens, time, and cost once you add prices to
-ganymede.toml) before you spend anything. The flow carries a `within { calls: 10 }` budget that the runtime
-enforces; try `within { cost: $0.05 }` after adding prices.
+## Break it on purpose
+
+The flow carries a budget, `within { calls: 4, cost: $0.25 }`, that the runtime enforces. Make either of these
+changes in `src/main.gmd`, then run `gmd check`: nothing has to run for it to notice.
+
+- Misspell `urgency` in `if ticket.urgency == urgent`: an error, because a ticket has no such field.
+- Lower the budget to `cost: $0.10`: a warning, because the worst case costs more than that.
+
+Costs use the prices in `ganymede.toml`. Check them against your provider's pricing page, and add one for any
+other model you use: a flow with a `cost` budget does not start without a price for its models.
+
+## Approvals
 
 The reply is only drafted after a person approves an urgent ticket. Run without `--yes` and the run
 suspends instead of waiting:

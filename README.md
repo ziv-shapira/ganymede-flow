@@ -254,14 +254,15 @@ folder pip puts scripts in is not on your `PATH`; `python -m ganymede_flow_cli` 
 gmd new my-app
 cd my-app
 gmd doctor                                  # what is set up, what is missing, and how to fix it
+gmd test                                    # the example's tests, with the model mocked
+gmd estimate src/main.gmd                   # the worst case in calls, tokens, time and cost
 gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
 ```
 
-That last command replays a recorded model script, so it needs no API key. To call the model for real, set
+None of these needs an API key: the last one replays a recorded model script. To call the model for real, set
 `ANTHROPIC_API_KEY` and drop `--mock mock.json --yes`:
 
 ```sh
-gmd estimate src/main.gmd                   # the worst case in calls, tokens, time and cost
 gmd run src/main.gmd triage "I was charged twice!"
 ```
 
@@ -278,7 +279,7 @@ Rather answer a few questions than write anything? See [a project in a minute wi
 
 | Command | What it does |
 |---|---|
-| `gmd new` | Create a project with an example flow. |
+| `gmd new` | Create a project with an example flow, its tests, a dollar budget and model prices. |
 | `gmd generate` | (Experimental) Build a project from a TOML spec: types, agents, flows and tests written by a model, then checked, tested and budget-checked before anything is written; `--add` puts the flows into a project you already have. See [generate.md](https://github.com/ziv-shapira/ganymede-flow/blob/main/docs/generate.md). |
 | `gmd doctor` | Check Python, the API key, models, the journal, and every `.gmd` file and its tools. |
 | `gmd check` | Type- and capability-check `.gmd` files, like a compiler. |

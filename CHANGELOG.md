@@ -13,6 +13,21 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 1.8.2 - unreleased
+
+Still language version 1 and journal format 5. The Python and HTTP APIs are unchanged.
+
+- **A new project shows what ganymede-flow is for from the first minute.** `gmd new` now writes a flow with a
+  dollar budget (`within { calls: 4, cost: $0.25 }`) and two tests, so `gmd estimate` shows a worst case in dollars
+  instead of `n/a` and `gmd test` has something to run, all without an API key. The project's README suggests two
+  mistakes to make on purpose and see `gmd check` catch.
+- **New projects come with prices.** The `ganymede.toml` that `gmd new` and `gmd generate` write has Anthropic's
+  list prices for its three models, with the date they were read. Check them against the pricing page: they are
+  never updated for you. If you switch a new project to another model, add its price, because a flow with a `cost`
+  budget does not start without one. Projects you already have are not changed.
+- The starter's comment on its call budget was wrong by one: `calls: 10` allows ten model calls and stops the
+  eleventh.
+
 ## 1.8.1 - 2026-12-20
 
 Still language version 1 and journal format 5. The Python and HTTP APIs are unchanged.

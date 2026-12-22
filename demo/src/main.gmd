@@ -1,8 +1,12 @@
 // A support-triage flow: typed agents, plain control flow, and a human in the loop.
 // No tools and no host code, so it runs with nothing but an API key.
 //
-//   gmd run src/main.gmd triage "I was charged twice this month!"
+//   gmd test                        run the tests at the end of this file (no API key needed)
+//   gmd estimate src/main.gmd       the most a run can cost, before you run it
 //   gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes     (no API key needed)
+//   gmd run src/main.gmd triage "I was charged twice this month!"
+//
+// Break it on purpose: misspell `urgency` in the `if` below, or lower the cost to $0.10, and run `gmd check`.
 
 type Category = billing | bug | feature | other
 type Ticket   = { category: Category, urgency: routine | urgent, summary: Text }
@@ -14,7 +18,7 @@ agent draft_reply(ticket: Ticket, message: Text) -> Text
   { "Write a short, friendly reply to the customer.\n\nTicket: {ticket}\n\nTheir message:\n{message}" }
 
 flow triage(message: Text) -> Text
-  within { calls: 10 }                 // the run stops if it ever tries a 10th model call
+  within { calls: 4, cost: $0.25 }     // hard limits: no model call starts if it could pass either one
 {
   let ticket = classify(message)
 
