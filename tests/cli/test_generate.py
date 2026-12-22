@@ -131,10 +131,13 @@ def test_the_plugin_recording_generates_cleanly_with_its_own_script(tmp_path):
     """docs/demo/plugin/ feeds the README's Claude Code recording (`python docs/demo/record.py plugin`), which
     passes --max-attempts 0, as the guided skill does: the draft must be good the first time."""
     demo = Path(ROOT) / "docs" / "demo" / "plugin"
-    spec = G.load_spec(demo / "support-desk.toml")
-    done = G.generate(spec, tmp_path / "support-desk", approve=lambda plan: True, mock=demo / "script.json", attempts=0)
-    with ganymede_flow.load(tmp_path / "support-desk") as project:
-        assert all(r.passed for r in project.test()) and project.flows() == ["answer"]
+    spec = G.load_spec(demo / "issue-digest.toml")
+    made = tmp_path / "issue-digest"
+    G.generate(spec, made, approve=lambda plan: True, mock=demo / "script.json", attempts=0)
+    for tool in (demo / "tools").glob("*.py"):         # the code the recording puts in place of each stub
+        assert "NotImplementedError" in (made / "tools" / tool.name).read_text(encoding="utf-8")
+    with ganymede_flow.load(made) as project:
+        assert all(r.passed for r in project.test()) and project.flows() == ["summarize_titles", "digest"]
 
 
 def test_every_problem_in_a_spec_is_listed_at_once():

@@ -1,0 +1,2 @@
+import "tools.gmd"
+flow try_tool() -> [Text] grants digest_authority { return github.issues("pallets/click", 3) }

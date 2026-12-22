@@ -10,9 +10,9 @@ Each recording copies its project to a temporary folder, runs each command there
 (no API key needed), and writes an SVG that types each command and shows what it printed. The animation uses
 SMIL, which GitHub and browsers play in an <img>. Run it again when the output changes.
 
-The `plugin` recording also shows a conversation with Claude Code (`Chat` scenes), abridged from a real session
-of the guided skill in plugins/ganymede-flow. Claude's answers there are the spec and the plan in
-docs/demo/plugin/, so they stay in step with what `gmd generate` is given; every `gmd` line is still real output.
+The `plugin` recording also shows a conversation with Claude Code (`Chat` scenes). It is an illustration, written to
+follow the guided skill in plugins/ganymede-flow; every `gmd` line is still real output. The spec, the draft and the
+tools' code are in docs/demo/plugin/. It reads a public repository's issues from api.github.com, so it needs a network.
 
 The `batch-*` recordings run examples/refund-batch. `batch-check` first makes two mistakes in its copy (an `Edit`
 that is not shown), lets `gmd check` find them, and then shows the fix as an `Edit` that is. `gmd` is always this
@@ -27,7 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -54,10 +54,25 @@ class Recording:
 @dataclass
 class Chat:
     """A turn in Claude Code: what the person types (shown after `> `), and Claude's answer, which may name files
-    of the recording's source folder as `{file:NAME}` (its lines) or `{plan:NAME}` (the plan in a generate script)."""
+    of the recording's source folder as `{file:NAME}` (its lines) or `{plan:NAME}` (the plan in a generate script), and
+    the total of the last `gmd estimate` as `{cost}`. With the prompt `● `, it is Claude that speaks."""
     said: str
     answer: list
     hold: float
+    prompt: str = "> "
+
+
+@dataclass
+class Files:
+    """Files put into the copy (from the source folder: where they go) or removed from it, not shown."""
+    copy: dict
+    remove: list = field(default_factory=list)
+
+    def apply(self, source: Path, project: Path) -> None:
+        for name, to in self.copy.items():
+            shutil.copyfile(source / name, project / to)
+        for name in self.remove:
+            (project / name).unlink()
 
 
 @dataclass
@@ -99,6 +114,11 @@ BATCH_FIX = [("          match d.verdict {\n            decline      => return n
              ("  grants [orders.read]\n  within", "  grants [orders.read, payments.write]\n  within")]
 
 
+# What the plugin recording's workflow may reach and when it asks: the `authority` and approval in issue-digest.toml.
+LABEL = ["  Can reach       api.github.com; may write files in out/",
+         "  Asks you        before saving the digest"]
+
+
 def chat_lines(answer: list, source: Path) -> list[str]:
     out = []
     for line in answer:
@@ -129,27 +149,39 @@ RECORDINGS = {
           None, 4.5, "review-bot")]),
     "plugin": Recording(
         "plugin.svg", HERE / "plugin",
-        "ganymede-flow in Claude Code: install the plugin, answer a few questions, and get a project that checks, "
-        "passes its tests and runs",
-        "Claude Code installing the ganymede-flow plugin; the new-project skill asks what to build, shows the spec "
-        "and the plan, then gmd generate, check, test and run on the new project",
+        "ganymede-flow in Claude Code: say what you want, approve what it may cost and reach, and get a workflow "
+        "whose tools work",
+        "Claude Code installing the ganymede-flow plugin; the new-project skill asks what to build and shows a label: "
+        "what it can cost, what it can reach and when it asks you. gmd generate then writes the project, a tool reads "
+        "real GitHub issues, gmd check, test, estimate and run pass, and the label is shown again with the worst case",
         [Chat("/plugin install ganymede-flow --marketplace ziv-shapira/ganymede-flow",
-              ["ganymede-flow installed, with the skill /ganymede-flow:new-project"], 1.6),
-         Chat("/ganymede-flow:new-project", ["What should your project do?"], 1.0),
-         Chat("Sort customer emails and draft a reply. Ask me before answering an angry customer.",
-              ["Does it reach anything outside: an API, files, a program?"], 1.2),
-         Chat("No", ["Here is the spec, support-desk.toml:", "", "{file:support-desk.toml}", "",
-                     "It may reach nothing outside, and the model cannot widen that. Write this spec?"], 4.0),
-         Chat("Yes", ["The plan:", "", "{plan:script.json}", "", "Write this project?"], 4.0),
-         Chat("Yes", ["Writing it. gmd generate checks the draft and runs its tests first:"], 0.8),
-         ("gmd generate support-desk.toml --mock script.json --yes --max-attempts 0",
-          ["generate", "support-desk.toml", "--mock", "script.json", "--yes", "--max-attempts", "0"], None, 2.6, ".",
+              ["ganymede-flow installed, with /ganymede-flow:new-project and /ganymede-flow:change"], 1.2),
+         Chat("/ganymede-flow:new-project", ["What should your project do?"], 0.8),
+         Chat("Summarize a GitHub repo's newest issues, and save the digest once I approve it.",
+              ["Which public repository can I try it on? It only reads."], 1.0),
+         Chat("pallets/click", ["issue-digest: summarizes a repository's newest issues and saves the digest",
+                                "  Costs at most   $0.50 a run (the limit; the real worst case comes once it is written)",
+                                *LABEL, "", "Build this?"], 4.5),
+         Chat("Yes", ["Writing it. gmd checks the draft and runs its tests before it saves anything:"], 0.8),
+         ("gmd generate issue-digest.toml --mock script.json --yes --max-attempts 0",
+          ["generate", "issue-digest.toml", "--mock", "script.json", "--yes", "--max-attempts", "0"], None, 1.8, ".",
           "generated"),
-         ("gmd check", ["check"], None, 2.0, "support-desk"),
-         ("gmd test", ["test"], None, 2.6, "support-desk"),
-         ('gmd run src/main.gmd answer "You charged me twice for March!" --mock mock.json --yes',
-          ["run", "src/main.gmd", "answer", "You charged me twice for March!", "--mock", "mock.json", "--yes"],
-          None, 4.5, "support-desk")]),
+         Files({"tools/github_issues.py": "issue-digest/tools/github_issues.py",
+                "tools/digest_save.py": "issue-digest/tools/digest_save.py",
+                "try_tool.gmd": "issue-digest/src/try_tool.gmd"}),
+         Chat("I wrote the tools' code. Reading issues changes nothing, so I'll try it for real:", [], 0.6, "● "),
+         ("gmd run src/try_tool.gmd try_tool --no-journal --mock mock.json",
+          ["run", "src/try_tool.gmd", "try_tool", "--no-journal", "--mock", "mock.json"], None, 3.0, "issue-digest"),
+         Files({}, remove=["issue-digest/src/try_tool.gmd"]),
+         ("gmd test", ["test"], None, 1.6, "issue-digest"),
+         ("gmd estimate src/main.gmd digest", ["estimate", "src/main.gmd", "digest"],
+          pick(r"^flow ", r"statement", r"total", r"declared", r"[✓✗] "), 2.4, "issue-digest"),
+         ("gmd run src/main.gmd digest pallets/click --mock mock.json",
+          ["run", "src/main.gmd", "digest", "pallets/click", "--mock", "mock.json"], None, 3.5, "issue-digest"),
+         Chat("Done. It stopped to ask you, as it should. What you have:",
+              ["issue-digest: summarizes a repository's newest issues and saves the digest",
+               "  Costs at most   {cost} a run (worst case, from gmd estimate)", *LABEL,
+               "  Tried for real  reading issues: yes. Saving the digest: not yet"], 5.0, "● ")]),
     "batch-check": Recording(
         "batch-check.svg", ROOT / "examples" / "refund-batch",
         "ganymede-flow: a refund batch checked before it runs: two mistakes caught, the worst case as a formula, "
@@ -192,10 +224,14 @@ def record(rec: Recording) -> list[tuple[str, str, list[str], float]]:
         env = {**os.environ, "NO_COLOR": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
                "PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "cli"), os.environ.get("PYTHONPATH", "")])}
         env.pop("ANTHROPIC_API_KEY", None)
-        run_id = ""
+        run_id = cost = ""
         for scene in rec.scenes:
             if isinstance(scene, Chat):
-                shown.append(("> ", scene.said, chat_lines(scene.answer, rec.source), scene.hold))
+                answer = [line.replace("{cost}", cost) for line in scene.answer]
+                shown.append((scene.prompt, scene.said, chat_lines(answer, rec.source), scene.hold))
+                continue
+            if isinstance(scene, Files):
+                scene.apply(rec.source, project)
                 continue
             if isinstance(scene, Edit):
                 diff = scene.apply(project)
@@ -207,6 +243,10 @@ def record(rec: Recording) -> list[tuple[str, str, list[str], float]]:
             done = subprocess.run(GMD + args, cwd=project / where, env=env, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, text=True, encoding="utf-8", stdin=subprocess.DEVNULL)
             text = done.stdout
+            if "✗ runtime error" in text:
+                raise SystemExit(f"`{command}` failed, so nothing was recorded:\n{text}")
+            if args[0] == "estimate" and (total := re.search(r"^\s*total .*?\$([\d.,]+)", text, re.M)):
+                cost = f"${float(total.group(1).replace(',', '')):.2f}"
             found = re.search(r"\brun_[0-9a-f]+\b", text)
             run_id = run_id or (found.group(0) if found else "")
             for here in {str(project / where), str((project / where).resolve())}:       # paths as the project sees them
@@ -307,7 +347,7 @@ def svg(scenes: list[tuple[str, str, list[str], float]], title: str, label: str)
             if not line.strip():
                 continue
             at = shown_at + n * LINE_S
-            kind = colour(line, prompt) or ("say" if prompt == "> " else "")
+            kind = colour(line, prompt) or ("say" if prompt in ("> ", "● ") else "")
             cls = f' class="{kind}"' if kind else ""
             g.append(f'<text x="{PAD_X}" y="{y0 + (n + 1) * LINE_H}" opacity="0"{cls} xml:space="preserve">'
                      f'{show(at, end)}{html.escape(line)}</text>')

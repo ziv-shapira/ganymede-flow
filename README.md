@@ -50,9 +50,9 @@ included. You see what it can cost, what it can reach and when it asks you, with
 /ganymede-flow:new-project
 ```
 
-![In Claude Code, the ganymede-flow plugin is installed and /ganymede-flow:new-project asks what to build; it shows the spec and the plan, then gmd generate writes the project, and gmd check, test and run pass on it](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/plugin.svg)
+![In Claude Code, the ganymede-flow plugin is installed and /ganymede-flow:new-project asks what to build; it shows what the workflow can cost, what it can reach and when it asks you, then gmd generate writes the project, a tool reads real GitHub issues, and the run stops for approval before saving](https://raw.githubusercontent.com/ziv-shapira/ganymede-flow/main/docs/demo/plugin.svg)
 
-The conversation in this recording is shortened from a real session. To change a project later, use
+The conversation in this recording is an illustration; every `gmd` line is real output. To change a project later, use
 `/ganymede-flow:change`: it shows what changed in those limits.
 
 ## It waits for a person, then picks up where it left off
