@@ -13,6 +13,14 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 1.8.4 - unreleased
+
+- **A proposal for evals you can rely on in CI.** The roadmap now sketches three changes to `gmd eval`: comparing
+  with a baseline case by case even after you add or reorder cases, failing when any one scorer drops by more than
+  you allow, and evaluating flows that ask a person, with scripted answers and no real side effects. Nothing is built
+  yet; comments are welcome. See
+  [P-16 in the PRD](https://github.com/ziv-shapira/ganymede-flow/blob/main/prd/PRD.md#p-16-evals-you-can-gate-on-sketch).
+
 ## 1.8.3 - 2026-12-22
 
 Still language version 1 and journal format 5. The Python and HTTP APIs are unchanged, except that they now refuse text
