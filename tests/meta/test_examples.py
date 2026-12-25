@@ -49,6 +49,20 @@ def test_the_pr_review_eval_runs_offline_and_its_mock_model_gets_everything_righ
     assert len(result["cases"]) == 10
 
 
+def test_the_pr_review_eval_runs_from_python_too(tmp_path):
+    """Its scorers are in a file of their own, which imports the flow."""
+    evals = ROOT / "examples" / "pr-review" / "evals"
+    scorers = ["verdict", "names_problem"]
+    with ganymede_flow.load(evals.parent, mock=evals / "mock.json", journal=tmp_path / "journal.db") as app:
+        result = app.eval("review", evals / "cases.jsonl", score=scorers, file="evals/score.gmd")
+        assert result.means == {"verdict": 1.0, "names_problem": 1.0} and len(result.cases) == 10
+        with pytest.raises(ganymede_flow.GanymedeUsageError, match="name it with file="):
+            app.eval("review", evals / "cases.jsonl", score=scorers)
+        # Only an eval looks at imports: elsewhere a flow still belongs to the file that declares it.
+        with pytest.raises(ganymede_flow.GanymedeUsageError, match="no flow named"):
+            app.run("review", "main", file="evals/score.gmd")
+
+
 def test_the_pr_review_eval_catches_a_reviewer_that_approves_everything(tmp_path):
     lazy = tmp_path / "lazy.json"
     lazy.write_text(json.dumps({"review_file": [{"file": "x", "findings": []}],

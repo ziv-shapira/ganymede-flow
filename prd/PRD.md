@@ -1301,3 +1301,4 @@ Taken while building:
 | 2026-12-25 | Built step 2 of P-16 (`gmd eval --max-drop`, a gate per scorer with a tolerance): R-CLI-19 added as Built. It stays opt-in; open question 1 is left open. |
 | 2026-12-25 | Built step 3 of P-16 (scripted answers in evals, `--real`): R-CLI-20 added as Built, R-CLI-15 leaves out evals, the §9 row retired with the decisions taken. An eval for `pr-review` stays Proposed. |
 | 2026-12-25 | Changed R-TRY-1: the `pr-review` example has an eval (ten cases, two scorers, a mock model), Built. A baseline from a real model stays Proposed. |
+| 2026-12-25 | Fixed R-PY-8: `Project.eval` with `file=` finds a flow that file imports, as `gmd eval` does. |

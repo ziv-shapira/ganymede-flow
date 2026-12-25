@@ -205,7 +205,10 @@ class Project:
                                 "returns": tenv.schema(d.ret)})
         return out
 
-    def _find(self, name: str, file):
+    def _find(self, name: str, file, imported: bool = False):
+        """The file and declaration of flow `name`. With `imported`, a flow that `file` only imports is found there
+        too, so what else that file declares can be used with it."""
+        anywhere = imported and file is not None
         paths = self._paths()
         if file is not None:
             target = (self.root / file).resolve()
@@ -216,7 +219,7 @@ class Project:
         for p in paths:
             f = self._file(p)
             mine = [] if f.program is None else [d for d in f.program.decls
-                                                 if isinstance(d, N.FlowDecl) and d.name == name and f.owns(d)]
+                                                 if isinstance(d, N.FlowDecl) and d.name == name and (anywhere or f.owns(d))]
             if f.program is None or not f.ok:
                 if mine:
                     raise GanymedeCheckError.of(f)
@@ -476,7 +479,7 @@ class Project:
     def _eval(self, flow, cases, score, file, budget, baseline, repeat, real):
         from .evals import (EvalError, check_budget, check_repeat, check_scorers, load_baseline, load_cases,
                             parse_usd, run_eval)
-        entry, decl = self._find(flow, file)
+        entry, decl = self._find(flow, file, imported=True)     # scorers may be in a file that imports the flow
         names = [score] if isinstance(score, str) else list(score) if isinstance(score, (list, tuple)) else None
         if names is None or not all(isinstance(n, str) for n in names):
             raise EvalError("score is the name of a scorer flow, or a list of them")
@@ -484,7 +487,9 @@ class Project:
         for name in names:
             scorer = entry.chk.callables.get(name)
             if not isinstance(scorer, N.FlowDecl):
-                raise EvalError(f"no flow named `{name}` in {entry.path.name} to score with")
+                raise EvalError(f"no flow named `{name}` in {entry.path.name} to score with"
+                                + ("" if file is not None else
+                                   " (if another file has the scorers and imports the flow, name it with file=)"))
             scorers.append(scorer)
         check_scorers(scorers)
         check_repeat(repeat)

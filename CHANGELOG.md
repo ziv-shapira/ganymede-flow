@@ -33,6 +33,8 @@ Still language version 1 and journal format 5. The HTTP API is unchanged; the Py
   scripted approval cannot pay or send anything: a tool left without an answer stops the eval before it starts. Name
   an `idempotent` tool with `--real TOOL` to run it anyway. See
   [docs/cli.md](docs/cli.md#flows-that-ask-a-person).
+- **`Project.eval` finds a flow that the scorers' file imports**, as `gmd eval` does: name that file with `file=`. Before,
+  Python could only evaluate a flow with scorers in the flow's own file.
 - **An eval to copy.** The [pr-review example](examples/pr-review/) now has ten cases, two scorers and a scripted model,
   so you can run a complete eval without an API key.
 - **Evals no longer stop to ask you at a terminal.** A run that needs a person and has no scripted answer now fails its
