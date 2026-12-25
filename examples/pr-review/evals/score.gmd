@@ -1,0 +1,36 @@
+// Scores the reviews of `gmd eval`. Each case in cases.jsonl is a small change with the right answer beside it: the
+// verdict a careful maintainer would give, and words that show the review names the problem that was planted.
+//
+//   gmd eval evals/score.gmd review --cases evals/cases.jsonl --score verdict --score names_problem --mock evals/mock.json
+
+import "../src/review.gmd"
+
+// Did it ask for changes when it should have, and only then?
+flow verdict(expected: Text, result: Summary) -> Float {
+  if text.of(result.verdict) == expected { return 1.0 }
+  return 0.0
+}
+
+// Does the comment say what is wrong? Any one of the case's words is enough, since there are many ways to put it.
+// A case with no words has nothing planted in it, so there is nothing to miss: `verdict` catches a false alarm.
+flow names_problem(problem: [Text] max 10, result: Summary) -> Float {
+  if list.len(problem) == 0 { return 1.0 }
+  let comment = text.lower(result.text)
+  for word in problem max 10 {
+    if text.contains(comment, text.lower(word)) { return 1.0 }
+  }
+  return 0.0
+}
+
+test "the verdict must match, whichever way it is wrong" {
+  let changes: Summary = { verdict: request_changes, text: "Please fix this." }
+  expect verdict("request_changes", changes) == 1.0
+  expect verdict("approve", changes) == 0.0
+}
+
+test "one of the words is enough, in any case, and a clean change has nothing to name" {
+  let comment: Summary = { verdict: request_changes, text: "This allows SQL Injection." }
+  expect names_problem(["sql injection", "parameter"], comment) == 1.0
+  expect names_problem(["off by one"], comment) == 0.0
+  expect names_problem([], comment) == 1.0
+}

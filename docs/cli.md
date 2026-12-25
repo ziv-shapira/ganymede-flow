@@ -130,6 +130,9 @@ tools are accepted, because an eval repeats calls. `idempotent` means safe to re
 sends something once still sends it. Cases without `"$answers"` run every tool for real, as `gmd run` does, and so
 do the scorers.
 
+The [pr-review example](../examples/pr-review/#measure-it) has a complete eval to copy: cases, two scorers and a mock
+model to try it with.
+
 An eval's runs are journaled, but `gmd runs --summary` leaves them out and they cannot be resumed.
 
 ## Mock scripts

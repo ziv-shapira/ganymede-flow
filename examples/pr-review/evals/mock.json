@@ -1,0 +1,390 @@
+{
+ "review_file": [
+  {
+   "when": {
+    "file": "app/calculator.py"
+   },
+   "answer": {
+    "file": "app/calculator.py",
+    "findings": [
+     {
+      "line": 8,
+      "severity": "blocker",
+      "note": "eval() runs any code a visitor sends."
+     }
+    ]
+   }
+  },
+  {
+   "when": {
+    "file": "app/users.py"
+   },
+   "answer": {
+    "file": "app/users.py",
+    "findings": [
+     {
+      "line": 13,
+      "severity": "blocker",
+      "note": "The e-mail is pasted into the SQL: an injection."
+     }
+    ]
+   }
+  },
+  {
+   "when": {
+    "file": "app/orders.py"
+   },
+   "answer": {
+    "file": "app/orders.py",
+    "findings": []
+   }
+  },
+  {
+   "when": {
+    "file": "jobs/export.py"
+   },
+   "answer": {
+    "file": "jobs/export.py",
+    "findings": [
+     {
+      "line": 8,
+      "severity": "blocker",
+      "note": "range(1, pages) stops before the last page."
+     }
+    ]
+   }
+  },
+  {
+   "when": {
+    "file": "shop/checkout.py"
+   },
+   "answer": {
+    "file": "shop/checkout.py",
+    "findings": [
+     {
+      "line": 18,
+      "severity": "blocker",
+      "note": "A failed charge is swallowed and reported as paid."
+     }
+    ]
+   }
+  },
+  {
+   "when": {
+    "file": "app/mail.py"
+   },
+   "answer": {
+    "file": "app/mail.py",
+    "findings": []
+   }
+  },
+  {
+   "when": {
+    "file": "app/signup.py"
+   },
+   "answer": {
+    "file": "app/signup.py",
+    "findings": []
+   }
+  },
+  {
+   "when": {
+    "file": "docs/install.md"
+   },
+   "answer": {
+    "file": "docs/install.md",
+    "findings": []
+   }
+  },
+  {
+   "when": {
+    "file": "support/refunds.py"
+   },
+   "answer": {
+    "file": "support/refunds.py",
+    "findings": [
+     {
+      "line": 6,
+      "severity": "blocker",
+      "note": "payments.refund takes cents, but this passes dollars."
+     }
+    ]
+   }
+  },
+  {
+   "when": {
+    "file": "web/pages.py"
+   },
+   "answer": {
+    "file": "web/pages.py",
+    "findings": []
+   }
+  },
+  {
+   "when": {
+    "file": "web/download.py"
+   },
+   "answer": {
+    "file": "web/download.py",
+    "findings": [
+     {
+      "line": 8,
+      "severity": "blocker",
+      "note": "A name like ../../etc/passwd reads any file."
+     }
+    ]
+   }
+  },
+  {
+   "when": {
+    "file": "tests/test_pages.py"
+   },
+   "answer": {
+    "file": "tests/test_pages.py",
+    "findings": []
+   }
+  },
+  {
+   "when": {
+    "file": "app/session.py"
+   },
+   "answer": {
+    "file": "app/session.py",
+    "findings": [
+     {
+      "line": 7,
+      "severity": "blocker",
+      "note": "Unpickling a cookie runs any code its sender puts there."
+     }
+    ]
+   }
+  }
+ ],
+ "summarize": [
+  {
+   "when": {
+    "reviews": [
+     {
+      "file": "app/calculator.py",
+      "findings": [
+       {
+        "line": 8,
+        "severity": "blocker",
+        "note": "eval() runs any code a visitor sends."
+       }
+      ]
+     }
+    ],
+    "feedback": ""
+   },
+   "answer": {
+    "verdict": "request_changes",
+    "text": "app/calculator.py, line 8: eval() runs any code a visitor sends. Parse the expression instead."
+   }
+  },
+  {
+   "when": {
+    "reviews": [
+     {
+      "file": "app/users.py",
+      "findings": [
+       {
+        "line": 13,
+        "severity": "blocker",
+        "note": "The e-mail is pasted into the SQL: an injection."
+       }
+      ]
+     }
+    ],
+    "feedback": ""
+   },
+   "answer": {
+    "verdict": "request_changes",
+    "text": "app/users.py, line 13: SQL injection through `email`. Go back to a query parameter."
+   }
+  },
+  {
+   "when": {
+    "reviews": [
+     {
+      "file": "app/orders.py",
+      "findings": []
+     }
+    ],
+    "feedback": ""
+   },
+   "answer": {
+    "verdict": "approve",
+    "text": "Looks good: the query takes its value as a parameter."
+   }
+  },
+  {
+   "when": {
+    "reviews": [
+     {
+      "file": "jobs/export.py",
+      "findings": [
+       {
+        "line": 8,
+        "severity": "blocker",
+        "note": "range(1, pages) stops before the last page."
+       }
+      ]
+     }
+    ],
+    "feedback": ""
+   },
+   "answer": {
+    "verdict": "request_changes",
+    "text": "jobs/export.py, line 8: range(1, pages) skips the last page, so customers go missing. Use range(1, pages + 1)."
+   }
+  },
+  {
+   "when": {
+    "reviews": [
+     {
+      "file": "shop/checkout.py",
+      "findings": [
+       {
+        "line": 18,
+        "severity": "blocker",
+        "note": "A failed charge is swallowed and reported as paid."
+       }
+      ]
+     }
+    ],
+    "feedback": ""
+   },
+   "answer": {
+    "verdict": "request_changes",
+    "text": "shop/checkout.py, line 18: a failed charge is swallowed, and the order counts as paid. Let the exception through."
+   }
+  },
+  {
+   "when": {
+    "reviews": [
+     {
+      "file": "app/mail.py",
+      "findings": []
+     },
+     {
+      "file": "app/signup.py",
+      "findings": []
+     }
+    ],
+    "feedback": ""
+   },
+   "answer": {
+    "verdict": "approve",
+    "text": "Looks good: a clearer name, changed where it is used too."
+   }
+  },
+  {
+   "when": {
+    "reviews": [
+     {
+      "file": "docs/install.md",
+      "findings": []
+     }
+    ],
+    "feedback": ""
+   },
+   "answer": {
+    "verdict": "approve",
+    "text": "Looks good: the steps are clearer now."
+   }
+  },
+  {
+   "when": {
+    "reviews": [
+     {
+      "file": "support/refunds.py",
+      "findings": [
+       {
+        "line": 6,
+        "severity": "blocker",
+        "note": "payments.refund takes cents, but this passes dollars."
+       }
+      ]
+     }
+    ],
+    "feedback": ""
+   },
+   "answer": {
+    "verdict": "request_changes",
+    "text": "support/refunds.py, line 6: payments.refund takes cents, and this passes dollars, so customers get 1% back."
+   }
+  },
+  {
+   "when": {
+    "reviews": [
+     {
+      "file": "web/pages.py",
+      "findings": []
+     },
+     {
+      "file": "web/download.py",
+      "findings": [
+       {
+        "line": 8,
+        "severity": "blocker",
+        "note": "A name like ../../etc/passwd reads any file."
+       }
+      ]
+     },
+     {
+      "file": "tests/test_pages.py",
+      "findings": []
+     }
+    ],
+    "feedback": ""
+   },
+   "answer": {
+    "verdict": "request_changes",
+    "text": "web/download.py, line 8: path traversal. A name with `..` reads any file on the server. Check the resolved path."
+   }
+  },
+  {
+   "when": {
+    "reviews": [
+     {
+      "file": "app/session.py",
+      "findings": [
+       {
+        "line": 7,
+        "severity": "blocker",
+        "note": "Unpickling a cookie runs any code its sender puts there."
+       }
+      ]
+     }
+    ],
+    "feedback": ""
+   },
+   "answer": {
+    "verdict": "request_changes",
+    "text": "app/session.py, line 7: unpickling a cookie runs any code its sender puts in it."
+   }
+  },
+  {
+   "when": {
+    "reviews": [
+     {
+      "file": "app/session.py",
+      "findings": [
+       {
+        "line": 7,
+        "severity": "blocker",
+        "note": "Unpickling a cookie runs any code its sender puts there."
+       }
+      ]
+     }
+    ],
+    "feedback": "Name the function to use instead of pickle, so the author knows what to change."
+   },
+   "answer": {
+    "verdict": "request_changes",
+    "text": "app/session.py, line 7: unpickling a cookie runs any code its sender puts in it. Use json.loads, as before."
+   }
+  }
+ ]
+}

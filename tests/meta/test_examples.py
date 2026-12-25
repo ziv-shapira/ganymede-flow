@@ -1,6 +1,7 @@
 """The example projects in examples/*/ (the gallery the README links to) check with no errors or warnings, and
 their `test` declarations pass, so they never go stale."""
 import importlib.util
+import json
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 import ganymede_flow  # noqa: E402
+from ganymede_flow_cli import cli  # noqa: E402
 
 PROJECTS = sorted(p.parent for p in (ROOT / "examples").glob("*/ganymede.toml"))
 
@@ -29,6 +31,32 @@ def test_example_checks_clean_and_its_tests_pass(project):
         assert results, "every example has tests"
         assert [(r.name, r.message) for r in results if not r.passed] == []
     assert (project / "README.md").is_file()
+
+
+def review_eval(tmp_path, mock) -> dict:
+    """The eval of the pr-review example, by the command its README gives, as `--out` saves it."""
+    evals = ROOT / "examples" / "pr-review" / "evals"
+    code = cli.main(["eval", str(evals / "score.gmd"), "review", "--cases", str(evals / "cases.jsonl"),
+                     "--score", "verdict", "--score", "names_problem", "--mock", str(mock),
+                     "--journal", str(tmp_path / "journal.db"), "--out", str(tmp_path / "out.json")])
+    assert code == 0
+    return json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
+
+
+def test_the_pr_review_eval_runs_offline_and_its_mock_model_gets_everything_right(tmp_path):
+    result = review_eval(tmp_path, ROOT / "examples" / "pr-review" / "evals" / "mock.json")
+    assert [(c["id"], c["message"]) for c in result["cases"] if c["score"] != 1.0] == []
+    assert len(result["cases"]) == 10
+
+
+def test_the_pr_review_eval_catches_a_reviewer_that_approves_everything(tmp_path):
+    lazy = tmp_path / "lazy.json"
+    lazy.write_text(json.dumps({"review_file": [{"file": "x", "findings": []}],
+                                "summarize": [{"verdict": "approve", "text": "Looks good."}]}), encoding="utf-8")
+    result = review_eval(tmp_path, lazy)
+    clean = {"parameterized-query", "rename-only", "docs-only"}
+    assert result["failures"] == 0 and {c["id"] for c in result["cases"] if c["score"] == 1.0} == clean
+    assert all(c["score"] == 0.0 for c in result["cases"] if c["id"] not in clean)
 
 
 PROVER = ROOT / "examples" / "rattle-prover"
