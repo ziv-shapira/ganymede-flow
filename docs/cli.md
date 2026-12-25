@@ -74,6 +74,18 @@ gmd eval src/main.gmd triage --cases cases.jsonl --score exact --score tone --re
 It refuses to start if the worst case could cost more than `--budget`, journals every run, and reports the
 mean score, the failures and the cost.
 
+`--baseline` compares each case with the same case of the earlier eval, wherever it now stands in the file. Two
+cases are the same if they have the same `"$id"`, or else the same content. The id is optional, and neither the flow
+nor the scorers see it. Give a case one if you may edit it later and still want it compared:
+
+```json
+{"$id": "double-charge", "m": "I was charged twice!", "expected": "billing"}
+```
+
+The comparison, and the exit code, cover only the cases and scorers that both evals have. Cases and scorers that only
+one of them has are listed, and so are cases whose content changed under the same id. If the two evals have no case or
+no scorer in common, nothing runs.
+
 ## Mock scripts
 
 A `--mock` script gives each agent a list of answers, used in order (the last one repeats). An entry

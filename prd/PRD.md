@@ -268,6 +268,7 @@ the tool*, not left to discipline:
 | R-CLI-13 | `gmd generate SPEC [PATH]` (**experimental**; outside the stable interfaces of G5) builds a project from a TOML spec ([generate.md](../docs/generate.md)). Tools, the capability set each flow holds, `ganymede.toml` and tool stubs are rendered from the spec; a model, run by a generator project written in `.gmd`, drafts `src/main.gmd` and `mock.json` and cannot declare tools or capabilities. The plan is approved before anything is written (`--yes` skips the question; with no terminal and no `--yes` it stops). A draft is written only when it checks, every flow has the spec's signature and grants and a passing test, `mock.json` scripts exactly its agents, and `gmd estimate` fits the spec's budget; otherwise problems go back to the model at most `--max-attempts` times, then nothing is written. Writes only into an empty or new folder, or, with `--add`, into an existing project: the flows go into files named after the spec's project (`src/NAME.gmd`, `src/NAME_tools.gmd`, `NAME.mock.json`, `generate.NAME.lock.json`, tool stubs in `tools/`), checked beside the project's own `ganymede.toml`, and nothing that exists is changed or overwritten (a clash with an existing file or flow name is refused before any model call; shipped 1.4.0); `--mock` needs no API key.  `--brief` prints what the model is given (the spec as text, the fixed `tools.gmd`, the language guide and the shape of a `--mock` script) after the same pre-model checks, calls no model and writes nothing, so another model or a person can write the answers that `--mock ... --max-attempts 0` then verifies. | Shipped 1.2.0; `--add` Shipped 1.4.0; `--brief` Shipped 1.6.0 |
 | R-CLI-16 | `gmd test` reports, after each file's tests, how many of the arms of the file's own `match` statements (in its flows and helpers, not its tests or the files it imports) the tests ran, and lists each arm none reached by file, line and name; with `--quiet` only when one is missed, and not at all with `-k`. The exit code is unchanged: it is advice, not a gate. The first rung of P-13. | Shipped 1.6.5 |
 | R-CLI-17 | `gmd run` takes `"@FILE"` for an argument whose type is not `Text`, and reads that argument's JSON from the file (UTF-8, with or without a byte order mark), so a list or record can be passed from any shell, Windows PowerShell 5.1 included. A `Text` argument is taken as typed, `@` included. A file that cannot be read, or JSON that does not fit, is a clean error before the run starts. | Shipped 1.6.9 |
+| R-CLI-18 | `gmd eval --baseline` matches cases by their optional `"$id"` (text; one two cases share is refused before anything runs), or else by content, identical ones in order; never by line. The means compared, and so the exit code, cover only the cases and scorers both evals have. Cases and scorers only one has are listed, as are cases changed under the same id. With no case or no scorer in common the eval is refused before anything runs. Baselines saved by earlier releases still load. `EvalResult.comparison` gives the same from Python, and each case has an `id`. Extends R-CLI-7, R-CLI-10, R-PY-8 and R-PY-11. | Built |
 | R-CLI-15 | `gmd runs --summary [--since TIME] [--flow NAME] [--thread ID]` prints per flow its runs, how many ended `done` and `failed` (a failed run or one stopped by an error), the share that failed, how many wait, and, averaged over the runs that ended, cost, tokens and time in steps (not waiting). A cost shows only when the journal recorded one (prices are never guessed). Reads only what the journal keeps in the clear, so it works with a journal key. `--since` and `--flow` without `--summary` are refused. | Shipped 1.4.0 |
 | R-CLI-12 | `gmd run` and `gmd resume` take `--stream`: every event (R-RUN-17) as a JSON line on stdout, the result being the `finished` event; exit codes are unchanged. `--journal` and `GANYMEDE_JOURNAL` take a `postgresql://` URL or a `tinydb:FILE` location (R-RUN-16), and `gmd doctor` checks either without creating or changing anything (reachable, format, runs). | Shipped 0.15.0; TinyDB in 1.1.0 |
 
@@ -425,7 +426,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | P-13 Earning guarantees: a flow maturity score, quests and challenges | Proposed | See the sketch below. No language or journal change. |
 | P-14 Worst case as a function of input size | Step 1 Shipped 1.6.9; step 2 Shipped 1.7.1 | Step 1 (the symbolic estimate) is R-BUD-6. Step 2 (budgets that scale with the input) is R-BUD-7. See the sketch below. No journal change. |
 | ~~P-15~~ Partial results from `on_exceed` | Shipped 1.8.0 | Retired; moved to §5 (R-LANG-40, R-CHK-26); see the decisions below. No journal change. |
-| P-16 Evals you can gate on: cases matched by identity, a gate per scorer, scripted answers | Proposed | See the sketch below. No language or journal format change. |
+| P-16 Evals you can gate on: cases matched by identity, a gate per scorer, scripted answers | Step 1 Built; steps 2 and 3 Proposed | Step 1 (cases matched by identity) is R-CLI-18. See the sketch below. No language or journal format change. |
 
 ### Proposal sketches
 
@@ -581,12 +582,12 @@ three things keep it from being a gate they can rely on:
   the ones it cannot measure. `examples/pr-review` is one.
 - **A drop can hide in the mean.** `--baseline` exits 1 only when the overall mean drops, so `tone` can rise and
   cover for `exact` falling. It also fails on any drop, however small, though a model's scores vary between runs.
-- **A baseline knows a case by its line number.** Insert, remove or reorder a line and scores are compared between
-  different cases, without a word.
+- **A baseline knew a case by its line number** (fixed by step 1). Insert, remove or reorder a line and scores were compared
+  between different cases, without a word.
 
 The fixes are independent and are listed in the order to build them.
 
-**1. Cases matched by what they are.** A baseline case and a case of this eval are the same if they have the same
+**1. Cases matched by what they are (built as R-CLI-18).** A baseline case and a case of this eval are the same if they have the same
 `"$id"`, a new optional key, or else the same content. Names in `.gmd` cannot start with `$`, so the key cannot
 clash with a parameter, and it is passed to neither the flow nor the scorers.
 
@@ -602,6 +603,7 @@ clash with a parameter, and it is passed to neither the flow nor the scorers.
   removed cases and scorers are listed, so deleting a hard case cannot pass unseen. With no case or no scorer in
   common, the eval is refused before anything runs.
 - Saved baselines keep working: they already hold each case's content.
+- As built: a case given an id for the first time still finds its baseline by content, so adding ids loses nothing.
 
 **2. A gate for each scorer, with a tolerance.** `--max-drop X` (0.0 to 1.0, needs `--baseline`) exits 1 when the
 overall mean **or any scorer's mean** drops by more than `X`. Without it, `--baseline` gates as it does today.
@@ -979,7 +981,7 @@ Taken while building:
   priced like the flow's. A case that does not finish scores 0.0 and counts as a failure, so the mean never
   hides failures; a run that stops to wait is cancelled. Before starting, the estimate of the flow plus the
   scorer, times the cases, must fit `--budget`, and without prices a budget refuses rather than guesses.
-  Baselines compare per case by its line in the cases file; `--baseline` exits 1 when the mean drops, for CI.
+  Baselines compared per case by its line in the cases file (since R-CLI-18, by its id or content); `--baseline` exits 1 when the mean drops, for CI.
 - **No journal or HTTP change**: tests write nothing; evals journal their runs like any other.
 
 ### Decisions taken for P-9 (retired; now R-LANG-26, R-CHK-17, R-RUN-13, R-CLI-6, R-SRV-12, R-PY-7)
@@ -1367,3 +1369,4 @@ Taken while building:
 | 2026-12-22 | Fixed R-LANG-22: a flow's own `Text` parameters skipped their limits at every entry point (Python API, `gmd run`, HTTP API, evals); they are now refused before the run starts, as the requirement says. |
 | 2026-12-22 | Released 1.8.3: the new part of R-TRY-3 and the `deep-agent` example in R-TRY-1 marked Shipped 1.8.3, with the R-LANG-22 fix; current release updated. |
 | 2026-12-25 | Added the P-16 sketch (evals you can gate on: cases matched by identity instead of line, a gate per scorer with a tolerance, scripted answers for people, events and tools) to §9 as Proposed. Four open questions. |
+| 2026-12-25 | Built step 1 of P-16 (eval cases matched with a baseline by id or content, not by line): R-CLI-18 added as Built. |

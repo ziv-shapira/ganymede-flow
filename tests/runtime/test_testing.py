@@ -639,6 +639,121 @@ def test_cli_several_scorers_repeat_and_baseline():
     assert code == 1 and "polite           1.000 → 0.000 (-1.000)" in out
 
 
+# ---------------------------------------------------------------- matching cases with a baseline
+WORSE = {"classify": [ONE], "draft_reply": ["Nope"]}
+
+
+def saved_eval(d, cases=CASES, score="exact", name="base.json"):
+    """An eval of `cases` with SCRIPT, saved to be a baseline."""
+    with api.Project(d, mock=SCRIPT, journal=":memory:") as p:
+        p.eval("triage", cases, score=score).save(d / name)
+    return d / name
+
+
+def compared(d, cases, base, score="exact", mock=SCRIPT):
+    with api.Project(d, mock=mock, journal=":memory:") as p:
+        return p.eval("triage", cases, score=score, baseline=base)
+
+
+def test_a_baseline_follows_cases_that_move():
+    d = project(EVAL)
+    r = compared(d, [dict(reversed(c.items())) for c in reversed(CASES)], saved_eval(d))
+    assert r.changes() == [] and len(r.comparison.cases) == 3          # neither line nor key order matters
+    assert not (r.comparison.added or r.comparison.removed or r.comparison.changed)
+
+
+def test_added_and_removed_cases_are_listed_and_not_compared():
+    d = project(EVAL)
+    new = {"m": "new", "expected": "never said"}
+    cmp = compared(d, [new, CASES[0], CASES[2]], saved_eval(d)).comparison
+    assert [c.index for c in cmp.added] == [1]
+    assert cmp.removed == [{"index": 2, "id": None, "input": CASES[1]}]
+    assert (cmp.before, cmp.after) == (0.5, 0.5)                       # over CASES[0] and CASES[2] only
+
+
+def test_an_id_keeps_a_case_whose_content_changed():
+    d = project(EVAL)
+    base = saved_eval(d, [{"$id": "a", **CASES[0]}, {"$id": "b", **CASES[1]}])
+    r = compared(d, [{"$id": "b", **CASES[1]}, {"$id": "a", "m": "crash", "expected": "Sorry"}], base)
+    assert [c.id for c in r.comparison.changed] == ["a"]
+    assert r.changes() == [(2, 1.0, 0.0)] and not r.comparison.added and not r.comparison.removed
+    assert json.loads(base.read_text(encoding="utf-8"))["cases"][0]["id"] == "a"
+
+
+def test_giving_a_case_an_id_keeps_its_baseline():
+    d = project(EVAL)
+    cmp = compared(d, [{"$id": f"c{i}", **c} for i, c in enumerate(CASES)], saved_eval(d)).comparison
+    assert len(cmp.cases) == 3 and not (cmp.added or cmp.removed or cmp.changed)
+
+
+def test_identical_cases_pair_up_in_order():
+    from ganymede_flow.evals import match_cases
+    a, b = {"m": "a"}, {"m": "b"}
+    assert match_cases([(1, a), (2, b), (3, a)], [(1, b), (2, a), (3, a), (4, a)]) == {1: 2, 2: 1, 3: 3}
+    # An id is matched first, so a copy of its content earlier in the file does not take its place.
+    named = {"$id": "x", **a}
+    assert match_cases([(1, named), (2, a)], [(1, a), (2, named)]) == {1: 2, 2: 1}
+
+
+def test_only_the_scorers_both_evals_have_are_compared():
+    d = project(SCORERS)
+    cmp = compared(d, CASES, saved_eval(d, score=["exact", "polite"]), score="exact").comparison
+    assert cmp.removed_scorers == ["polite"] and list(cmp.means) == ["exact"]
+    assert abs(cmp.before - 2 / 3) < 1e-9 and abs(cmp.after - 2 / 3) < 1e-9
+    cmp = compared(d, CASES, saved_eval(d), score=["polite", "exact"]).comparison
+    assert cmp.added_scorers == ["polite"] and abs(cmp.after - 2 / 3) < 1e-9
+
+
+def test_a_baseline_with_nothing_in_common_is_refused_before_anything_runs():
+    d = project(SCORERS)
+    base = saved_eval(d)
+    with api.Project(d, mock=SCRIPT, journal=":memory:") as p:
+        with pytest.raises(api.GanymedeUsageError, match="none of the cases is in the baseline"):
+            p.eval("triage", [{"m": "new", "expected": "x"}], score="exact", baseline=base)
+        with pytest.raises(api.GanymedeUsageError, match="scored by exact, not by polite"):
+            p.eval("triage", CASES, score="polite", baseline=base)
+        assert p.runs() == []
+
+
+def test_case_ids_are_text_and_not_shared():
+    with api.Project(project(EVAL), mock=SCRIPT, journal=":memory:") as p:
+        with pytest.raises(api.GanymedeUsageError, match='lines 1 and 3 have the same "\\$id": a'):
+            p.eval("triage", [{"$id": "a", **CASES[0]}, CASES[1], {"$id": "a", **CASES[2]}], score="exact")
+        for bad in (7, "", " ", None, ["a"]):
+            with pytest.raises(api.GanymedeUsageError, match="must be text"):
+                p.eval("triage", [{"$id": bad, **CASES[0]}], score="exact")
+        assert p.runs() == []
+
+
+def test_a_baseline_saved_before_there_were_several_scorers_still_compares():
+    d = project(EVAL)
+    (d / "old.json").write_text(json.dumps({
+        "flow": "triage", "scorer": "exact", "mean": 1.0, "failures": 0, "cost_usd": None,
+        "cases": [{"index": 1, "input": CASES[2], "score": 1.0}, {"index": 2, "input": CASES[0], "score": 1.0}]}),
+        encoding="utf-8")
+    r = compared(d, CASES, d / "old.json")
+    assert r.changes() == [(3, 1.0, 0.0)] and [c.index for c in r.comparison.added] == [2]
+    assert (r.comparison.before, r.comparison.after) == (1.0, 0.5)
+
+
+def test_cli_compares_moved_cases_and_lists_the_rest():
+    d = project(EVAL)
+    base = saved_eval(d, [{"$id": "crash", **CASES[0]}, CASES[1], CASES[2]])
+    for name, mock in (("mock.json", SCRIPT), ("worse.json", WORSE)):
+        (d / name).write_text(json.dumps(mock), encoding="utf-8")
+    cases = [{"m": "new", "expected": "never said"}, CASES[2], {"$id": "crash", **CASES[0]}]
+    (d / "cases.jsonl").write_text("\n".join(json.dumps(c) for c in cases) + "\n", encoding="utf-8")
+    run = ("eval", d / "main.gmd", "triage", "--cases", d / "cases.jsonl", "--score", "exact", "--baseline", base,
+           "--journal", d / "j.db", "--mock")
+    code, out, err = gmd(*run, d / "mock.json")
+    # The new case pulls this eval's mean down to 0.333, but nothing both evals have got worse.
+    assert code == 0 and "mean score 0.333" in out, out + err
+    assert "baseline 0.500 → 0.500 (+0.000) over what both evals have: 2 cases" in out
+    assert "not in the baseline: line 1" in out and "only in the baseline: line 2" in out
+    code, out, _ = gmd(*run, d / "worse.json")
+    assert code == 1 and "line 3 (crash): 1.00 → 0.00" in out
+
+
 # ---------------------------------------------------------------- a mocked tool that fails
 TOOL_FAILS = """
 tool fetch(url: Text) -> Text needs [] = python "x:fetch"

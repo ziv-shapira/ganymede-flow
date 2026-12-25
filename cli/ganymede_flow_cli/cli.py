@@ -302,7 +302,8 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("file")
     ev.add_argument("flow", help="the flow to evaluate")
     ev.add_argument("--cases", required=True, metavar="FILE",
-                    help="JSONL: one JSON object per line, its keys naming the flow's parameters")
+                    help="JSONL: one JSON object per line, its keys naming the flow's parameters "
+                         '(and optionally "$id", the case\'s name when comparing with --baseline)')
     ev.add_argument("--score", required=True, metavar="FLOW", action="append",
                     help="a flow returning Float in 0.0..1.0; it gets the case's fields and `result` by name "
                          "(repeat --score to score with several)")

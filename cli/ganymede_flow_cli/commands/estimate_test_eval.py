@@ -111,6 +111,39 @@ def cmd_test(args) -> int:
     return 1 if failed or broken else 0
 
 
+def _case_name(index: int, case_id) -> str:
+    return f"line {index}" + (f" ({case_id})" if case_id else "")
+
+
+def _listed(names: list, most: int = 10) -> str:
+    return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
+
+
+def _print_comparison(result) -> bool:
+    """Print an eval against its baseline; True if the mean dropped."""
+    cmp = result.comparison
+    delta = cmp.after - cmp.before
+    if cmp.added or cmp.removed or cmp.added_scorers or cmp.removed_scorers:      # not the mean printed above
+        print(f"baseline {cmp.before:.3f} → {cmp.after:.3f} ({delta:+.3f}) over what both evals have: "
+              f"{cli._plural(len(cmp.cases), 'case')}" + (f", scored by {', '.join(cmp.means)}" if cmp.means else ""))
+    else:
+        print(f"baseline {cmp.before:.3f} ({delta:+.3f})")
+    if len(result.scorers) > 1:
+        for s, (before, after) in cmp.means.items():
+            print(f"  {s:<16} {before:.3f} → {after:.3f} ({after - before:+.3f})")
+    for c, before, after in cmp.cases:
+        if abs(before - after) > 1e-9:
+            print(f"  {_case_name(c.index, c.id)}: {before:.2f} → {after:.2f}")
+    for what, names in (("changed since the baseline (same id)", [_case_name(c.index, c.id) for c in cmp.changed]),
+                        ("not in the baseline", [_case_name(c.index, c.id) for c in cmp.added]),
+                        ("only in the baseline", [_case_name(c["index"], c["id"]) for c in cmp.removed]),
+                        ("scorers not in the baseline", cmp.added_scorers),
+                        ("scorers only in the baseline", cmp.removed_scorers)):
+        if names:
+            print(f"  {what}: {_listed(names)}")
+    return delta < -1e-9
+
+
 def cmd_eval(args) -> int:
     from ganymede_flow.evals import (EvalError, check_budget, check_repeat, check_scorers, load_baseline,
                                      load_cases, parse_usd, run_eval)
@@ -175,14 +208,7 @@ def cmd_eval(args) -> int:
             print(f"  {s:<16} {result.means[s]:.3f}" + (f"  spread ±{result.spread[s]:.3f}" if repeat > 1 else ""))
     worse = False
     if baseline is not None:
-        delta = result.mean - baseline["mean"]
-        worse = delta < -1e-9
-        print(f"baseline {baseline['mean']:.3f} ({delta:+.3f})")
-        for s, before in baseline["means"].items():
-            if several and s in result.means:
-                print(f"  {s:<16} {before:.3f} → {result.means[s]:.3f} ({result.means[s] - before:+.3f})")
-        for index, before, after in result.changes():
-            print(f"  line {index}: {before:.2f} → {after:.2f}")
+        worse = _print_comparison(result)
     if args.out:
         result.save(args.out)
         print(f"saved to {args.out}", file=sys.stderr)
