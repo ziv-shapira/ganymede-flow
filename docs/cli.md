@@ -86,6 +86,16 @@ The comparison, and the exit code, cover only the cases and scorers that both ev
 one of them has are listed, and so are cases whose content changed under the same id. If the two evals have no case or
 no scorer in common, nothing runs.
 
+On its own, `--baseline` exits 1 on any drop of the overall mean, where one scorer's rise can hide another's fall. Add
+`--max-drop X` to exit 1 when the overall mean **or any scorer's mean** drops by more than `X` (0.0 to 1.0):
+
+```sh
+gmd eval src/main.gmd triage --cases cases.jsonl --score exact --score tone --baseline main.json --max-drop 0.02
+```
+
+A model's scores vary from run to run, so choose an `X` above that noise: `--repeat 5` prints each scorer's spread
+beside its change.
+
 ## Mock scripts
 
 A `--mock` script gives each agent a list of answers, used in order (the last one repeats). An entry

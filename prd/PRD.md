@@ -269,6 +269,7 @@ the tool*, not left to discipline:
 | R-CLI-16 | `gmd test` reports, after each file's tests, how many of the arms of the file's own `match` statements (in its flows and helpers, not its tests or the files it imports) the tests ran, and lists each arm none reached by file, line and name; with `--quiet` only when one is missed, and not at all with `-k`. The exit code is unchanged: it is advice, not a gate. The first rung of P-13. | Shipped 1.6.5 |
 | R-CLI-17 | `gmd run` takes `"@FILE"` for an argument whose type is not `Text`, and reads that argument's JSON from the file (UTF-8, with or without a byte order mark), so a list or record can be passed from any shell, Windows PowerShell 5.1 included. A `Text` argument is taken as typed, `@` included. A file that cannot be read, or JSON that does not fit, is a clean error before the run starts. | Shipped 1.6.9 |
 | R-CLI-18 | `gmd eval --baseline` matches cases by their optional `"$id"` (text; one two cases share is refused before anything runs), or else by content, identical ones in order; never by line. The means compared, and so the exit code, cover only the cases and scorers both evals have. Cases and scorers only one has are listed, as are cases changed under the same id. With no case or no scorer in common the eval is refused before anything runs. Baselines saved by earlier releases still load. `EvalResult.comparison` gives the same from Python, and each case has an `id`. Extends R-CLI-7, R-CLI-10, R-PY-8 and R-PY-11. | Built |
+| R-CLI-19 | `gmd eval --max-drop X` (0.0 to 1.0; refused without `--baseline`) exits 1 when the overall mean or any scorer's mean drops by more than `X`, and marks each that did; with `--repeat`, each scorer's spread is printed beside its change. Without it, `--baseline` still exits 1 only on a drop of the overall mean. A baseline without scores per scorer is checked on the overall mean only, and the output says so. `EvalResult.regressions(max_drop=0.0)` applies the same rule from Python. Extends R-CLI-10 and R-PY-11. | Built |
 | R-CLI-15 | `gmd runs --summary [--since TIME] [--flow NAME] [--thread ID]` prints per flow its runs, how many ended `done` and `failed` (a failed run or one stopped by an error), the share that failed, how many wait, and, averaged over the runs that ended, cost, tokens and time in steps (not waiting). A cost shows only when the journal recorded one (prices are never guessed). Reads only what the journal keeps in the clear, so it works with a journal key. `--since` and `--flow` without `--summary` are refused. | Shipped 1.4.0 |
 | R-CLI-12 | `gmd run` and `gmd resume` take `--stream`: every event (R-RUN-17) as a JSON line on stdout, the result being the `finished` event; exit codes are unchanged. `--journal` and `GANYMEDE_JOURNAL` take a `postgresql://` URL or a `tinydb:FILE` location (R-RUN-16), and `gmd doctor` checks either without creating or changing anything (reachable, format, runs). | Shipped 0.15.0; TinyDB in 1.1.0 |
 
@@ -426,7 +427,7 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | P-13 Earning guarantees: a flow maturity score, quests and challenges | Proposed | See the sketch below. No language or journal change. |
 | P-14 Worst case as a function of input size | Step 1 Shipped 1.6.9; step 2 Shipped 1.7.1 | Step 1 (the symbolic estimate) is R-BUD-6. Step 2 (budgets that scale with the input) is R-BUD-7. See the sketch below. No journal change. |
 | ~~P-15~~ Partial results from `on_exceed` | Shipped 1.8.0 | Retired; moved to §5 (R-LANG-40, R-CHK-26); see the decisions below. No journal change. |
-| P-16 Evals you can gate on: cases matched by identity, a gate per scorer, scripted answers | Step 1 Built; steps 2 and 3 Proposed | Step 1 (cases matched by identity) is R-CLI-18. See the sketch below. No language or journal format change. |
+| P-16 Evals you can gate on: cases matched by identity, a gate per scorer, scripted answers | Steps 1 and 2 Built; step 3 Proposed | Step 1 (cases matched by identity) is R-CLI-18. Step 2 (a gate per scorer) is R-CLI-19. See the sketch below. No language or journal format change. |
 
 ### Proposal sketches
 
@@ -580,7 +581,7 @@ three things keep it from being a gate they can rely on:
 - **A flow that asks a person cannot be evaluated unattended.** A run that stops to wait is cancelled and scores
   0.0; at a terminal, the eval stops to ask instead. So the flows this project is for, those with a sign-off, are
   the ones it cannot measure. `examples/pr-review` is one.
-- **A drop can hide in the mean.** `--baseline` exits 1 only when the overall mean drops, so `tone` can rise and
+- **A drop can hide in the mean** (`--max-drop`, step 2, answers this). `--baseline` exits 1 only when the overall mean drops, so `tone` can rise and
   cover for `exact` falling. It also fails on any drop, however small, though a model's scores vary between runs.
 - **A baseline knew a case by its line number** (fixed by step 1). Insert, remove or reorder a line and scores were compared
   between different cases, without a word.
@@ -605,7 +606,7 @@ clash with a parameter, and it is passed to neither the flow nor the scorers.
 - Saved baselines keep working: they already hold each case's content.
 - As built: a case given an id for the first time still finds its baseline by content, so adding ids loses nothing.
 
-**2. A gate for each scorer, with a tolerance.** `--max-drop X` (0.0 to 1.0, needs `--baseline`) exits 1 when the
+**2. A gate for each scorer, with a tolerance (built as R-CLI-19).** `--max-drop X` (0.0 to 1.0, needs `--baseline`) exits 1 when the
 overall mean **or any scorer's mean** drops by more than `X`. Without it, `--baseline` gates as it does today.
 
 ```console
@@ -864,7 +865,7 @@ Taken while building:
 - **Scores are named by their scorer**: each `--score FLOW` is one named score, so a case's scores are
   `{"exact": 1.0, "tone": 0.5}`. A scorer returning a record of several scores was the alternative, but it would
   need a new rule for which fields are scores; several flows need none, and a judge agent can still be shared.
-- **One number to gate on**: the overall mean, the mean of each run's mean over the scorers, is what
+- **One number to gate on** (since R-CLI-19, `--max-drop` gates on each scorer too): the overall mean, the mean of each run's mean over the scorers, is what
   `--baseline` exits 1 on, as before. Weights per scorer were left out: repeating a scorer is refused, and
   `means` is there for a caller who wants its own rule.
 - **Variance as a spread per case**: with `--repeat N`, each case's score is its mean over the runs, and its
@@ -1370,3 +1371,4 @@ Taken while building:
 | 2026-12-22 | Released 1.8.3: the new part of R-TRY-3 and the `deep-agent` example in R-TRY-1 marked Shipped 1.8.3, with the R-LANG-22 fix; current release updated. |
 | 2026-12-25 | Added the P-16 sketch (evals you can gate on: cases matched by identity instead of line, a gate per scorer with a tolerance, scripted answers for people, events and tools) to §9 as Proposed. Four open questions. |
 | 2026-12-25 | Built step 1 of P-16 (eval cases matched with a baseline by id or content, not by line): R-CLI-18 added as Built. |
+| 2026-12-25 | Built step 2 of P-16 (`gmd eval --max-drop`, a gate per scorer with a tolerance): R-CLI-19 added as Built. It stays opt-in; open question 1 is left open. |

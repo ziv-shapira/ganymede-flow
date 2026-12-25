@@ -193,6 +193,7 @@ A rejection the flow does not handle fails the run, so `run` raises `FlowFailed`
 | `cost_usd` | What the runs cost, or `None` if no call was priced. |
 | `comparison` | With a `baseline` (else `None`), the two evals over the cases and scorers both have: `before` and `after` (the means), `means` (scorer to `(before, after)`), `cases` (`(case, before, after)` for each case) and `changed` (the cases whose content changed under the same id). What only one eval has: `added` and `removed` cases (a removed one is a dict with `index`, `id` and `input`), `added_scorers` and `removed_scorers`. |
 | `changes()` | With a `baseline`: `(index, before, after)` for each case whose score changed; `index` is the case's in this eval. |
+| `regressions(max_drop=0.0)` | What dropped by more than `max_drop` (0.0 to 1.0) since the baseline, as `gmd eval --max-drop` checks: `(scorer, before, after)` for each scorer, with `None` as the scorer for the overall mean. Empty if nothing did, so a test can say `assert not result.regressions(0.02)`. `GanymedeUsageError` without a baseline. |
 | `to_json()` | What `save` writes: the fields above, each case with its runs. |
 | `save(path)` | Write the results as JSON, to compare with later (`baseline=`, `gmd eval --baseline`). |
 

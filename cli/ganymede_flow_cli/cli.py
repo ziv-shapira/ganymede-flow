@@ -311,6 +311,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="run each case N times, to see how much its score varies (default 1)")
     ev.add_argument("--budget", metavar="USD", help="do not start if the worst case could cost more (e.g. $5)")
     ev.add_argument("--baseline", metavar="FILE", help="an earlier --out to compare with (exit 1 if the mean drops)")
+    ev.add_argument("--max-drop", type=float, metavar="X",
+                    help="with --baseline: exit 1 if the overall mean or any scorer's mean drops by more than X "
+                         "(0.0 to 1.0), instead of on any drop of the overall mean")
     ev.add_argument("--out", metavar="FILE", help="save the scores (JSON), to compare later with --baseline")
     ev.add_argument("--mock", metavar="FILE", help="scripted agent responses instead of calling a model")
     ev.add_argument("--model", help="override the model for every agent")

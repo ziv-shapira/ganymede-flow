@@ -213,6 +213,21 @@ class EvalResult:
         cmp = self.comparison
         return [(c.index, b, a) for c, b, a in cmp.cases if abs(b - a) > 1e-9] if cmp else []
 
+    def regressions(self, max_drop: float = 0.0) -> list:
+        """What dropped by more than `max_drop` since the baseline: (scorer, before, after) for each such scorer,
+        after (None, before, after) if the overall mean did. GanymedeUsageError without a baseline, so that a gate
+        cannot pass for want of one."""
+        from .api import GanymedeUsageError
+        try:
+            max_drop = check_max_drop(max_drop)
+        except EvalError as e:
+            raise GanymedeUsageError(str(e)) from None
+        cmp = self.comparison
+        if cmp is None:
+            raise GanymedeUsageError("this eval has no baseline to have dropped from (give eval() a baseline=)")
+        return [(s, b, a) for s, (b, a) in ((None, (cmp.before, cmp.after)), *cmp.means.items())
+                if b - a > max_drop + 1e-9]
+
     def to_json(self) -> dict:
         return {"flow": self.flow, "scorers": self.scorers, "repeat": self.repeat, "mean": self.mean,
                 "means": self.means, "spread": self.spread, "failures": self.failures, "cost_usd": self.cost_usd,
@@ -308,6 +323,12 @@ def check_repeat(repeat) -> int:
     if isinstance(repeat, bool) or not isinstance(repeat, int) or not 1 <= repeat <= 100:
         raise EvalError(f"repeat is how many times to run each case, from 1 to 100, not {repeat!r}")
     return repeat
+
+
+def check_max_drop(max_drop) -> float:
+    if isinstance(max_drop, bool) or not isinstance(max_drop, (int, float)) or not 0.0 <= max_drop <= 1.0:
+        raise EvalError(f"the largest drop allowed is a number from 0.0 to 1.0, as scores are, not {max_drop!r}")
+    return float(max_drop)
 
 
 def check_budget(estimator, flow, scorers: list, n: int, budget_usd: Optional[float], repeat: int = 1) \

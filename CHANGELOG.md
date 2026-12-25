@@ -16,7 +16,7 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 ## 1.8.4 - unreleased
 
 Still language version 1 and journal format 5. The HTTP API is unchanged; the Python API only gains
-`EvalResult.comparison` and an `id` on each of its cases.
+`EvalResult.comparison`, `EvalResult.regressions()` and an `id` on each of the result's cases.
 
 - **Add, remove and reorder eval cases without spoiling the baseline.** `gmd eval --baseline` used to compare cases by
   line number, so inserting a line compared different cases with each other. It now finds each case by its content, or
@@ -24,9 +24,12 @@ Still language version 1 and journal format 5. The HTTP API is unchanged; the Py
   only the cases and scorers both evals have, and the rest are listed. If they have nothing in common, the eval
   stops before it runs anything. Baselines you have saved keep working. See
   [docs/cli.md](docs/cli.md#testing-and-evals).
-- **A proposal for evals you can rely on in CI.** The change above is the first of three. The roadmap also sketches
-  failing when any one scorer drops by more than you allow, and evaluating flows that ask a person, with scripted
-  answers and no real side effects. Those two are not built yet; comments are welcome. See
+- **Fail CI when any one scorer gets worse.** `gmd eval --baseline FILE --max-drop 0.02` exits 1 when the overall mean
+  or any single scorer's mean drops by more than 0.02, so a better tone no longer hides worse answers, and a tiny drop
+  no longer fails a build. Without `--max-drop` nothing changes. From Python, use `result.regressions(0.02)`.
+- **A proposal for evaluating flows that ask a person.** The two changes above are the first steps of a plan for evals
+  you can rely on in CI. The last one, scripted answers with no real side effects, is not built yet; comments are
+  welcome. See
   [P-16 in the PRD](https://github.com/ziv-shapira/ganymede-flow/blob/main/prd/PRD.md#p-16-evals-you-can-gate-on-sketch).
 
 ## 1.8.3 - 2026-12-22

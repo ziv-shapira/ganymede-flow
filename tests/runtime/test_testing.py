@@ -754,6 +754,86 @@ def test_cli_compares_moved_cases_and_lists_the_rest():
     assert code == 1 and "line 3 (crash): 1.00 → 0.00" in out
 
 
+# ---------------------------------------------------------------- a gate for each scorer (--max-drop)
+GATE = EVAL + """
+flow fixed(now: Float, result: Text) -> Float {
+  return now
+}
+flow other(also: Float, result: Text) -> Float {
+  return also
+}
+"""
+
+
+def gate_case(now, also):
+    """A case the scorers `fixed` and `other` give these scores."""
+    return {"$id": "c", "m": "crash", "now": now, "also": also}
+
+
+def gated(before, after):
+    """A project with a saved baseline of scores `before`, and an eval that scores `after` against it."""
+    d = project(GATE)
+    scorers = ["fixed", "other"]
+    return d, compared(d, [gate_case(*after)], saved_eval(d, [gate_case(*before)], score=scorers), score=scorers)
+
+
+def test_a_scorer_that_drops_is_found_behind_a_mean_that_rises():
+    _, r = gated((0.9, 0.5), (0.8, 0.9))
+    assert r.comparison.after > r.comparison.before
+    assert r.regressions() == r.regressions(max_drop=0.05) == [("fixed", 0.9, 0.8)]
+    assert r.regressions(max_drop=0.1) == []                           # a drop of exactly the tolerance is allowed
+    _, r = gated((0.9, 0.5), (0.5, 0.5))
+    assert [s for s, _, _ in r.regressions(0.1)] == [None, "fixed"]    # None: the overall mean
+
+
+def test_regressions_needs_a_baseline_and_a_drop_between_0_and_1():
+    d, r = gated((0.9, 0.5), (0.9, 0.5))
+    for bad in (-0.1, 1.5, float("nan"), "0.1", True, None):
+        with pytest.raises(api.GanymedeUsageError, match="from 0.0 to 1.0"):
+            r.regressions(bad)
+    with api.Project(d, mock=SCRIPT, journal=":memory:") as p:
+        with pytest.raises(api.GanymedeUsageError, match="no baseline"):
+            p.eval("triage", [gate_case(1.0, 1.0)], score="fixed").regressions()
+
+
+def test_cli_max_drop_gates_each_scorer():
+    d, _ = gated((0.9, 0.5), (0.9, 0.5))
+    (d / "mock.json").write_text(json.dumps(SCRIPT), encoding="utf-8")
+
+    def run(after, *more, baseline=("--baseline", d / "base.json")):
+        (d / "cases.jsonl").write_text(json.dumps(gate_case(*after)) + "\n", encoding="utf-8")
+        return gmd("eval", d / "main.gmd", "triage", "--cases", d / "cases.jsonl", "--score", "fixed", "--score",
+                   "other", "--mock", d / "mock.json", "--journal", d / "j.db", *baseline, *more)
+
+    code, out, err = run((0.8, 0.9))
+    assert code == 0 and "dropped more" not in out, out + err          # opt-in: the overall mean rose
+    code, out, _ = run((0.8, 0.9), "--max-drop", "0.05", "--repeat", "2")
+    assert code == 1
+    assert "fixed            0.900 → 0.800 (-0.100)  spread ±0.000  dropped more than 0.05" in out
+    assert out.count("dropped more") == 1
+    code, out, _ = run((0.89, 0.49), "--max-drop", "0.05")
+    assert code == 0 and "(-0.010)" in out                             # a small drop everywhere is allowed
+    assert run((0.89, 0.49))[0] == 1                                   # as before, without the option
+    code, out, _ = run((0.5, 0.5), "--max-drop", "0")
+    assert code == 1 and "baseline 0.700 (-0.200)  dropped more than 0\n" in out
+    code, _, err = run((0.9, 0.5), "--max-drop", "2")
+    assert code == 1 and "from 0.0 to 1.0" in err
+    code, _, err = run((0.9, 0.5), "--max-drop", "0.1", baseline=())
+    assert code == 1 and "needs a --baseline" in err
+
+
+def test_cli_max_drop_with_a_baseline_without_scores_per_scorer():
+    d = project(GATE)
+    case = gate_case(0.8, 0.9)
+    (d / "mock.json").write_text(json.dumps(SCRIPT), encoding="utf-8")
+    (d / "cases.jsonl").write_text(json.dumps(case) + "\n", encoding="utf-8")
+    (d / "old.json").write_text(json.dumps({"mean": 0.9, "cases": [{"index": 1, "input": case, "score": 0.9}]}),
+                                encoding="utf-8")
+    code, out, err = gmd("eval", d / "main.gmd", "triage", "--cases", d / "cases.jsonl", "--score", "fixed", "--mock",
+                         d / "mock.json", "--journal", d / "j.db", "--baseline", d / "old.json", "--max-drop", "0.05")
+    assert code == 1 and "only the overall mean was checked" in out, out + err
+
+
 # ---------------------------------------------------------------- a mocked tool that fails
 TOOL_FAILS = """
 tool fetch(url: Text) -> Text needs [] = python "x:fetch"
