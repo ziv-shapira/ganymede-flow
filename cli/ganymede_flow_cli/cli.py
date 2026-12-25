@@ -303,7 +303,8 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("flow", help="the flow to evaluate")
     ev.add_argument("--cases", required=True, metavar="FILE",
                     help="JSONL: one JSON object per line, its keys naming the flow's parameters "
-                         '(and optionally "$id", the case\'s name when comparing with --baseline)')
+                         '(and optionally "$id", the case\'s name when comparing with --baseline, and "$answers", what people, '
+                         'events and tools answer)')
     ev.add_argument("--score", required=True, metavar="FLOW", action="append",
                     help="a flow returning Float in 0.0..1.0; it gets the case's fields and `result` by name "
                          "(repeat --score to score with several)")
@@ -315,6 +316,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="with --baseline: exit 1 if the overall mean or any scorer's mean drops by more than X "
                          "(0.0 to 1.0), instead of on any drop of the overall mean")
     ev.add_argument("--out", metavar="FILE", help="save the scores (JSON), to compare later with --baseline")
+    ev.add_argument("--real", metavar="TOOL", action="append", default=[],
+                    help='in cases with "$answers", run this idempotent tool for real instead of answering it '
+                         "(repeatable)")
     ev.add_argument("--mock", metavar="FILE", help="scripted agent responses instead of calling a model")
     ev.add_argument("--model", help="override the model for every agent")
     ev.add_argument("--quiet", action="store_true", help="show only the cases that fail")

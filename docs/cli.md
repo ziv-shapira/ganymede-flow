@@ -96,6 +96,42 @@ gmd eval src/main.gmd triage --cases cases.jsonl --score exact --score tone --ba
 A model's scores vary from run to run, so choose an `X` above that noise: `--repeat 5` prints each scorer's spread
 beside its change.
 
+### Flows that ask a person
+
+An eval asks nobody, so a run that reaches a `human.*` step or a wait is cancelled and scores 0.0, unless its case
+says what the outside world answers, under the optional key `"$answers"`:
+
+```json
+{"$id": "sent-back-once", "base": "main", "expected": "request_changes",
+ "$answers": {
+   "git.changed_files": ["src/app.py"],
+   "git.diff": "+ result = eval(user_input)",
+   "repo.read": "result = eval(user_input)",
+   "human.review": {"script": [{"variant": "rejected", "value": "Name the safer function."}, "approved"]}}}
+```
+
+(In the cases file, a case is one line.)
+
+| Key | Answers |
+|---|---|
+| `human.approve`, `human.review` | `"approved"` or `{"variant": "rejected", "value": "why"}`. `human.approve` also decides an agent's calls of `approval` tools. `edited` is refused: the scorers would score the case's text, not the model's. |
+| `human.ask` | The answer. |
+| `event.wait` | `"timed_out"` or `{"variant": "received", "value": ...}`. |
+| a tool's name | What the tool returns (`null` if it returns nothing). |
+
+A plain value answers every call. `{"script": [...]}` gives entries as in a [mock script](#mock-scripts): used in
+order, the last one repeating, or picked with `when`, which is the one to use for calls made in parallel. `when` matches
+a tool's parameters by name, `value` for `human.approve` and `human.review`, `question` for `human.ask` and `event` for
+`event.wait`. `time.sleep` takes no time. Agents cannot be answered here, since the model is what an eval measures.
+
+**No tool runs for real in such a case**, so a scripted approval cannot pay or send anything. Every tool the flow may
+call must be answered, or the eval refuses to start. To run one for real, name it with `--real TOOL`. Only `idempotent`
+tools are accepted, because an eval repeats calls. `idempotent` means safe to repeat, not free of effects: a tool that
+sends something once still sends it. Cases without `"$answers"` run every tool for real, as `gmd run` does, and so
+do the scorers.
+
+An eval's runs are journaled, but `gmd runs --summary` leaves them out and they cannot be resumed.
+
 ## Mock scripts
 
 A `--mock` script gives each agent a list of answers, used in order (the last one repeats). An entry

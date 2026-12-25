@@ -9,15 +9,19 @@ scorer and counts as a failure.
 
 Against a baseline, cases are matched by what they are, not by where they stand in the file: by their `"$id"`, an
 optional key that neither the flow nor a scorer can name as a parameter, or else by their content.
+
+A case's optional `"$answers"` scripts what people, events and tools answer (see evalscript.py), so a flow that asks a
+person can be evaluated with nobody there and no real effect. Nobody is ever asked, at a terminal either.
 """
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .errors import GanymedeError
+from .evalscript import ANSWERS, Script, ScriptError, check_answers, check_real
 from .journal_store import JournalStore
 from .runner import RunOptions, cancel_run, start_run
 from .trace import Tracer
@@ -298,6 +302,24 @@ def check_eval(chk, flow, scorers: list, cases: list) -> None:
                 raise EvalError(f"case on line {n} has no {', '.join(missing)} (needed by {who})")
 
 
+def check_scripts(chk, flow, cases: list, real: list) -> None:
+    """Refuse, before anything runs, scripted answers that do not fit the flow, or that leave a tool it may call
+    without an answer; and tools to run for real that are not idempotent, or that no case has answers beside."""
+    try:
+        check_real(chk, real)
+    except ScriptError as e:
+        raise EvalError(str(e)) from None
+    if real and not any(ANSWERS in case for _, case in cases):
+        raise EvalError(f'tools are named to run for real, but no case has "{ANSWERS}": without it every tool runs '
+                        f'for real already')
+    for n, case in cases:
+        if ANSWERS in case:
+            try:
+                check_answers(chk, flow, case[ANSWERS], real)
+            except ScriptError as e:
+                raise EvalError(f"case on line {n}: {e}") from None
+
+
 def check_baseline(baseline: Optional[dict], scorers: list, cases: list) -> None:
     """Refuse, before anything runs, a baseline that shares no scorer or no case with this eval."""
     if baseline is None:
@@ -367,28 +389,36 @@ def _bind(chk, decl, values: dict) -> dict:
 
 def run_eval(journal: JournalStore, chk, flow, scorers: list, cases: list, *, source: str, file_path, base_dirs,
              provider: Callable[[], Any], opts: RunOptions, baseline: Optional[dict] = None, repeat: int = 1,
-             on_case: Optional[Callable] = None) -> EvalResult:
+             on_case: Optional[Callable] = None, real: Optional[list] = None) -> EvalResult:
     """Run `flow` `repeat` times on every case and score each run with every scorer (all checked flows of
     `chk`). `provider()` gives the model access for one run. A run that stops to wait (for a person, an event or
-    time) is cancelled: an eval does not wait. `on_case(case)` is called after each case."""
+    time) is cancelled: an eval does not wait, and asks nobody. `real` names the idempotent tools that run for real
+    in the cases with `"$answers"`. `on_case(case)` is called after each case."""
+    real = list(real or [])
     check_scorers(scorers)
     check_repeat(repeat)
     check_eval(chk, flow, scorers, cases)
+    check_scripts(chk, flow, cases, real)
     check_baseline(baseline, scorers, cases)
+    opts = replace(opts, trigger="eval", interactive=False, auto_yes=False)
     out = EvalResult(flow.name, [s.name for s in scorers], repeat, baseline=baseline)
 
-    def one(decl, args) -> tuple:
+    def one(decl, args, script=None) -> tuple:
         tracer = Tracer(enabled=False)
-        o = start_run(journal, chk, decl, args, source, file_path, base_dirs, provider(), tracer, opts)
+        o = start_run(journal, chk, decl, args, source, file_path, base_dirs, provider(), tracer,
+                      replace(opts, script=script))
         if o.status == "suspended":
+            names = sorted({f"`{s['name']}`" for s in journal.pending_steps(o.run_id)})
             cancel_run(journal, o.run_id)
-            o.message = f"it stopped to wait ({o.kind or 'approval'}); an eval does not wait, so it was cancelled"
+            o.message = f"it stopped to wait at {', '.join(names)}; an eval does not wait, so it was cancelled " \
+                        f'(a case can answer it in "{ANSWERS}")'
         return o, None if tracer.cost_micro is None else tracer.cost_micro / 1_000_000
 
     def scored(case: dict) -> EvalRun:
         r = EvalRun(scores={s.name: 0.0 for s in scorers})
         try:
-            o, r.cost_usd = one(flow, _bind(chk, flow, case))
+            script = Script(case[ANSWERS], real) if ANSWERS in case else None     # a new one for every run
+            o, r.cost_usd = one(flow, _bind(chk, flow, case), script)
             r.run_id = o.run_id
             if o.status != "done":
                 r.status, r.message = "failed", f"the flow {o.status}: {o.message.partition(chr(10))[0]}"

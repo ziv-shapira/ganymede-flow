@@ -63,6 +63,8 @@ class RunOptions:
     answer_is_text: bool = False        # `answer` is text as typed (`gmd resume --answer`): plain for Text, else JSON
     answer_step: Optional[str] = None   # the step the answer was checked against (set by resume_run)
     thread_ttl: Optional[float] = None  # [run] thread_ttl in seconds: a run starting in a thread idle longer forgets it
+    trigger: str = "cli"                # what started the run, as the journal records it
+    script: Any = None                  # an eval case's scripted answers (evalscript.Script)
 
 
 @dataclass
@@ -86,7 +88,7 @@ def start_run(journal: JournalStore, chk, flow, args: dict, source: str, file_pa
         journal.expire_threads(opts.thread_ttl, thread=opts.thread)
     run_id = new_run_id()
     journal.create_run(run_id, flow.name, args, source, str(file_path) if file_path else None, base_dirs,
-                       language=opts.language, thread=opts.thread)
+                       trigger=opts.trigger, language=opts.language, thread=opts.thread)
     tracer.header(f"▷ {run_id}")
     return execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, opts)
 
@@ -155,6 +157,9 @@ def resume_run(journal: JournalStore, run_id: str, loader: Callable, provider, t
                                f"start a new run instead")
     if status == "cancelled":
         return Outcome(run_id, "cancelled", EXIT_CANCELLED, message="run was cancelled; start a new run instead")
+    if run["trigger"] == "eval":            # its scripted answers are gone: resumed, it would call the real tools
+        return Outcome(run_id, "error", EXIT_RUNTIME,
+                       message=f"run `{run_id}` was started by an eval, so it cannot be resumed; run the eval again")
     language = run["language"]
     if language not in LANGUAGE_VERSIONS:
         return Outcome(run_id, "error", EXIT_RUNTIME,
@@ -320,6 +325,7 @@ def execute_run(journal, run_id, chk, flow, args, provider, tracer, base_dirs, o
                         model=opts.model, interactive=opts.interactive, input_fn=opts.input_fn,
                         models=opts.models, meter=meter, host=make_bridge(opts.host, base_dirs),
                         capabilities=opts.capabilities, **limits)
+    inner.script = opts.script
     fx = JournaledEffects(inner, journal, run_id, tracer, rerun=opts.rerun, decision=opts.decision,
                           decision_source=opts.decision_source or "resume flag", reason=opts.reason,
                           edit=opts.edit, edit_step=opts.edit_step, answer=opts.answer, answer_step=opts.answer_step)

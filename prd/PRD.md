@@ -270,7 +270,8 @@ the tool*, not left to discipline:
 | R-CLI-17 | `gmd run` takes `"@FILE"` for an argument whose type is not `Text`, and reads that argument's JSON from the file (UTF-8, with or without a byte order mark), so a list or record can be passed from any shell, Windows PowerShell 5.1 included. A `Text` argument is taken as typed, `@` included. A file that cannot be read, or JSON that does not fit, is a clean error before the run starts. | Shipped 1.6.9 |
 | R-CLI-18 | `gmd eval --baseline` matches cases by their optional `"$id"` (text; one two cases share is refused before anything runs), or else by content, identical ones in order; never by line. The means compared, and so the exit code, cover only the cases and scorers both evals have. Cases and scorers only one has are listed, as are cases changed under the same id. With no case or no scorer in common the eval is refused before anything runs. Baselines saved by earlier releases still load. `EvalResult.comparison` gives the same from Python, and each case has an `id`. Extends R-CLI-7, R-CLI-10, R-PY-8 and R-PY-11. | Built |
 | R-CLI-19 | `gmd eval --max-drop X` (0.0 to 1.0; refused without `--baseline`) exits 1 when the overall mean or any scorer's mean drops by more than `X`, and marks each that did; with `--repeat`, each scorer's spread is printed beside its change. Without it, `--baseline` still exits 1 only on a drop of the overall mean. A baseline without scores per scorer is checked on the overall mean only, and the output says so. `EvalResult.regressions(max_drop=0.0)` applies the same rule from Python. Extends R-CLI-10 and R-PY-11. | Built |
-| R-CLI-15 | `gmd runs --summary [--since TIME] [--flow NAME] [--thread ID]` prints per flow its runs, how many ended `done` and `failed` (a failed run or one stopped by an error), the share that failed, how many wait, and, averaged over the runs that ended, cost, tokens and time in steps (not waiting). A cost shows only when the journal recorded one (prices are never guessed). Reads only what the journal keeps in the clear, so it works with a journal key. `--since` and `--flow` without `--summary` are refused. | Shipped 1.4.0 |
+| R-CLI-20 | A `gmd eval` case may script what the outside world answers under `"$answers"`: `human.approve` (an agent's `approval` tool calls included), `human.review`, `human.ask`, `event.wait` and tools; agents cannot be. A plain value answers every call; `{"script": [...]}` holds entries used in order (the last repeats) or matched with `when`. In such a case no tool runs for real unless `--real TOOL` (`real=` in Python) names it, which only an `idempotent` tool may be; a tool the flow may call that is neither, an answer that does not fit, or `edited(...)` is refused before anything runs. `time.sleep` takes no time. An eval never prompts: a wait with no answer fails the run and is named. An eval's runs have the trigger `eval`, scripted decisions the source `eval script`, and they cannot be resumed. Extends R-CLI-7 and R-PY-8. | Built |
+| R-CLI-15 | `gmd runs --summary [--since TIME] [--flow NAME] [--thread ID]` prints per flow its runs, how many ended `done` and `failed` (a failed run or one stopped by an error), the share that failed, how many wait, and, averaged over the runs that ended, cost, tokens and time in steps (not waiting). A cost shows only when the journal recorded one (prices are never guessed). Reads only what the journal keeps in the clear, so it works with a journal key. `--since` and `--flow` without `--summary` are refused. Runs of `gmd eval` are left out. | Shipped 1.4.0; evals left out Built |
 | R-CLI-12 | `gmd run` and `gmd resume` take `--stream`: every event (R-RUN-17) as a JSON line on stdout, the result being the `finished` event; exit codes are unchanged. `--journal` and `GANYMEDE_JOURNAL` take a `postgresql://` URL or a `tinydb:FILE` location (R-RUN-16), and `gmd doctor` checks either without creating or changing anything (reachable, format, runs). | Shipped 0.15.0; TinyDB in 1.1.0 |
 
 ### 5.8 HTTP server (`gmd serve`) — spec: [http-api.md](../docs/http-api.md)
@@ -427,7 +428,8 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | P-13 Earning guarantees: a flow maturity score, quests and challenges | Proposed | See the sketch below. No language or journal change. |
 | P-14 Worst case as a function of input size | Step 1 Shipped 1.6.9; step 2 Shipped 1.7.1 | Step 1 (the symbolic estimate) is R-BUD-6. Step 2 (budgets that scale with the input) is R-BUD-7. See the sketch below. No journal change. |
 | ~~P-15~~ Partial results from `on_exceed` | Shipped 1.8.0 | Retired; moved to §5 (R-LANG-40, R-CHK-26); see the decisions below. No journal change. |
-| P-16 Evals you can gate on: cases matched by identity, a gate per scorer, scripted answers | Steps 1 and 2 Built; step 3 Proposed | Step 1 (cases matched by identity) is R-CLI-18. Step 2 (a gate per scorer) is R-CLI-19. See the sketch below. No language or journal format change. |
+| ~~P-16~~ Evals you can gate on | Built | Retired; moved to §5 (R-CLI-18 to R-CLI-20); see the decisions below. No language or journal format change. |
+| An eval for `examples/pr-review` | Proposed | Cases, a scorer and a baseline saved from a real model, so the docs have an eval to point at. It earns the example P-13's "Evaluated" rung. |
 
 ### Proposal sketches
 
@@ -573,110 +575,35 @@ as they are), and `O(...)` in budgets: it hides the constants, and the constants
    An addition within language 1: every program that checked before means the same thing.
 4. Do text inputs need a size variable too (`len(message)` in tokens), or is the fixed assumption good enough?
 
-### P-16: Evals you can gate on (sketch)
+### Decisions taken for P-16 (retired; now R-CLI-18 to R-CLI-20)
 
-**Problem.** `gmd eval` (R-CLI-7, R-CLI-10) is how a team learns that a new prompt or model made a flow worse, but
-three things keep it from being a gate they can rely on:
+P-16 came from a review of the project's quality tools on 2026-12-25. `gmd eval` could not be relied on as a gate: a
+flow that asks a person could not be evaluated unattended, one scorer's fall could hide behind another's rise, and a
+baseline knew a case only by its line number.
 
-- **A flow that asks a person cannot be evaluated unattended.** A run that stops to wait is cancelled and scores
-  0.0; at a terminal, the eval stops to ask instead. So the flows this project is for, those with a sign-off, are
-  the ones it cannot measure. `examples/pr-review` is one.
-- **A drop can hide in the mean** (`--max-drop`, step 2, answers this). `--baseline` exits 1 only when the overall mean drops, so `tone` can rise and
-  cover for `exact` falling. It also fails on any drop, however small, though a model's scores vary between runs.
-- **A baseline knew a case by its line number** (fixed by step 1). Insert, remove or reorder a line and scores were compared
-  between different cases, without a word.
-
-The fixes are independent and are listed in the order to build them.
-
-**1. Cases matched by what they are (built as R-CLI-18).** A baseline case and a case of this eval are the same if they have the same
-`"$id"`, a new optional key, or else the same content. Names in `.gmd` cannot start with `$`, so the key cannot
-clash with a parameter, and it is passed to neither the flow nor the scorers.
-
-```json
-{"$id": "double-charge", "m": "I was charged twice!", "expected": "billing"}
-```
-
-- Order and line numbers stop mattering. Identical cases without an id pair up in order; an id used twice is
-  refused before anything runs.
-- A case with an id whose content changed is still compared, and marked `changed`. Without an id it is one case
-  removed and one added.
-- The comparison covers only the cases and scorers both evals have, with both means computed over those. Added and
-  removed cases and scorers are listed, so deleting a hard case cannot pass unseen. With no case or no scorer in
-  common, the eval is refused before anything runs.
-- Saved baselines keep working: they already hold each case's content.
-- As built: a case given an id for the first time still finds its baseline by content, so adding ids loses nothing.
-
-**2. A gate for each scorer, with a tolerance (built as R-CLI-19).** `--max-drop X` (0.0 to 1.0, needs `--baseline`) exits 1 when the
-overall mean **or any scorer's mean** drops by more than `X`. Without it, `--baseline` gates as it does today.
-
-```console
-$ gmd eval src/main.gmd triage --cases cases.jsonl --score exact --score tone --baseline main.json --max-drop 0.02
-mean score 0.880 over 40 cases · 0 failures
-baseline 0.875 (+0.005)
-  exact            0.950 → 0.900 (-0.050)  dropped more than 0.02
-  tone             0.800 → 0.860 (+0.060)
-```
-
-- The tolerance is a number the team chooses, not one worked out from the runs: a few repeats estimate the noise
-  too poorly to decide a build. With `--repeat`, the spread is printed beside each drop to help choose it.
-- `EvalResult` gets `regressions(max_drop=0.0)`, the scorers (and the overall mean) that dropped by more, so pytest
-  can apply the same rule.
-
-**3. Scripted answers for people, events and tools.** A case may have a `"$answers"` key that says what the outside
-world answers in that case, as `mock` does in a `test`. Agents are never scripted there: the model is what an eval
-measures.
-
-```json
-{"$id": "sent-back-once", "base": "main",
- "$answers": {
-   "git.changed_files": ["src/app.py"],
-   "git.diff": "+ result = eval(user_input)",
-   "repo.read": "result = eval(user_input)",
-   "human.review": {"script": [{"variant": "rejected", "value": "Name the safer function."}, "approved"]}}}
-```
-
-- **What can be answered**: `human.approve`, `human.review`, `human.ask`, `event.wait` and any tool, written as
-  R-AGT-14 writes JSON. A plain value answers every call. `{"script": [...]}` holds the entries of a `--mock`
-  script: used in order, the last one repeating, or matched with `when` (R-AGT-12); an answer that is
-  itself a record with a `script` field goes inside one. `human.approve` also answers the approval of an agent's
-  tool call (R-AGT-13). `time.sleep` takes no time in a case with `"$answers"`.
-- **A scripted approval must not cause a real effect.** Today a refund flow's eval stops at its approval, so
-  nothing is paid. Once the approval is scripted, the call after it would run. So in a case with `"$answers"`,
-  every tool the flow may reach must be answered there or named with `--real TOOL` (repeatable), as E093 asks of
-  tests. This is checked for every case before anything runs. There is no `--yes`.
-- **Nobody is ever asked.** An eval no longer prompts at a terminal. A wait with no scripted answer fails the run,
-  as it does today without a terminal, and the message names the missing answer.
-- **Answers are checked** against the call's type when the call happens. One that does not fit fails the run and
-  says why.
-- **The journal tells them apart.** Scripted steps are journaled with the source `eval script`, and an eval's runs
-  get the trigger `eval`, so they are not mistaken for a person's decisions or for production runs. An eval's run
-  cannot be resumed, since a resume would call the real tools.
-
-**First use.** `examples/pr-review` gets a cases file, a scorer and a saved baseline, which earns it P-13's
-"Evaluated" rung and gives the docs an eval to point at.
-
-**Guarantees kept.** No language change and no new journal format. An eval still refuses to start when its worst
-case is over `--budget`; scripted answers never raise that bound. Capabilities are checked as before. Cases without the new keys run
-as before, except for the terminal prompt. The Python API is only added to: `Project.eval` gets `real=`, and `cases`
-given as a list may use both keys.
-
-**Out of scope.** Turning production runs into cases (it needs a person to check them for private data), weights
-per scorer (left out in R-CLI-10 for the same reasons), statistical tests, and scripting agents in a case
-(`--mock` does that).
-
-**When built**, it extends R-CLI-7, R-CLI-10, R-PY-8 and R-PY-11, and changes two earlier decisions: baselines
-comparing by line (P-10), and one number to gate on (several scorers).
-
-**Open questions.**
-
-1. Should `--baseline` alone gate each scorer too? That is the safer default, but it would fail builds that pass
-   today. The sketch keeps it opt-in.
-2. Should `human.review` accept `edited(...)` in a case? The scorer would then partly score the text the case's
-   author wrote, not the model's. Leaning no: `approved` and `rejected` cover what an eval measures.
-3. Should `--real` be refused for a tool that is not `idempotent`, or is naming it enough? An eval repeats calls by
-   design.
-4. Should `gmd runs --summary` leave out runs with the trigger `eval`? They count today, which would also inflate
-   P-13's "Proven in use".
+- **A case is its id, or else its content**, never its place. The same id keeps a case that was edited, marked as
+  changed; a case given an id for the first time still finds its baseline by content.
+- **Only what both evals have is compared**, and the rest is listed, so deleting a hard case is seen though it does not
+  fail the gate. With nothing in common the eval is refused rather than passed.
+- **The gate per scorer is opt-in** (`--max-drop`): gating each scorer by default would fail builds that pass today.
+- **The tolerance is a number the team chooses**: a few repeats estimate the noise too poorly to decide a build. The
+  spread is printed beside each change to help choose it.
+- **A scripted approval must not cause a real effect.** An eval used to stop at an approval, so nothing after it ran.
+  Tools are therefore answered or refused, as E093 asks of tests, checked for every case before anything runs and
+  again at the one place every tool call passes. There is no `--yes`.
+- **`--real` takes only `idempotent` tools**, since an eval repeats calls by design. This is the strict choice; it can be
+  loosened later.
+- **No `edited(...)`**: the scorer would score the text the case's author wrote, not the model's.
+- **Agents are not answered in a case**: the model is what an eval measures, and `--mock` scripts one.
+- **Answers that can be checked early are**: decisions and tools' answers before anything runs, `human.ask` and an
+  event's value when the call happens, since their types depend on it. A misfit is the case's fault, so no `try`
+  catches it.
+- **An eval's runs are not the flow in use**: they get the trigger `eval`, are left out of `gmd runs --summary` (and so
+  of P-13's "Proven in use"), and cannot be resumed, since a resume would call the real tools. Earlier evals were
+  recorded as `cli` and still count.
+- **Scorers are not scripted**: they run after the flow, as they always did.
+- **Left out**: turning production runs into cases (it needs a person to check them for private data), weights per
+  scorer, statistical tests, and scripted tool failures.
 
 ### Decisions taken for P-15 (retired; now R-LANG-40, R-CHK-26)
 
@@ -1372,3 +1299,4 @@ Taken while building:
 | 2026-12-25 | Added the P-16 sketch (evals you can gate on: cases matched by identity instead of line, a gate per scorer with a tolerance, scripted answers for people, events and tools) to §9 as Proposed. Four open questions. |
 | 2026-12-25 | Built step 1 of P-16 (eval cases matched with a baseline by id or content, not by line): R-CLI-18 added as Built. |
 | 2026-12-25 | Built step 2 of P-16 (`gmd eval --max-drop`, a gate per scorer with a tolerance): R-CLI-19 added as Built. It stays opt-in; open question 1 is left open. |
+| 2026-12-25 | Built step 3 of P-16 (scripted answers in evals, `--real`): R-CLI-20 added as Built, R-CLI-15 leaves out evals, the §9 row retired with the decisions taken. An eval for `pr-review` stays Proposed. |

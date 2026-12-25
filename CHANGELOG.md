@@ -16,7 +16,8 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 ## 1.8.4 - unreleased
 
 Still language version 1 and journal format 5. The HTTP API is unchanged; the Python API only gains
-`EvalResult.comparison`, `EvalResult.regressions()` and an `id` on each of the result's cases.
+`EvalResult.comparison`, `EvalResult.regressions()`, an `id` on each of the result's cases, and `real=` on
+`Project.eval`.
 
 - **Add, remove and reorder eval cases without spoiling the baseline.** `gmd eval --baseline` used to compare cases by
   line number, so inserting a line compared different cases with each other. It now finds each case by its content, or
@@ -27,10 +28,15 @@ Still language version 1 and journal format 5. The HTTP API is unchanged; the Py
 - **Fail CI when any one scorer gets worse.** `gmd eval --baseline FILE --max-drop 0.02` exits 1 when the overall mean
   or any single scorer's mean drops by more than 0.02, so a better tone no longer hides worse answers, and a tiny drop
   no longer fails a build. Without `--max-drop` nothing changes. From Python, use `result.regressions(0.02)`.
-- **A proposal for evaluating flows that ask a person.** The two changes above are the first steps of a plan for evals
-  you can rely on in CI. The last one, scripted answers with no real side effects, is not built yet; comments are
-  welcome. See
-  [P-16 in the PRD](https://github.com/ziv-shapira/ganymede-flow/blob/main/prd/PRD.md#p-16-evals-you-can-gate-on-sketch).
+- **Evaluate flows that ask a person.** A case can now say what people, events and tools answer, under `"$answers"`, so
+  `gmd eval` can measure a flow with an approval in it with nobody there. No tool runs for real in such a case, so a
+  scripted approval cannot pay or send anything: a tool left without an answer stops the eval before it starts. Name
+  an `idempotent` tool with `--real TOOL` to run it anyway. See
+  [docs/cli.md](docs/cli.md#flows-that-ask-a-person).
+- **Evals no longer stop to ask you at a terminal.** A run that needs a person and has no scripted answer now fails its
+  case there too, as it already did in CI, and says which answer is missing.
+- **Eval runs are kept apart from real ones.** `gmd runs --summary` leaves them out of its failure rates and costs, and
+  they can no longer be resumed. Evals run before this release still count.
 
 ## 1.8.3 - 2026-12-22
 

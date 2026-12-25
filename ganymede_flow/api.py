@@ -457,21 +457,23 @@ class Project:
 
     def eval(self, flow: str, cases, *, score: Union[str, list], file: Optional[str] = None,
              budget: Union[None, float, str] = None, baseline: Union[None, str, os.PathLike] = None,
-             repeat: int = 1) -> "EvalResult":
+             repeat: int = 1, real: Union[None, str, list] = None) -> "EvalResult":
         """Run `flow` on every case and score each result with the flow `score`, or with each flow of a list of
         them (each returns Float in 0.0..1.0 and gets its parameters by name from the case, plus `result`).
         `cases` is the path of a JSONL file (one JSON object per line) or a list of dicts; each case's keys name
         the flow's parameters. `repeat` runs each case that many times, to see how much its score varies. Every
         run is journaled and uses this project's model access (mock= for a scripted one). `budget` (USD) refuses
         to start if the worst case of all the runs could cost more; `baseline` is an earlier result saved with
-        `EvalResult.save`, to compare against (`changes()`). GanymedeUsageError if the eval cannot start."""
+        `EvalResult.save`, to compare against (`changes()`). A case's `"$answers"` scripts what people, events and
+        tools answer; `real` names the idempotent tools that run for real in such cases. GanymedeUsageError if the
+        eval cannot start."""
         from .evals import EvalError
         try:
-            return self._eval(flow, cases, score, file, budget, baseline, repeat)
+            return self._eval(flow, cases, score, file, budget, baseline, repeat, real)
         except EvalError as e:
             raise GanymedeUsageError(str(e)) from None
 
-    def _eval(self, flow, cases, score, file, budget, baseline, repeat):
+    def _eval(self, flow, cases, score, file, budget, baseline, repeat, real):
         from .evals import (EvalError, check_budget, check_repeat, check_scorers, load_baseline, load_cases,
                             parse_usd, run_eval)
         entry, decl = self._find(flow, file)
@@ -500,6 +502,7 @@ class Project:
         base = tool_base_dirs(m, entry.path, self.root)
         return run_eval(self.journal, entry.chk, decl, scorers, rows, source=entry.stored, file_path=entry.path,
                         base_dirs=base, provider=self._provider_now, opts=self._opts(), repeat=repeat,
+                        real=[real] if isinstance(real, str) else real,
                         baseline=None if baseline is None else load_baseline(baseline))
 
     def _shown(self, path: Path) -> str:

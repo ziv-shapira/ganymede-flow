@@ -210,7 +210,7 @@ def cmd_eval(args) -> int:
     try:
         result = run_eval(journal, chk, flow, scorers, cases, source=unit.stored, file_path=path,
                           base_dirs=base_dirs, provider=fresh, opts=cli._run_options(args, manifest, here),
-                          baseline=baseline, repeat=repeat, on_case=show)
+                          baseline=baseline, repeat=repeat, on_case=show, real=args.real)
     except EvalError as e:
         raise SystemExit(f"error: {e}")
     cost = f" · {fmt_cost(int(result.cost_usd * 1_000_000))}" if result.cost_usd is not None else ""

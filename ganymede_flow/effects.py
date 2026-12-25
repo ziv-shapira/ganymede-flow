@@ -167,6 +167,7 @@ class LiveEffects(Effects):
         self.recorder = None            # set by JournaledEffects: checkpoints + tool-call records
         self._tl = threading.local()    # per-thread last_call (parallel `par` branches)
         self.interactive = sys.stdin.isatty() if interactive is None else interactive
+        self.script = None              # an eval case's scripted answers (evalscript.Script), set by the runner
         # what a model may name in a tool call: tools, and agents and flows (when its agent lists them)
         self.tool_alias = {_alias(n): d for n, d in checker.callables.items()
                            if isinstance(d, (N.ToolDecl, N.AgentDecl, N.FlowDecl))}
@@ -629,7 +630,9 @@ class LiveEffects(Effects):
             # run-time values (`none`, variants) are written as JSON first, as the tool will receive them
             kwargs[p.name] = to_jsonable(self.types.validate(p.type, to_jsonable(args[p.name]), path=p.name))
         policy = None
-        if tool.host_lang == "mcp":                    # outside the sandbox: `needs` were proved before the run
+        if self.script is not None and tool.name not in self.script.real:
+            result = self.script.tool(tool.name, kwargs)   # every tool call passes here, so none runs by accident
+        elif tool.host_lang == "mcp":                    # outside the sandbox: `needs` were proved before the run
             call_mcp = getattr(self.host, "call_mcp", None)
             if call_mcp is None:
                 raise HostError("startup", f"tool `{tool.name}` is an MCP tool, but this run has no MCP servers")
