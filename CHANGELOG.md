@@ -13,6 +13,35 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 1.8.4 - 2026-12-25
+
+Still language version 1 and journal format 5. The HTTP API is unchanged, except that a run's `trigger` can
+now be `eval`; the Python API only gains `EvalResult.comparison`, `EvalResult.regressions()`, an `id` on each of the
+result's cases, and `real=` on `Project.eval`.
+
+- **Add, remove and reorder eval cases without spoiling the baseline.** `gmd eval --baseline` used to compare cases by
+  line number, so inserting a line compared different cases with each other. It now finds each case by its content, or
+  by an optional `"$id"` that lets you edit a case and still compare it. The means compared, and the exit code, cover
+  only the cases and scorers both evals have, and the rest are listed. If they have nothing in common, the eval
+  stops before it runs anything. Baselines you have saved keep working. See
+  [docs/cli.md](docs/cli.md#testing-and-evals).
+- **Fail CI when any one scorer gets worse.** `gmd eval --baseline FILE --max-drop 0.02` exits 1 when the overall mean
+  or any single scorer's mean drops by more than 0.02, so a better tone no longer hides worse answers, and a tiny drop
+  no longer fails a build. Without `--max-drop` nothing changes. From Python, use `result.regressions(0.02)`.
+- **Evaluate flows that ask a person.** A case can now say what people, events and tools answer, under `"$answers"`, so
+  `gmd eval` can measure a flow with an approval in it with nobody there. No tool runs for real in such a case, so a
+  scripted approval cannot pay or send anything: a tool left without an answer stops the eval before it starts. Name
+  an `idempotent` tool with `--real TOOL` to run it anyway. See
+  [docs/cli.md](docs/cli.md#flows-that-ask-a-person).
+- **`Project.eval` finds a flow that the scorers' file imports**, as `gmd eval` does: name that file with `file=`. Before,
+  Python could only evaluate a flow with scorers in the flow's own file.
+- **An eval to copy.** The [pr-review example](examples/pr-review/) now has ten cases, two scorers and a scripted model,
+  so you can run a complete eval without an API key.
+- **Evals no longer stop to ask you at a terminal.** A run that needs a person and has no scripted answer now fails its
+  case there too, as it already did in CI, and says which answer is missing.
+- **Eval runs are kept apart from real ones.** `gmd runs --summary` leaves them out of its failure rates and costs, and
+  they can no longer be resumed. Evals run before this release still count.
+
 ## 1.8.3 - 2026-12-22
 
 Still language version 1 and journal format 5. The Python and HTTP APIs are unchanged, except that they now refuse text

@@ -55,7 +55,8 @@ inside a `try`, and the failure the flow saw (`{"kind", "message"}`, in `error`)
 resumed run takes the same path. A human decision's output is `{"approved", "source"}`, plus `"reason"` when a
 rejection gave one, and `"edited": true` with the new `"value"` when a `human.review` was approved with an edit.
 A `human.review` step's input is `{"value", "type"}`: the type an edit must fit (null when the value cannot be
-edited), so an edit can be checked before the run continues.
+edited), so an edit can be checked before the run continues. In a run of `gmd eval`, whose `trigger` is `eval`, an
+answer that came from the case's `"$answers"` has the source `eval script`. Such a run cannot be resumed.
 
 **Waits.** A `human.ask` step (kind `human`) has input `{"question", "type"}` and output `{"value", "source"}`:
 the answer and who gave it. An `event.wait` step (kind `event`) has input `{"event", "seconds"}`; a `time.sleep`

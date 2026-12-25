@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | **Status** | Living document — source of truth for *what* ganymede-flow is and *why* |
-| **Current release** | 1.8.3 (2026-12-22) |
+| **Current release** | 1.8.4 (2026-12-25) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
-| **Last updated** | 2026-12-15 |
+| **Last updated** | 2026-12-25 |
 
 ## How to use this document
 
@@ -268,7 +268,10 @@ the tool*, not left to discipline:
 | R-CLI-13 | `gmd generate SPEC [PATH]` (**experimental**; outside the stable interfaces of G5) builds a project from a TOML spec ([generate.md](../docs/generate.md)). Tools, the capability set each flow holds, `ganymede.toml` and tool stubs are rendered from the spec; a model, run by a generator project written in `.gmd`, drafts `src/main.gmd` and `mock.json` and cannot declare tools or capabilities. The plan is approved before anything is written (`--yes` skips the question; with no terminal and no `--yes` it stops). A draft is written only when it checks, every flow has the spec's signature and grants and a passing test, `mock.json` scripts exactly its agents, and `gmd estimate` fits the spec's budget; otherwise problems go back to the model at most `--max-attempts` times, then nothing is written. Writes only into an empty or new folder, or, with `--add`, into an existing project: the flows go into files named after the spec's project (`src/NAME.gmd`, `src/NAME_tools.gmd`, `NAME.mock.json`, `generate.NAME.lock.json`, tool stubs in `tools/`), checked beside the project's own `ganymede.toml`, and nothing that exists is changed or overwritten (a clash with an existing file or flow name is refused before any model call; shipped 1.4.0); `--mock` needs no API key.  `--brief` prints what the model is given (the spec as text, the fixed `tools.gmd`, the language guide and the shape of a `--mock` script) after the same pre-model checks, calls no model and writes nothing, so another model or a person can write the answers that `--mock ... --max-attempts 0` then verifies. | Shipped 1.2.0; `--add` Shipped 1.4.0; `--brief` Shipped 1.6.0 |
 | R-CLI-16 | `gmd test` reports, after each file's tests, how many of the arms of the file's own `match` statements (in its flows and helpers, not its tests or the files it imports) the tests ran, and lists each arm none reached by file, line and name; with `--quiet` only when one is missed, and not at all with `-k`. The exit code is unchanged: it is advice, not a gate. The first rung of P-13. | Shipped 1.6.5 |
 | R-CLI-17 | `gmd run` takes `"@FILE"` for an argument whose type is not `Text`, and reads that argument's JSON from the file (UTF-8, with or without a byte order mark), so a list or record can be passed from any shell, Windows PowerShell 5.1 included. A `Text` argument is taken as typed, `@` included. A file that cannot be read, or JSON that does not fit, is a clean error before the run starts. | Shipped 1.6.9 |
-| R-CLI-15 | `gmd runs --summary [--since TIME] [--flow NAME] [--thread ID]` prints per flow its runs, how many ended `done` and `failed` (a failed run or one stopped by an error), the share that failed, how many wait, and, averaged over the runs that ended, cost, tokens and time in steps (not waiting). A cost shows only when the journal recorded one (prices are never guessed). Reads only what the journal keeps in the clear, so it works with a journal key. `--since` and `--flow` without `--summary` are refused. | Shipped 1.4.0 |
+| R-CLI-18 | `gmd eval --baseline` matches cases by their optional `"$id"` (text; one two cases share is refused before anything runs), or else by content, identical ones in order; never by line. The means compared, and so the exit code, cover only the cases and scorers both evals have. Cases and scorers only one has are listed, as are cases changed under the same id. With no case or no scorer in common the eval is refused before anything runs. Baselines saved by earlier releases still load. `EvalResult.comparison` gives the same from Python, and each case has an `id`. Extends R-CLI-7, R-CLI-10, R-PY-8 and R-PY-11. | Shipped 1.8.4 |
+| R-CLI-19 | `gmd eval --max-drop X` (0.0 to 1.0; refused without `--baseline`) exits 1 when the overall mean or any scorer's mean drops by more than `X`, and marks each that did; with `--repeat`, each scorer's spread is printed beside its change. Without it, `--baseline` still exits 1 only on a drop of the overall mean. A baseline without scores per scorer is checked on the overall mean only, and the output says so. `EvalResult.regressions(max_drop=0.0)` applies the same rule from Python. Extends R-CLI-10 and R-PY-11. | Shipped 1.8.4 |
+| R-CLI-20 | A `gmd eval` case may script what the outside world answers under `"$answers"`: `human.approve` (an agent's `approval` tool calls included), `human.review`, `human.ask`, `event.wait` and tools; agents cannot be. A plain value answers every call; `{"script": [...]}` holds entries used in order (the last repeats) or matched with `when`. In such a case no tool runs for real unless `--real TOOL` (`real=` in Python) names it, which only an `idempotent` tool may be; a tool the flow may call that is neither, an answer that does not fit, or `edited(...)` is refused before anything runs. `time.sleep` takes no time. An eval never prompts: a wait with no answer fails the run and is named. An eval's runs have the trigger `eval`, scripted decisions the source `eval script`, and they cannot be resumed. Extends R-CLI-7 and R-PY-8. | Shipped 1.8.4 |
+| R-CLI-15 | `gmd runs --summary [--since TIME] [--flow NAME] [--thread ID]` prints per flow its runs, how many ended `done` and `failed` (a failed run or one stopped by an error), the share that failed, how many wait, and, averaged over the runs that ended, cost, tokens and time in steps (not waiting). A cost shows only when the journal recorded one (prices are never guessed). Reads only what the journal keeps in the clear, so it works with a journal key. `--since` and `--flow` without `--summary` are refused. Runs of `gmd eval` are left out. | Shipped 1.4.0; evals left out 1.8.4 |
 | R-CLI-12 | `gmd run` and `gmd resume` take `--stream`: every event (R-RUN-17) as a JSON line on stdout, the result being the `finished` event; exit codes are unchanged. `--journal` and `GANYMEDE_JOURNAL` take a `postgresql://` URL or a `tinydb:FILE` location (R-RUN-16), and `gmd doctor` checks either without creating or changing anything (reachable, format, runs). | Shipped 0.15.0; TinyDB in 1.1.0 |
 
 ### 5.8 HTTP server (`gmd serve`) — spec: [http-api.md](../docs/http-api.md)
@@ -324,7 +327,7 @@ the tool*, not left to discipline:
 
 | ID | Requirement | Status |
 |---|---|---|
-| R-TRY-1 | An example gallery in `examples/*/`: complete projects, each with a README and `test` declarations, covering parallel work, scoped capabilities, approvals, reviews, thread memory and state, documents and event waits, a payment taken through a provider's webhook (`checkout`), a batch settled in parallel whose worst case grows with its input (`refund-batch`), a LangChain Deep Agent that can refund only through a flow served by `gmd mcp` (`deep-agent`; run with Deep Agents and a scripted model, not yet a live one, and the test suite covers its flow and tools but not `agent.py`), which also has that flow as a step of a LangGraph graph with approvals through `interrupt` (`graph.py`, explained in [langgraph.md](../docs/langgraph.md); its test runs where LangGraph is installed), and a proof a model writes under a contract it can only read (`rattle-prover`, a draft: its limits are tested with the real tools, but it has not been run against Rattle). The test suite fails if one does not check with no errors or warnings, or one of its tests fails. | Shipped 1.0.0; `checkout` Shipped 1.6.7; `refund-batch` Shipped 1.6.9; `rattle-prover` (draft) Shipped 1.8.2; `deep-agent` Shipped 1.8.3 |
+| R-TRY-1 | An example gallery in `examples/*/`: complete projects, each with a README and `test` declarations, one with an eval that runs offline (`pr-review`; Shipped 1.8.4), covering parallel work, scoped capabilities, approvals, reviews, thread memory and state, documents and event waits, a payment taken through a provider's webhook (`checkout`), a batch settled in parallel whose worst case grows with its input (`refund-batch`), a LangChain Deep Agent that can refund only through a flow served by `gmd mcp` (`deep-agent`; run with Deep Agents and a scripted model, not yet a live one, and the test suite covers its flow and tools but not `agent.py`), which also has that flow as a step of a LangGraph graph with approvals through `interrupt` (`graph.py`, explained in [langgraph.md](../docs/langgraph.md); its test runs where LangGraph is installed), and a proof a model writes under a contract it can only read (`rattle-prover`, a draft: its limits are tested with the real tools, but it has not been run against Rattle). The test suite fails if one does not check with no errors or warnings, or one of its tests fails. | Shipped 1.0.0; `checkout` Shipped 1.6.7; `refund-batch` Shipped 1.6.9; `rattle-prover` (draft) Shipped 1.8.2; `deep-agent` Shipped 1.8.3 |
 | R-TRY-2 | A browser playground (`playground/`), published to GitHub Pages from `main`, runs the engine built from the same commit in Pyodide: check with clickable diagnostics, the worst case `gmd estimate` prints (its dollar total first), `test` declarations, and runs with a mock script, where approvals are approved and a run waiting for an answer, an event or time can be continued. Runs of unchanged files share an in-memory journal and one thread. Tools do not run in the browser. A first visit is guided: each example has a one-line description and opens with its actions (run it, where it can run; estimate it; break it, which makes a mistake chosen for the example or else misspells the first agent call in a flow, so the checker reports it; test it) and a reset, each result suggests the next step, and `#slug` in the URL opens an example directly; without one it opens the refund batch. A shared link carries the pitch, a description and a picture. Every example offered can be run (with a `mock.json`) or says why not (a flow that calls a tool itself), and has `test` declarations; runs and `par for` work without threads, as Pyodide has none. | Shipped 1.0.0; guided start and example links Shipped 1.6.2; estimates, the refund batch first and link previews Shipped 1.8.2 |
 | R-TRY-3 | The README shows animated recordings of `gmd check`, `estimate`, `test`, `run` and `resume` on the refund-batch example (R-TRY-1), made from real output by `docs/demo/record.py`: one catches two mistakes and proves the worst case before a run, the other waits for a person and resumes without paying twice. The README is short and makes one pitch, what an agent can spend and touch before it runs: the pitch and the playground link, the recording of the checks, the one-minute start (a terminal, then the Claude Code plugin's recording, R-TRY-6), the recording of the approval and resume, what you get, and when to use something else, with a comparison matrix drawn from [comparison.md](../docs/comparison.md) by `docs/comparison/matrix.py` (a test fails if the image is stale or its check date differs from the page's). Reference material lives in `docs/`: every feature in [features.md](../docs/features.md), and commands, tests, evals and editor support in [cli.md](../docs/cli.md). | Shipped 1.0.0; README order Shipped 1.6.2; refund-batch recordings and comparison matrix Shipped 1.6.9; the short README Shipped 1.8.2; the comparison for people whose AI writes the workflow Shipped 1.8.3 |
 | R-TRY-4 | [generate.md](../docs/generate.md) shows `gmd generate` (R-CLI-13) in an animated recording, made from real output with scripted model answers by `python docs/demo/record.py generate` from the spec and script in `docs/demo/generate/`: the plan, the written files, then `check`, `test` and `run` on the result. | Shipped 1.2.0; the recording moved to generate.md Shipped 1.8.2 |
@@ -425,6 +428,8 @@ design sketch have a `P-n` ID, which is retired (never reused) when the item mov
 | P-13 Earning guarantees: a flow maturity score, quests and challenges | Proposed | See the sketch below. No language or journal change. |
 | P-14 Worst case as a function of input size | Step 1 Shipped 1.6.9; step 2 Shipped 1.7.1 | Step 1 (the symbolic estimate) is R-BUD-6. Step 2 (budgets that scale with the input) is R-BUD-7. See the sketch below. No journal change. |
 | ~~P-15~~ Partial results from `on_exceed` | Shipped 1.8.0 | Retired; moved to §5 (R-LANG-40, R-CHK-26); see the decisions below. No journal change. |
+| ~~P-16~~ Evals you can gate on | Shipped 1.8.4 | Retired; moved to §5 (R-CLI-18 to R-CLI-20); see the decisions below. No language or journal format change. |
+| An eval for `examples/pr-review` | Cases and scorers Shipped 1.8.4; baseline Proposed | Ten cases, two scorers and a mock model are in R-TRY-1. A baseline saved from a real model is left; with it the example earns P-13's "Evaluated" rung. |
 
 ### Proposal sketches
 
@@ -569,6 +574,36 @@ as they are), and `O(...)` in budgets: it hides the constants, and the constants
 3. ~~Does step 2 need a new language version, or is a budget that uses `len` an addition within language 1?~~
    An addition within language 1: every program that checked before means the same thing.
 4. Do text inputs need a size variable too (`len(message)` in tokens), or is the fixed assumption good enough?
+
+### Decisions taken for P-16 (retired; now R-CLI-18 to R-CLI-20)
+
+P-16 came from a review of the project's quality tools on 2026-12-25. `gmd eval` could not be relied on as a gate: a
+flow that asks a person could not be evaluated unattended, one scorer's fall could hide behind another's rise, and a
+baseline knew a case only by its line number.
+
+- **A case is its id, or else its content**, never its place. The same id keeps a case that was edited, marked as
+  changed; a case given an id for the first time still finds its baseline by content.
+- **Only what both evals have is compared**, and the rest is listed, so deleting a hard case is seen though it does not
+  fail the gate. With nothing in common the eval is refused rather than passed.
+- **The gate per scorer is opt-in** (`--max-drop`): gating each scorer by default would fail builds that pass today.
+- **The tolerance is a number the team chooses**: a few repeats estimate the noise too poorly to decide a build. The
+  spread is printed beside each change to help choose it.
+- **A scripted approval must not cause a real effect.** An eval used to stop at an approval, so nothing after it ran.
+  Tools are therefore answered or refused, as E093 asks of tests, checked for every case before anything runs and
+  again at the one place every tool call passes. There is no `--yes`.
+- **`--real` takes only `idempotent` tools**, since an eval repeats calls by design. This is the strict choice; it can be
+  loosened later.
+- **No `edited(...)`**: the scorer would score the text the case's author wrote, not the model's.
+- **Agents are not answered in a case**: the model is what an eval measures, and `--mock` scripts one.
+- **Answers that can be checked early are**: decisions and tools' answers before anything runs, `human.ask` and an
+  event's value when the call happens, since their types depend on it. A misfit is the case's fault, so no `try`
+  catches it.
+- **An eval's runs are not the flow in use**: they get the trigger `eval`, are left out of `gmd runs --summary` (and so
+  of P-13's "Proven in use"), and cannot be resumed, since a resume would call the real tools. Earlier evals were
+  recorded as `cli` and still count.
+- **Scorers are not scripted**: they run after the flow, as they always did.
+- **Left out**: turning production runs into cases (it needs a person to check them for private data), weights per
+  scorer, statistical tests, and scripted tool failures.
 
 ### Decisions taken for P-15 (retired; now R-LANG-40, R-CHK-26)
 
@@ -757,7 +792,7 @@ Taken while building:
 - **Scores are named by their scorer**: each `--score FLOW` is one named score, so a case's scores are
   `{"exact": 1.0, "tone": 0.5}`. A scorer returning a record of several scores was the alternative, but it would
   need a new rule for which fields are scores; several flows need none, and a judge agent can still be shared.
-- **One number to gate on**: the overall mean, the mean of each run's mean over the scorers, is what
+- **One number to gate on** (since R-CLI-19, `--max-drop` gates on each scorer too): the overall mean, the mean of each run's mean over the scorers, is what
   `--baseline` exits 1 on, as before. Weights per scorer were left out: repeating a scorer is refused, and
   `means` is there for a caller who wants its own rule.
 - **Variance as a spread per case**: with `--repeat N`, each case's score is its mean over the runs, and its
@@ -874,7 +909,7 @@ Taken while building:
   priced like the flow's. A case that does not finish scores 0.0 and counts as a failure, so the mean never
   hides failures; a run that stops to wait is cancelled. Before starting, the estimate of the flow plus the
   scorer, times the cases, must fit `--budget`, and without prices a budget refuses rather than guesses.
-  Baselines compare per case by its line in the cases file; `--baseline` exits 1 when the mean drops, for CI.
+  Baselines compared per case by its line in the cases file (since R-CLI-18, by its id or content); `--baseline` exits 1 when the mean drops, for CI.
 - **No journal or HTTP change**: tests write nothing; evals journal their runs like any other.
 
 ### Decisions taken for P-9 (retired; now R-LANG-26, R-CHK-17, R-RUN-13, R-CLI-6, R-SRV-12, R-PY-7)
@@ -1261,3 +1296,10 @@ Taken while building:
 | 2026-12-22 | Added LangGraph to the `deep-agent` example (R-TRY-1) and `docs/langgraph.md`, Built: the run is started in one step and the person asked in the next, because LangGraph reruns a step from its top after an interrupt; one step would start a second run. No engine change needed. |
 | 2026-12-22 | Fixed R-LANG-22: a flow's own `Text` parameters skipped their limits at every entry point (Python API, `gmd run`, HTTP API, evals); they are now refused before the run starts, as the requirement says. |
 | 2026-12-22 | Released 1.8.3: the new part of R-TRY-3 and the `deep-agent` example in R-TRY-1 marked Shipped 1.8.3, with the R-LANG-22 fix; current release updated. |
+| 2026-12-25 | Added the P-16 sketch (evals you can gate on: cases matched by identity instead of line, a gate per scorer with a tolerance, scripted answers for people, events and tools) to §9 as Proposed. Four open questions. |
+| 2026-12-25 | Built step 1 of P-16 (eval cases matched with a baseline by id or content, not by line): R-CLI-18 added as Built. |
+| 2026-12-25 | Built step 2 of P-16 (`gmd eval --max-drop`, a gate per scorer with a tolerance): R-CLI-19 added as Built. It stays opt-in; open question 1 is left open. |
+| 2026-12-25 | Built step 3 of P-16 (scripted answers in evals, `--real`): R-CLI-20 added as Built, R-CLI-15 leaves out evals, the §9 row retired with the decisions taken. An eval for `pr-review` stays Proposed. |
+| 2026-12-25 | Changed R-TRY-1: the `pr-review` example has an eval (ten cases, two scorers, a mock model), Built. A baseline from a real model stays Proposed. |
+| 2026-12-25 | Fixed R-PY-8: `Project.eval` with `file=` finds a flow that file imports, as `gmd eval` does. |
+| 2026-12-25 | Released 1.8.4: R-CLI-18 to R-CLI-20 (P-16, evals you can gate on), the change to R-CLI-15 and the `pr-review` eval in R-TRY-1 marked Shipped 1.8.4, with the R-PY-8 fix; current release updated. |

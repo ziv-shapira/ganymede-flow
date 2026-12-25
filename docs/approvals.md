@@ -132,4 +132,5 @@ digest                14    14      0      0%       0    $0.1180     $1.6520    
 stopped with an error) and `waiting` (suspended). Cost, tokens and time are **averaged over the runs that
 ended**, since a run still waiting has not spent its worst case yet; time is the time spent in steps and leaves
 out the time a run waited for a person, an event or the clock. A flow shows no cost when `ganymede.toml` has no
-prices for its models (the cost of a model call is never guessed) or when it made no model calls.
+prices for its models (the cost of a model call is never guessed) or when it made no model calls. Runs started
+by `gmd eval` are left out.

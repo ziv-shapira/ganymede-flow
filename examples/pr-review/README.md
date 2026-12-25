@@ -31,10 +31,39 @@ gmd run src/review.gmd review main
 
 The run stops to show you the draft comment. Approve it, edit it, or reject it with a note at the prompt.
 
+## Measure it
+
+`evals/` holds ten small changes with the right answer beside each: seven with a planted problem (an SQL injection, a
+page that is skipped, cents taken for dollars, ...) and three that are fine and should be approved. Two scorers read
+the final comment: `verdict` checks that it asks for changes only when it should, and `names_problem` that it says what
+is wrong.
+
+Try it with a scripted model first, from this folder. It needs no API key and no git, and scores 1.000:
+
+```sh
+gmd eval evals/score.gmd review --cases evals/cases.jsonl --score verdict --score names_problem --mock evals/mock.json
+```
+
+This needs ganymede-flow 1.8.4 or newer. **Older versions ignore the cases' `"$answers"`** and run the real tools on
+the folder you are in.
+
+Leave out `--mock` to measure a real model, which costs money: the first line printed gives the worst case, and
+`--budget '$5'` refuses to start if that is more. Save a baseline with `--out`, then compare a new prompt or model with
+it using `--baseline` and `--max-drop` (see [Testing and evals](../../docs/cli.md#testing-and-evals)).
+
+Every case scripts what `git`, the files and the maintainer answer, so nothing outside the model is touched. In
+`sent-back-once` the maintainer rejects the first draft, and the rewrite has to follow the note.
+
+`names_problem` looks for words, not meaning: a good comment in unexpected words scores 0, so read a case before you
+blame the model.
+
 ## Files
 
 | File | What it is |
 |---|---|
 | `src/review.gmd` | the types, tools, agents, flow and tests |
+| `evals/score.gmd` | the two scorers |
+| `evals/cases.jsonl` | the ten cases, one per line |
+| `evals/mock.json` | a scripted model that gets every case right |
 | `tools/repo.py` | the tools: `git diff` and reading a file |
 | `ganymede.toml` | project settings |

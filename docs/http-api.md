@@ -259,7 +259,8 @@ The body of `POST /runs`, `approve`, `resume`, hooks, and the top of `GET /runs/
 - `status` is one of `queued`, `running`, `suspended`, `done`, `failed`, `error`, `interrupted`, `cancelled`.
   `done`, `failed` and `cancelled` are final; `error` and `interrupted` can be resumed; `suspended` waits for
   what `awaiting` says.
-- `trigger` says what started it: `api`, `hook:<name>`, `schedule:<name>`, `cli`, or `recovery`.
+- `trigger` says what started it: `api`, `hook:<name>`, `schedule:<name>`, `cli`, `recovery`, or `eval` (a run of
+  `gmd eval`, which cannot be resumed).
 - `file` is the absolute path of the `.gmd` file on the server.
 - `result` is the flow's return value once `done`. `error` explains a run that stopped without one.
 - `thread` is the [thread](#threads) the run was started in, or `null`.

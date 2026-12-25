@@ -30,8 +30,9 @@ from contextlib import ExitStack, contextmanager
 from typing import Any, Optional
 
 from .effects import NO_EDIT, NO_EVENT, Effects, LiveEffects, NoOneThere, declined_message, review_verdict
-from .errors import (AmbiguousEffect, BudgetExceeded, Cancelled, FlowFail, LeaseLost, RecordedFailure,
+from .errors import (AmbiguousEffect, BudgetExceeded, Cancelled, FlowFail, LeaseLost, MockError, RecordedFailure,
                      ReplayMismatch, RuntimeFlowError, StateMismatch, Suspended, failure_of)
+from .evalscript import MISSING, SOURCE
 from .journal import LIVE, digest, loads
 from .journal_store import JournalStore
 from .trace import Tracer
@@ -270,6 +271,14 @@ class JournaledEffects(Effects):
     def _finish_wait(self, p: dict, out: dict) -> None:
         self.j.record(self.run_id, p["step"], p["kind"], p["name"], self._flow(), p["hash"], p["input"], out)
 
+    def _scripted(self, what: str, check, raw: Any) -> Any:
+        """An eval case's answer as the call's type has it. One that does not fit is the case's fault, not the
+        flow's, so no `try` catches it."""
+        try:
+            return check.check(raw)
+        except ValidationError as e:
+            raise MockError(f"the case's answer for `{what}` does not fit: {e}") from None
+
     def human_ask(self, question: str, answer) -> Any:
         """A person's answer, checked against its type: replayed, given to resume (`answer`), asked at the console,
         or waited for. The step's input keeps the type, so an answer can be checked before the run continues."""
@@ -279,6 +288,12 @@ class JournaledEffects(Effects):
             self._replay(p, shown=out["value"])
             return answer.check(out["value"])
         row, inner = p["row"], self.inner
+        scripted = inner.script.ask(question) if inner.script is not None else MISSING
+        if scripted is not MISSING:
+            value = self._scripted("human.ask", answer, scripted)
+            self._finish_wait(p, {"value": scripted, "source": SOURCE})
+            self.tracer.note(f"human.ask → {short(scripted, 60)} · {SOURCE}")
+            return value
         if row is not None and row["status"] == "pending" and self.answer is not NO_EDIT \
                 and p["step"] == self.answer_step:
             raw, source = self.answer, self.decision_source
@@ -317,6 +332,15 @@ class JournaledEffects(Effects):
             out = loads(p["row"]["output"])
             self._replay(p, shown="received" if out.get("received") else "timed out")
             return payload.check(out["value"]) if out.get("received") else NO_EVENT
+        script = self.inner.script
+        scripted = script.event(name) if script is not None else MISSING
+        if scripted is not MISSING:
+            received, raw = scripted
+            value = self._scripted("event.wait", payload, raw) if received else NO_EVENT
+            self._finish_wait(p, {"received": True, "value": raw, "source": SOURCE} if received else
+                              {"timed_out": True, "until": _now(), "source": SOURCE})
+            self.tracer.note(f"event `{name}` {'received' if received else 'timed out'} · {SOURCE}")
+            return value
         until = self._until(p, seconds)
         found, raw = self.j.take_event(self.run_id, name, p["step"])
         if found:
@@ -341,7 +365,7 @@ class JournaledEffects(Effects):
         if p["done"]:
             self._replay(p, shown="slept")
             return
-        until = self._until(p, seconds)
+        until = self._until(p, seconds) if self.inner.script is None else _now()    # no time in a scripted case
         if _now() >= until:
             self._finish_wait(p, {"until": until})
             self.tracer.note("time.sleep → done")
@@ -418,7 +442,10 @@ class JournaledEffects(Effects):
 
         inner, row = self.inner, p["row"]
         reason, edited = None, NO_EDIT
-        if inner.auto_yes:
+        scripted = inner.script.decide(name, value) if inner.script is not None else MISSING
+        if scripted is not MISSING:
+            (approved, reason), source = scripted, SOURCE
+        elif inner.auto_yes:
             approved, source = True, "auto (--yes)"
         elif row is not None and row["status"] == "pending" and self.decision is not None:
             approved, source = self.decision, self.decision_source

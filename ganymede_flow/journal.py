@@ -446,8 +446,8 @@ class Journal(Sealing):
     # ---------------- runs ----------------
     def create_run(self, run_id, flow, args, source, file_path, base_dirs, trigger: str = "cli",
                    language: str = "1", thread: Optional[str] = None) -> None:
-        """`trigger` records what started the run: cli, api, hook:<name>, schedule:<name>, recovery.
-        The engine version and the source's language version are recorded so a later resume can check them.
+        """`trigger` records what started the run: cli, api, hook:<name>, schedule:<name>, recovery,
+        eval. The engine version and the source's language version are recorded so a later resume can check them.
         A run in a `thread` also records how far that thread's memory went when it started (`thread_upto`): what
         it remembers from earlier runs stays the same when it is resumed, whatever other runs add meanwhile."""
         from . import __version__

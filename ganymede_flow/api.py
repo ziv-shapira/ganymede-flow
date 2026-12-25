@@ -205,7 +205,10 @@ class Project:
                                 "returns": tenv.schema(d.ret)})
         return out
 
-    def _find(self, name: str, file):
+    def _find(self, name: str, file, imported: bool = False):
+        """The file and declaration of flow `name`. With `imported`, a flow that `file` only imports is found there
+        too, so what else that file declares can be used with it."""
+        anywhere = imported and file is not None
         paths = self._paths()
         if file is not None:
             target = (self.root / file).resolve()
@@ -216,7 +219,7 @@ class Project:
         for p in paths:
             f = self._file(p)
             mine = [] if f.program is None else [d for d in f.program.decls
-                                                 if isinstance(d, N.FlowDecl) and d.name == name and f.owns(d)]
+                                                 if isinstance(d, N.FlowDecl) and d.name == name and (anywhere or f.owns(d))]
             if f.program is None or not f.ok:
                 if mine:
                     raise GanymedeCheckError.of(f)
@@ -457,24 +460,26 @@ class Project:
 
     def eval(self, flow: str, cases, *, score: Union[str, list], file: Optional[str] = None,
              budget: Union[None, float, str] = None, baseline: Union[None, str, os.PathLike] = None,
-             repeat: int = 1) -> "EvalResult":
+             repeat: int = 1, real: Union[None, str, list] = None) -> "EvalResult":
         """Run `flow` on every case and score each result with the flow `score`, or with each flow of a list of
         them (each returns Float in 0.0..1.0 and gets its parameters by name from the case, plus `result`).
         `cases` is the path of a JSONL file (one JSON object per line) or a list of dicts; each case's keys name
         the flow's parameters. `repeat` runs each case that many times, to see how much its score varies. Every
         run is journaled and uses this project's model access (mock= for a scripted one). `budget` (USD) refuses
         to start if the worst case of all the runs could cost more; `baseline` is an earlier result saved with
-        `EvalResult.save`, to compare against (`changes()`). GanymedeUsageError if the eval cannot start."""
+        `EvalResult.save`, to compare against (`changes()`). A case's `"$answers"` scripts what people, events and
+        tools answer; `real` names the idempotent tools that run for real in such cases. GanymedeUsageError if the
+        eval cannot start."""
         from .evals import EvalError
         try:
-            return self._eval(flow, cases, score, file, budget, baseline, repeat)
+            return self._eval(flow, cases, score, file, budget, baseline, repeat, real)
         except EvalError as e:
             raise GanymedeUsageError(str(e)) from None
 
-    def _eval(self, flow, cases, score, file, budget, baseline, repeat):
+    def _eval(self, flow, cases, score, file, budget, baseline, repeat, real):
         from .evals import (EvalError, check_budget, check_repeat, check_scorers, load_baseline, load_cases,
                             parse_usd, run_eval)
-        entry, decl = self._find(flow, file)
+        entry, decl = self._find(flow, file, imported=True)     # scorers may be in a file that imports the flow
         names = [score] if isinstance(score, str) else list(score) if isinstance(score, (list, tuple)) else None
         if names is None or not all(isinstance(n, str) for n in names):
             raise EvalError("score is the name of a scorer flow, or a list of them")
@@ -482,7 +487,9 @@ class Project:
         for name in names:
             scorer = entry.chk.callables.get(name)
             if not isinstance(scorer, N.FlowDecl):
-                raise EvalError(f"no flow named `{name}` in {entry.path.name} to score with")
+                raise EvalError(f"no flow named `{name}` in {entry.path.name} to score with"
+                                + ("" if file is not None else
+                                   " (if another file has the scorers and imports the flow, name it with file=)"))
             scorers.append(scorer)
         check_scorers(scorers)
         check_repeat(repeat)
@@ -500,6 +507,7 @@ class Project:
         base = tool_base_dirs(m, entry.path, self.root)
         return run_eval(self.journal, entry.chk, decl, scorers, rows, source=entry.stored, file_path=entry.path,
                         base_dirs=base, provider=self._provider_now, opts=self._opts(), repeat=repeat,
+                        real=[real] if isinstance(real, str) else real,
                         baseline=None if baseline is None else load_baseline(baseline))
 
     def _shown(self, path: Path) -> str:

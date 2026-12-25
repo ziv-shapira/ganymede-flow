@@ -21,9 +21,11 @@ def summarize_runs(journal, *, since: Optional[float] = None, flow: Optional[str
     """Per flow, over the runs started at or after `since` (a Unix time): how many runs, how they ended, and what
     the ones that ended cost. Only what the journal keeps in the clear is read (statuses, counts, times, costs),
     so it works the same with a journal key. `seconds` is the time spent in steps, which leaves out the time a run
-    waited for a person, an event or the clock."""
+    waited for a person, an event or the clock. An eval's runs are left out: they are not the flow in use."""
     flows: dict = {}
     for r in journal.list_runs(thread=thread):
+        if r["trigger"] == "eval":
+            continue
         if (since is not None and r["created"] < since) or (flow is not None and r["flow"] != flow):
             continue
         f = flows.setdefault(r["flow"], {"flow": r["flow"], "runs": 0, "done": 0, "failed": 0, "waiting": 0,
@@ -61,7 +63,7 @@ def _print_summary(rows: list, what: str) -> None:
     total = sum(f["runs"] for f in rows)
     print(f"\n{cli._plural(total, 'run')} {what}. cost, tokens and time are averaged over the runs that ended "
           f"(done or failed); time leaves out waiting for people. A flow with no cost has no prices in ganymede.toml "
-          f"or made no model calls.")
+          f"or made no model calls. Runs started by `gmd eval` are left out.")
 
 
 def _cmd_runs_summary(args, journal) -> int:

@@ -6,20 +6,30 @@ answers say). Every case is an ordinary journaled run, with the real model unles
 Float in 0.0..1.0; it gets its parameters by name from the case, plus `result` (what the flow returned). Every
 run is scored by every scorer. A run whose flow or one of whose scorers does not finish scores 0.0 with every
 scorer and counts as a failure.
+
+Against a baseline, cases are matched by what they are, not by where they stand in the file: by their `"$id"`, an
+optional key that neither the flow nor a scorer can name as a parameter, or else by their content.
+
+A case's optional `"$answers"` scripts what people, events and tools answer (see evalscript.py), so a flow that asks a
+person can be evaluated with nobody there and no real effect. Nobody is ever asked, at a terminal either.
 """
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .errors import GanymedeError
+from .evalscript import ANSWERS, Script, ScriptError, check_answers, check_real
 from .journal_store import JournalStore
 from .runner import RunOptions, cancel_run, start_run
 from .trace import Tracer
 from .typeops import TypeEnv, ValidationError
 from .values import to_jsonable
+
+
+CASE_ID = "$id"                       # a case's optional name; `$` cannot start a parameter's name
 
 
 class EvalError(GanymedeError):
@@ -46,6 +56,11 @@ class EvalCase:
     index: int                        # its line in the cases file (or its place in the list), from 1
     input: dict
     runs: list = field(default_factory=list)            # EvalRun, `repeat` of them
+
+    @property
+    def id(self) -> Optional[str]:
+        """The case's `"$id"`, if it has one."""
+        return self.input.get(CASE_ID)
 
     @property
     def status(self) -> str:
@@ -84,7 +99,7 @@ class EvalCase:
         return sum(costs) if costs else None
 
     def to_json(self) -> dict:
-        return {"index": self.index, "input": self.input, "status": self.status, "score": self.score,
+        return {"index": self.index, "id": self.id, "input": self.input, "status": self.status, "score": self.score,
                 "scores": self.scores, "spread": self.spread, "result": self.result, "message": self.message,
                 "run_id": self.run_id, "cost_usd": self.cost_usd, "runs": [asdict(r) for r in self.runs]}
 
@@ -101,13 +116,49 @@ def _stdev(xs: list) -> float:
     return (sum((x - m) ** 2 for x in xs) / len(xs)) ** 0.5
 
 
+def _content(case: dict) -> str:
+    """What a case holds besides its id, as text that is the same whatever the order of its keys."""
+    return json.dumps({k: v for k, v in case.items() if k != CASE_ID}, sort_keys=True, default=str)
+
+
+def match_cases(before: list, now: list) -> dict:
+    """Which case of a baseline each case of this eval is: {index now: index before}. `before` and `now` are
+    (index, case) pairs. The same id makes two cases the same, whatever their content; the cases left over pair up
+    by content, identical ones in order (so giving a case an id does not lose its baseline)."""
+    ids = {case[CASE_ID]: i for i, case in before if case.get(CASE_ID) is not None}
+    pairs = {i: ids[case[CASE_ID]] for i, case in now if case.get(CASE_ID) in ids}
+    used = set(pairs.values())
+    left: dict = {}
+    for i, case in before:
+        if i not in used:
+            left.setdefault(_content(case), []).append(i)
+    for i, case in now:
+        if i not in pairs and left.get(_content(case)):
+            pairs[i] = left[_content(case)].pop(0)
+    return pairs
+
+
+@dataclass
+class EvalComparison:
+    """An eval against its baseline, over the cases and scorers that both have."""
+    before: float                     # the baseline's mean
+    after: float                      # this eval's mean
+    means: dict                       # scorer -> (before, after); empty for a baseline without scores per scorer
+    cases: list                       # (EvalCase, score before, score after), in the order of this eval's cases
+    changed: list                     # the EvalCases whose id is in the baseline with other content
+    added: list                       # the EvalCases the baseline does not have
+    removed: list                     # the baseline's cases this eval does not have, as {"index", "id", "input"}
+    added_scorers: list
+    removed_scorers: list
+
+
 @dataclass
 class EvalResult:
     flow: str
     scorers: list                     # the scorer flows' names, in the order given
     repeat: int = 1                   # runs per case
     cases: list = field(default_factory=list)          # EvalCase, in the order of the cases
-    baseline: Optional[dict] = None   # {"mean", "means": {scorer: mean}, "scores": {index: score}} compared against
+    baseline: Optional[dict] = None   # what `load_baseline` gives, compared against
 
     @property
     def mean(self) -> float:
@@ -134,13 +185,52 @@ class EvalResult:
         costs = [c.cost_usd for c in self.cases if c.cost_usd is not None]
         return sum(costs) if costs else None
 
+    @property
+    def comparison(self) -> Optional[EvalComparison]:
+        """This eval against its baseline, or None without one."""
+        if not self.baseline:
+            return None
+        old = {c["index"]: c for c in self.baseline["cases"]}
+        pairs = match_cases([(i, c["input"]) for i, c in old.items()], [(c.index, c.input) for c in self.cases])
+        known = list(self.baseline["means"])              # empty: saved before evals had scores per scorer
+        shared = [s for s in self.scorers if s in known]
+        same = not known or set(known) == set(self.scorers)
+
+        def score(whole: float, scores: dict) -> float:
+            return whole if same else _mean([scores[s] for s in shared])
+
+        both = [(c, old[pairs[c.index]]) for c in self.cases if c.index in pairs]
+        cases = [(c, score(o["score"], o["scores"]), score(c.score, c.scores)) for c, o in both]
+        matched = set(pairs.values())
+        return EvalComparison(
+            before=_mean([b for _, b, _ in cases]), after=_mean([a for _, _, a in cases]),
+            means={s: (_mean([o["scores"][s] for _, o in both]), _mean([c.scores[s] for c, _ in both]))
+                   for s in shared},
+            cases=cases, changed=[c for c, o in both if _content(c.input) != _content(o["input"])],
+            added=[c for c in self.cases if c.index not in pairs],
+            removed=[{k: o[k] for k in ("index", "id", "input")} for i, o in old.items() if i not in matched],
+            added_scorers=[s for s in self.scorers if known and s not in known],
+            removed_scorers=[s for s in known if s not in self.scorers])
+
     def changes(self) -> list:
         """Cases whose score differs from the baseline's for the same case: (index, before, after)."""
-        if not self.baseline:
-            return []
-        before = self.baseline["scores"]
-        return [(c.index, before[c.index], c.score) for c in self.cases
-                if c.index in before and abs(before[c.index] - c.score) > 1e-9]
+        cmp = self.comparison
+        return [(c.index, b, a) for c, b, a in cmp.cases if abs(b - a) > 1e-9] if cmp else []
+
+    def regressions(self, max_drop: float = 0.0) -> list:
+        """What dropped by more than `max_drop` since the baseline: (scorer, before, after) for each such scorer,
+        after (None, before, after) if the overall mean did. GanymedeUsageError without a baseline, so that a gate
+        cannot pass for want of one."""
+        from .api import GanymedeUsageError
+        try:
+            max_drop = check_max_drop(max_drop)
+        except EvalError as e:
+            raise GanymedeUsageError(str(e)) from None
+        cmp = self.comparison
+        if cmp is None:
+            raise GanymedeUsageError("this eval has no baseline to have dropped from (give eval() a baseline=)")
+        return [(s, b, a) for s, (b, a) in ((None, (cmp.before, cmp.after)), *cmp.means.items())
+                if b - a > max_drop + 1e-9]
 
     def to_json(self) -> dict:
         return {"flow": self.flow, "scorers": self.scorers, "repeat": self.repeat, "mean": self.mean,
@@ -152,11 +242,16 @@ class EvalResult:
 
 
 def load_baseline(path) -> dict:
-    """An earlier eval's saved results (`--out`), as {"mean", "means": {scorer: mean}, "scores": {index: score}}."""
+    """An earlier eval's saved results (`--out`), as {"mean", "means": {scorer: mean}, "cases": [{"index", "id",
+    "input", "score", "scores": {scorer: score}}]}. An eval saved before there were several scorers has no `means`
+    and no `scores`."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        return {"mean": float(data["mean"]), "means": {str(k): float(v) for k, v in data.get("means", {}).items()},
-                "scores": {int(c["index"]): float(c["score"]) for c in data["cases"]}}
+        means = {str(k): float(v) for k, v in data.get("means", {}).items()}
+        cases = [{"index": int(c["index"]), "id": dict(c["input"]).get(CASE_ID), "input": dict(c["input"]),
+                  "score": float(c["score"]), "scores": {s: float(c["scores"][s]) for s in means}}
+                 for c in data["cases"]]
+        return {"mean": float(data["mean"]), "means": means, "cases": cases}
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         raise EvalError(f"cannot read the baseline {path}: {e}") from None
 
@@ -184,19 +279,57 @@ def load_cases(path) -> list:
 
 
 def check_eval(chk, flow, scorers: list, cases: list) -> None:
-    """Refuse, before anything runs, a scorer that is not a flow returning Float, or a case that leaves out one
-    of the flow's or a scorer's parameters."""
+    """Refuse, before anything runs, a scorer that is not a flow returning Float, a case that leaves out one of the
+    flow's or a scorer's parameters, or a case id that is not text or that two cases share."""
     types = TypeEnv(chk.types)
     for scorer in scorers:
         if types.base_name(scorer.ret) != "Float":
             raise EvalError(f"the scorer `{scorer.name}` must return Float (a score in 0.0..1.0)")
+    ids: dict = {}
     for n, case in cases:
+        if CASE_ID in case:
+            i = case[CASE_ID]
+            if not isinstance(i, str) or not i.strip():
+                raise EvalError(f'the "{CASE_ID}" of the case on line {n} must be text that is not empty, not {i!r}')
+            if i in ids:
+                raise EvalError(f'the cases on lines {ids[i]} and {n} have the same "{CASE_ID}": {i}')
+            ids[i] = n
         for who, names in ((f"flow `{flow.name}`", [p.name for p in flow.params]),
                            *((f"scorer `{s.name}`", [p.name for p in s.params if p.name != "result"])
                              for s in scorers)):
             missing = [x for x in names if x not in case]
             if missing:
                 raise EvalError(f"case on line {n} has no {', '.join(missing)} (needed by {who})")
+
+
+def check_scripts(chk, flow, cases: list, real: list) -> None:
+    """Refuse, before anything runs, scripted answers that do not fit the flow, or that leave a tool it may call
+    without an answer; and tools to run for real that are not idempotent, or that no case has answers beside."""
+    try:
+        check_real(chk, real)
+    except ScriptError as e:
+        raise EvalError(str(e)) from None
+    if real and not any(ANSWERS in case for _, case in cases):
+        raise EvalError(f'tools are named to run for real, but no case has "{ANSWERS}": without it every tool runs '
+                        f'for real already')
+    for n, case in cases:
+        if ANSWERS in case:
+            try:
+                check_answers(chk, flow, case[ANSWERS], real)
+            except ScriptError as e:
+                raise EvalError(f"case on line {n}: {e}") from None
+
+
+def check_baseline(baseline: Optional[dict], scorers: list, cases: list) -> None:
+    """Refuse, before anything runs, a baseline that shares no scorer or no case with this eval."""
+    if baseline is None:
+        return
+    if baseline["means"] and not any(s.name in baseline["means"] for s in scorers):
+        raise EvalError(f"nothing to compare: the baseline was scored by {', '.join(baseline['means'])}, not by "
+                        f"{', '.join(s.name for s in scorers)}")
+    if not match_cases([(c["index"], c["input"]) for c in baseline["cases"]], cases):
+        raise EvalError("nothing to compare: none of the cases is in the baseline (cases are the same if they have "
+                        f'the same "{CASE_ID}" or the same content)')
 
 
 def check_scorers(scorers: list) -> None:
@@ -212,6 +345,12 @@ def check_repeat(repeat) -> int:
     if isinstance(repeat, bool) or not isinstance(repeat, int) or not 1 <= repeat <= 100:
         raise EvalError(f"repeat is how many times to run each case, from 1 to 100, not {repeat!r}")
     return repeat
+
+
+def check_max_drop(max_drop) -> float:
+    if isinstance(max_drop, bool) or not isinstance(max_drop, (int, float)) or not 0.0 <= max_drop <= 1.0:
+        raise EvalError(f"the largest drop allowed is a number from 0.0 to 1.0, as scores are, not {max_drop!r}")
+    return float(max_drop)
 
 
 def check_budget(estimator, flow, scorers: list, n: int, budget_usd: Optional[float], repeat: int = 1) \
@@ -250,27 +389,36 @@ def _bind(chk, decl, values: dict) -> dict:
 
 def run_eval(journal: JournalStore, chk, flow, scorers: list, cases: list, *, source: str, file_path, base_dirs,
              provider: Callable[[], Any], opts: RunOptions, baseline: Optional[dict] = None, repeat: int = 1,
-             on_case: Optional[Callable] = None) -> EvalResult:
+             on_case: Optional[Callable] = None, real: Optional[list] = None) -> EvalResult:
     """Run `flow` `repeat` times on every case and score each run with every scorer (all checked flows of
     `chk`). `provider()` gives the model access for one run. A run that stops to wait (for a person, an event or
-    time) is cancelled: an eval does not wait. `on_case(case)` is called after each case."""
+    time) is cancelled: an eval does not wait, and asks nobody. `real` names the idempotent tools that run for real
+    in the cases with `"$answers"`. `on_case(case)` is called after each case."""
+    real = list(real or [])
     check_scorers(scorers)
     check_repeat(repeat)
     check_eval(chk, flow, scorers, cases)
+    check_scripts(chk, flow, cases, real)
+    check_baseline(baseline, scorers, cases)
+    opts = replace(opts, trigger="eval", interactive=False, auto_yes=False)
     out = EvalResult(flow.name, [s.name for s in scorers], repeat, baseline=baseline)
 
-    def one(decl, args) -> tuple:
+    def one(decl, args, script=None) -> tuple:
         tracer = Tracer(enabled=False)
-        o = start_run(journal, chk, decl, args, source, file_path, base_dirs, provider(), tracer, opts)
+        o = start_run(journal, chk, decl, args, source, file_path, base_dirs, provider(), tracer,
+                      replace(opts, script=script))
         if o.status == "suspended":
+            names = sorted({f"`{s['name']}`" for s in journal.pending_steps(o.run_id)})
             cancel_run(journal, o.run_id)
-            o.message = f"it stopped to wait ({o.kind or 'approval'}); an eval does not wait, so it was cancelled"
+            o.message = f"it stopped to wait at {', '.join(names)}; an eval does not wait, so it was cancelled " \
+                        f'(a case can answer it in "{ANSWERS}")'
         return o, None if tracer.cost_micro is None else tracer.cost_micro / 1_000_000
 
     def scored(case: dict) -> EvalRun:
         r = EvalRun(scores={s.name: 0.0 for s in scorers})
         try:
-            o, r.cost_usd = one(flow, _bind(chk, flow, case))
+            script = Script(case[ANSWERS], real) if ANSWERS in case else None     # a new one for every run
+            o, r.cost_usd = one(flow, _bind(chk, flow, case), script)
             r.run_id = o.run_id
             if o.status != "done":
                 r.status, r.message = "failed", f"the flow {o.status}: {o.message.partition(chr(10))[0]}"
