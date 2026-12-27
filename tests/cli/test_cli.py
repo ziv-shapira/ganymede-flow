@@ -3,6 +3,7 @@
 The parse step is patched with a prebuilt AST, so this tests the commands, journal path and exit
 codes (not the grammar; test_parser.py covers that and needs `pip install lark`).
 """
+import argparse
 import contextlib
 import io
 import json
@@ -26,6 +27,15 @@ def call_main(*argv):
     return code, out.getvalue(), err.getvalue()
 
 
+def test_suggested_commands_repeat_the_options_a_resume_needs():
+    def again(**options):
+        return cli._same_options(argparse.Namespace(**options))
+    assert again(mock=None, journal=None) == "" == again()
+    assert again(mock="mock.json", journal=None) == " --mock mock.json"
+    assert again(mock="my mocks/m.json", journal="j.db") == ' --mock "my mocks/m.json" --journal j.db'
+    assert again(mock=None, journal="postgresql://me:secret@db/runs") == ""     # never print a password
+
+
 def test_run_suspends_then_resume_completes():
     decls, script = approval_flow("high")
     original_parse = cli.parse
@@ -40,6 +50,7 @@ def test_run_suspends_then_resume_completes():
             code, out, err = call_main("run", src, "build", "t", *common)
             assert code == 10 and out == ""
             assert "suspended" in err and "--approve" in err
+            assert f"--approve --mock {mock} --journal {journal} " in err       # works as printed, with no API key
             run_id = re.search(r"run_[0-9a-f]{8}", err).group(0)
 
             code, out, _ = call_main("runs", "--journal", journal)

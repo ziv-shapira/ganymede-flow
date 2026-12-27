@@ -13,6 +13,18 @@ To release, replace `unreleased` with the date (`## 0.8.2 - 2026-12-15`), then f
 [CONTRIBUTING.md](CONTRIBUTING.md). Right after a release, bump every version to the next one and add a new
 `unreleased` section here, so builds of `main` (`X.Y.Z.devN`) sort after the release that just went out.
 
+## 1.8.5 - 2026-12-27
+
+Still language version 1 and journal format 5. The Python and HTTP APIs are unchanged.
+
+- **The command a waiting run suggests now works as printed.** After `gmd run --mock mock.json` stopped for a person, the
+  suggested `gmd resume RUN --approve` left out `--mock` and failed without an API key. The commands suggested by
+  `gmd run`, `gmd resume` and `gmd signal` now repeat the `--mock` and `--journal` you used. A journal URL is left out,
+  because it may hold a password.
+- **How to set your API key in PowerShell.** `gmd doctor` and the README of a new project covered only `export` and
+  Windows cmd, and neither works in PowerShell.
+- **The README starts with describing what you want** to Claude Code, and the command line comes second.
+
 ## 1.8.4 - 2026-12-25
 
 Still language version 1 and journal format 5. The HTTP API is unchanged, except that a run's `trigger` can

@@ -95,7 +95,8 @@ def cmd_run(args) -> int:
     base_dirs = tool_base_dirs(manifest, path, manifest.root if manifest else Path.cwd())
     opts = cli._run_options(args, manifest, path.resolve().parent, thread=args.thread)
     outcome = start_run(journal, chk, flow, values, unit.stored, path, base_dirs, provider, tracer, opts)
-    return cli._report(outcome, tracer, journaled=not args.no_journal, streamed=args.stream)
+    return cli._report(outcome, tracer, journaled=not args.no_journal, streamed=args.stream,
+                       again=cli._same_options(args))
 
 
 def cmd_resume(args) -> int:
@@ -144,4 +145,4 @@ def cmd_resume(args) -> int:
         raise SystemExit(f"{what} refused, the run is still waiting: {e}")
     except RunBusy as e:
         raise SystemExit(f"not resumed: {e}")
-    return cli._report(outcome, tracer, journaled=True, streamed=args.stream)
+    return cli._report(outcome, tracer, journaled=True, streamed=args.stream, again=cli._same_options(args))

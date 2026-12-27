@@ -51,7 +51,7 @@ def cmd_signal(args) -> int:
     except RunBusy as e:                            # the event is kept: whoever works on the run takes it
         print(f"event `{args.event}` kept for run {args.run_id}; {e}", file=sys.stderr)
         return 0
-    return cli._report(outcome, tracer, journaled=True)
+    return cli._report(outcome, tracer, journaled=True, again=cli._same_options(args))
 
 
 def cmd_cancel(args) -> int:

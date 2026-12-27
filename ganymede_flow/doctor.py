@@ -63,7 +63,8 @@ def check_api_key(env) -> Check:
     if (env.get("ANTHROPIC_API_KEY") or "").strip():
         return Check(OK, "ANTHROPIC_API_KEY is set")
     return Check(WARN, "ANTHROPIC_API_KEY is not set: only --mock runs will work",
-                 "set it, e.g.  export ANTHROPIC_API_KEY=...   (Windows cmd: set ANTHROPIC_API_KEY=...)")
+                 "set it, e.g.  export ANTHROPIC_API_KEY=...   "
+                 '(PowerShell: $env:ANTHROPIC_API_KEY = "...";  Windows cmd: set ANTHROPIC_API_KEY=...)')
 
 
 def check_providers(manifest: Optional[Manifest], env) -> list:

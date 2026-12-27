@@ -149,7 +149,19 @@ def _provider(args, manifest=None):
     return provider
 
 
-def _report(outcome, tracer, journaled: bool, streamed: bool = False) -> int:
+def _same_options(args) -> str:
+    """The options that continuing this run needs again, as typed: without them `resume` would call a real model, or
+    look in another journal. A journal URL is left out, since it may hold a password."""
+    out = ""
+    for name in ("mock", "journal"):
+        value = getattr(args, name, None)
+        if value and "://" not in value:
+            out += f' --{name} "{value}"' if any(c.isspace() for c in value) else f" --{name} {value}"
+    return out
+
+
+def _report(outcome, tracer, journaled: bool, streamed: bool = False, again: str = "") -> int:
+    """Print how a run ended; `again` is `_same_options`, for the commands it suggests."""
     o, p = outcome, _prog()
     telemetry.flush()                               # traces still being sent, before this process ends
     if o.status == "suspended" and not journaled:
@@ -177,18 +189,18 @@ def _report(outcome, tracer, journaled: bool, streamed: bool = False) -> int:
         elif o.kind in ("approval", "review", None):
             print(f"  asking about: {short(o.value, 100)}", file=sys.stderr)
         if o.kind == "input":
-            print(f"  answer with:  {p} resume {o.run_id} --answer VALUE    (the text itself for Text, else JSON)",
+            print(f"  answer with:  {p} resume {o.run_id} --answer VALUE{again}    (the text itself for Text, else JSON)",
                   file=sys.stderr)
         elif o.kind == "event":
             if "show" in (o.value or {}):
                 print(f"  showing:      {short(o.value['show'], 100)}", file=sys.stderr)
             print(f"  waiting for event `{(o.value or {}).get('event')}`{until}; send it with: "
-                  f"{p} signal {o.run_id} {(o.value or {}).get('event')} VALUE", file=sys.stderr)
+                  f"{p} signal {o.run_id} {(o.value or {}).get('event')} VALUE{again}", file=sys.stderr)
         elif o.kind == "time":
-            print(f"  waiting{until}; `{p} serve` wakes it then, or run {p} resume {o.run_id} after that",
+            print(f"  waiting{until}; `{p} serve` wakes it then, or run {p} resume {o.run_id}{again} after that",
                   file=sys.stderr)
         else:
-            print(f"  resume with:  {p} resume {o.run_id} --approve    (or --reject \"reason\"; "
+            print(f"  resume with:  {p} resume {o.run_id} --approve{again}    (or --reject \"reason\"; "
                   f"a human.review also takes --edit VALUE)", file=sys.stderr)
         if journaled and o.kind not in ("event", "time") and o.until:
             print(f"  (it also has a timed wait ending{until})", file=sys.stderr)
@@ -198,7 +210,7 @@ def _report(outcome, tracer, journaled: bool, streamed: bool = False) -> int:
         if rest:
             print(rest, file=sys.stderr)
         if journaled and o.status in ("error", "interrupted"):
-            print(f"  run {o.run_id} is saved; fix the cause and run: {p} resume {o.run_id}", file=sys.stderr)
+            print(f"  run {o.run_id} is saved; fix the cause and run: {p} resume {o.run_id}{again}", file=sys.stderr)
     return o.exit_code
 
 

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Living document — source of truth for *what* ganymede-flow is and *why* |
-| **Current release** | 1.8.4 (2026-12-25) |
+| **Current release** | 1.8.5 (2026-12-27) |
 | **Packages** | `ganymede-flow` (engine, library), `ganymede-flow-cli` (`gmd`, HTTP server, language server), VS Code extension |
 | **Last updated** | 2026-12-25 |
 
@@ -259,7 +259,7 @@ the tool*, not left to discipline:
 | R-CLI-3 | `python -m ganymede_flow_cli` works as an alternative to `gmd`. | Shipped 0.8.0 |
 | R-CLI-4 | `gmd journal keygen` prints a new journal key; `gmd journal encrypt` encrypts the runs a journal still holds in plain text (R-RUN-9). | Shipped 0.12.0 |
 | R-CLI-5 | `gmd run --thread ID` starts a run in a thread; `gmd runs --thread ID` lists a thread's runs; `gmd threads` lists threads, `gmd threads show ID` shows what one remembers, `gmd threads clear ID [--agent NAME]` forgets it (R-AGT-11). | Shipped 0.15.0 |
-| R-CLI-6 | `gmd resume RUN --answer VALUE` answers a `human.ask` (the text as typed for `Text`, JSON otherwise; refused if it does not fit). `gmd signal RUN NAME [VALUE \| --value-file F]` sends an event and continues the run if it waits for it. `gmd cancel RUN` cancels a run; resuming it exits with code 11. A suspended run's report says what it waits for and how to continue it. | Shipped 0.15.0 |
+| R-CLI-6 | `gmd resume RUN --answer VALUE` answers a `human.ask` (the text as typed for `Text`, JSON otherwise; refused if it does not fit). `gmd signal RUN NAME [VALUE \| --value-file F]` sends an event and continues the run if it waits for it. `gmd cancel RUN` cancels a run; resuming it exits with code 11. A suspended run's report says what it waits for and how to continue it, repeating the `--mock` and `--journal` the command was given (Shipped 1.8.5), except a journal URL, which may hold a password. | Shipped 0.15.0 |
 | R-CLI-7 | `gmd test [FILES] [-k NAME] [--quiet]` runs the `test` declarations of the project's `.gmd` files (or the files given), prints each result and why a failure failed, and exits 1 if a test fails or a file with tests does not check (0 when there are none). `gmd eval FILE FLOW --cases F.jsonl --score FLOW [--budget USD] [--baseline F] [--out F] [--mock F] [--model M]` runs the flow once per case (a JSON object whose keys name its parameters), journaled, scores each result with a flow returning `Float` that gets its parameters by name from the case plus `result`, and reports each case, the mean (a failed case scores 0.0), failures and cost. It refuses to start if the worst case of the flow and scorer times the cases exceeds `--budget`, or cannot be priced when a budget is given; a run that stops to wait is cancelled; `--out` saves the scores and `--baseline` compares per case, exiting 1 if the mean drops. | Shipped 0.15.0 |
 | R-CLI-8 | `gmd run`, `resume` and `signal` take `--prompts` to print each agent's prompt as sent; `gmd show RUN --prompts` renders each agent step's prompt from the run's stored source and the step's input. | Shipped 0.15.0 |
 | R-CLI-9 | `gmd threads expire [--idle TIME] [--dry-run]` forgets every thread idle longer than `--idle`, else `[run] thread_ttl` (refused with neither), and lists them; `--dry-run` only lists. | Shipped 0.15.0 |
@@ -1303,3 +1303,5 @@ Taken while building:
 | 2026-12-25 | Changed R-TRY-1: the `pr-review` example has an eval (ten cases, two scorers, a mock model), Built. A baseline from a real model stays Proposed. |
 | 2026-12-25 | Fixed R-PY-8: `Project.eval` with `file=` finds a flow that file imports, as `gmd eval` does. |
 | 2026-12-25 | Released 1.8.4: R-CLI-18 to R-CLI-20 (P-16, evals you can gate on), the change to R-CLI-15 and the `pr-review` eval in R-TRY-1 marked Shipped 1.8.4, with the R-PY-8 fix; current release updated. |
+| 2026-12-27 | Changed R-CLI-6: suggested commands repeat `--mock` and `--journal`, Built. `gmd doctor` and the new-project README say how to set the key in PowerShell; the README puts the Claude Code plugin before the command line. |
+| 2026-12-27 | Released 1.8.5: the change to R-CLI-6 marked Shipped 1.8.5; current release updated. |

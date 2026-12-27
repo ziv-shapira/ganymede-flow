@@ -15,6 +15,8 @@ approval, survives a crash, and doesn't repeat work it already finished.
 
 **[▶ Try it in your browser](https://ziv-shapira.github.io/ganymede-flow/#refund-batch)**, nothing to install and no API key
 
+**[Build your own by describing it](#get-a-working-project-in-a-minute)** in Claude Code, with no need to learn the language
+
 ## Catch the expensive mistake before it runs
 
 One flow settles a night's refund requests: look up each order, let a model assess it, pay small refunds, and have
@@ -30,18 +32,6 @@ a person sign off on anything over $100.
 
 ## Get a working project in a minute
 
-```sh
-pip install ganymede-flow-cli
-gmd new my-app
-cd my-app
-gmd test                          # two tests, with the model mocked
-gmd estimate src/main.gmd         # the most a run can cost
-gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
-```
-
-None of this needs an API key. To call a real model, set `ANTHROPIC_API_KEY` and drop `--mock mock.json --yes`. Any
-OpenAI-compatible API works too, including [models on your own machine](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples/local-models).
-
 **In [Claude Code](https://claude.com/claude-code)?** Say what you want and Claude builds it, tool code
 included. You see what it can cost, what it can reach and when it asks you, with no need to know the language:
 
@@ -54,6 +44,21 @@ included. You see what it can cost, what it can reach and when it asks you, with
 
 The conversation in this recording is an illustration; every `gmd` line is real output. To change a project later, use
 `/ganymede-flow:change`: it shows what changed in those limits.
+
+**On the command line?** Start from a small example, and edit its `.gmd` file yourself:
+
+```sh
+pip install ganymede-flow-cli
+gmd new my-app
+cd my-app
+gmd test                          # two tests, with the model mocked
+gmd estimate src/main.gmd         # the most a run can cost
+gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
+```
+
+None of this needs an API key. To call a real model, set `ANTHROPIC_API_KEY` (in PowerShell,
+`$env:ANTHROPIC_API_KEY = "..."`) and drop `--mock mock.json --yes`. Any OpenAI-compatible API works
+too, including [models on your own machine](https://github.com/ziv-shapira/ganymede-flow/tree/main/examples/local-models).
 
 ## It waits for a person, then picks up where it left off
 
