@@ -184,6 +184,8 @@ def test_scaffold_creates_a_complete_project():
         assert ".ganymede/" in (target / ".gitignore").read_text()
         assert json.loads((target / "mock.json").read_text()) == scaffold.MOCK
         assert "gmd doctor" in (target / "README.md").read_text()
+        assert '$env:ANTHROPIC_API_KEY = "..."' in (target / "README.md").read_text()      # PowerShell has no `export`
+        assert "$env:ANTHROPIC_API_KEY" in doctor.check_api_key({}).hint
 
 
 def test_a_new_project_shows_a_cost_passes_its_tests_and_catches_mistakes():

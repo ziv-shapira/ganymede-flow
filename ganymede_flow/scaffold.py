@@ -133,8 +133,10 @@ so it can pause for a human and resume later.
     # with no API key: replay the scripted answers in mock.json (--yes auto-approves the human step)
     gmd run src/main.gmd triage "I was charged twice!" --mock mock.json --yes
 
-    # for real
-    export ANTHROPIC_API_KEY=...                  # Windows (cmd): set ANTHROPIC_API_KEY=...
+    # for real: set your key the way your shell does it, then run without --mock
+    #   macOS, Linux:         export ANTHROPIC_API_KEY=...
+    #   Windows PowerShell:   $env:ANTHROPIC_API_KEY = "..."
+    #   Windows cmd:          set ANTHROPIC_API_KEY=...
     gmd run src/main.gmd triage "I was charged twice!"
 
 To drive it over HTTP instead: `gmd serve --mock mock.json` prints an admin token, then
@@ -160,6 +162,8 @@ suspends instead of waiting:
     gmd runs                                     # list runs
     gmd show RUN_ID                              # what happened, step by step
     gmd resume RUN_ID --approve                  # (or --reject); finished steps are replayed, not re-run
+
+If the run used `--mock mock.json`, add it to `gmd resume` too: the hint `gmd run` prints already does.
 
 (`gmd` is `python -m ganymede_flow_cli` if you have not installed the package.)
 
